@@ -1,0 +1,684 @@
+extends CharacterBody3D
+class_name Player
+
+## Articulated 3D TPS Player (Schwarz):
+## Over-the-Shoulder SpringArm3D camera, 3D Wallrunning, Double Jump,
+## Bullet Time (0.224x world / 0.464x player), Shootdodge, Dual Pistols + Reload,
+## Bio-Claws, Hammerfists, Rocket Launcher, Grenades, Consume, Devastator & Painkillers.
+
+var main_ref: Node = null
+
+var hp: float = 100.0
+var max_hp: float = 100.0
+var ammo: int = 24
+var max_ammo: int = 24
+var reload_timer: float = 0.0
+var bullet_time: float = 100.0
+var max_bullet_time: float = 100.0
+var biomass: float = 0.0
+var grenades: int = 5
+var rockets: int = 5
+var painkillers: int = 2
+var weapon: String = "pistols" # "pistols", "claws", "hammer", "rocket"
+
+var jumps_left: int = 2
+var wall_running: bool = false
+var wall_normal: Vector3 = Vector3.ZERO
+var wall_kick_lock: float = 0.0
+var shootdodge_timer: float = 0.0
+var slide_timer: float = 0.0
+var gunfu_cooldown: float = 0.0
+var throw_cooldown: float = 0.0
+var fire_cooldown: float = 0.0
+var recoil: float = 0.0
+var shake: float = 0.0
+var gun_hand: float = 1.0
+var footstep_timer: float = 0.0
+var wall_dust_timer: float = 0.0
+var anim_time: float = 0.0
+var cam_yaw: float = 0.0
+var cam_pitch: float = -0.1
+var cam_roll: float = 0.0
+var bt_active: bool = false
+var infinite_bt: bool = false
+var infinite_fire: bool = false
+
+var cam_pivot: Node3D = null
+var spring_arm: SpringArm3D = null
+var camera: Camera3D = null
+var rig_root: Node3D = null
+var anim_player: AnimationPlayer = null
+var current_anim: String = ""
+var pelvis: Node3D = null
+var left_arm: Node3D = null
+var right_arm: Node3D = null
+var left_weapon: Node3D = null
+var right_weapon: Node3D = null
+var left_hand_attach: BoneAttachment3D = null
+var right_hand_attach: BoneAttachment3D = null
+var weapon_base_offset: Vector3 = Vector3(0.0, 0.08, 0.02)
+var left_pistol_model: Node3D = null
+var right_pistol_model: Node3D = null
+var rocket_model: Node3D = null
+var left_leg: Node3D = null
+var right_leg: Node3D = null
+var accent_mat: StandardMaterial3D = null
+var muzzle_light: OmniLight3D = null
+var muzzle_timer: float = 0.0
+
+func setup(p_main: Node) -> void:
+	main_ref = p_main
+	collision_layer = 2 # Player
+	collision_mask = 1 # World
+
+	var col := CollisionShape3D.new()
+	var shape := CapsuleShape3D.new()
+	shape.radius = 0.52
+	shape.height = 2.15
+	col.position.y = 1.075
+	col.shape = shape
+	add_child(col)
+
+	_build_articulated_rig()
+	_build_camera_rig()
+	select_weapon("pistols")
+
+func _build_articulated_rig() -> void:
+	rig_root = Node3D.new()
+	add_child(rig_root)
+
+	accent_mat = StandardMaterial3D.new()
+	accent_mat.albedo_color = Color(0.22, 0.74, 0.97)
+	accent_mat.emission_enabled = true
+	accent_mat.emission = Color(0.22, 0.74, 0.97)
+	accent_mat.emission_energy_multiplier = 2.4
+
+	# Real rigged & skeletal-animated 3D humanoid model (Xbot.glb)!
+	var xbot_scene: PackedScene = load("res://assets/models/Xbot.glb")
+	var skel: Skeleton3D = null
+	if xbot_scene != null:
+		var model: Node3D = xbot_scene.instantiate()
+		model.scale = Vector3.ONE * 1.18
+		model.rotation_degrees.y = 180.0 # Face forward (-Z)
+		rig_root.add_child(model)
+		_tint_player_meshes(model)
+		skel = _find_skeleton(model)
+		anim_player = _find_anim_player(model)
+		if anim_player != null and anim_player.has_animation("idle"):
+			var idle_a := anim_player.get_animation("idle")
+			if idle_a != null:
+				idle_a.loop_mode = Animation.LOOP_LINEAR
+			if anim_player.has_animation("run"):
+				var run_a := anim_player.get_animation("run")
+				if run_a != null:
+					run_a.loop_mode = Animation.LOOP_LINEAR
+			anim_player.play("idle")
+			current_anim = "idle"
+
+	# Attach weapons directly to Xbot's Mixamo hand bones so they never float in mid-air!
+	left_weapon = Node3D.new()
+	right_weapon = Node3D.new()
+
+	if skel != null and skel.find_bone("mixamorig_LeftHand") >= 0 and skel.find_bone("mixamorig_RightHand") >= 0:
+		left_hand_attach = BoneAttachment3D.new()
+		left_hand_attach.bone_name = "mixamorig_LeftHand"
+		skel.add_child(left_hand_attach)
+		left_hand_attach.add_child(left_weapon)
+		left_weapon.position = weapon_base_offset
+		left_weapon.rotation_degrees = Vector3(0.0, 0.0, 0.0)
+
+		right_hand_attach = BoneAttachment3D.new()
+		right_hand_attach.bone_name = "mixamorig_RightHand"
+		skel.add_child(right_hand_attach)
+		right_hand_attach.add_child(right_weapon)
+		right_weapon.position = weapon_base_offset
+		right_weapon.rotation_degrees = Vector3(0.0, 0.0, 0.0)
+	else:
+		# Fallback if skeleton is missing
+		left_weapon.position = Vector3(-0.46, 1.08, -0.36)
+		rig_root.add_child(left_weapon)
+		right_weapon.position = Vector3(0.46, 1.08, -0.36)
+		rig_root.add_child(right_weapon)
+
+	var pistol_scene: PackedScene = load("res://assets/models/scifi_pistol1.glb")
+	if pistol_scene != null:
+		left_pistol_model = pistol_scene.instantiate()
+		left_pistol_model.scale = Vector3.ONE * 0.037 # 20% scale compensated for 1.18x rig
+		left_pistol_model.rotation_degrees = Vector3(-90, 0, 180)
+		left_weapon.add_child(left_pistol_model)
+
+		right_pistol_model = pistol_scene.instantiate()
+		right_pistol_model.scale = Vector3.ONE * 0.037 # 20% scale compensated for 1.18x rig
+		right_pistol_model.rotation_degrees = Vector3(-90, 0, 180)
+		right_weapon.add_child(right_pistol_model)
+
+	var gun_scene: PackedScene = load("res://assets/models/scifi_gun1.glb")
+	if gun_scene != null:
+		rocket_model = gun_scene.instantiate()
+		rocket_model.scale = Vector3.ONE * 0.047 # 20% scale compensated for 1.18x rig
+		rocket_model.rotation_degrees = Vector3(-90, 0, 180)
+		rocket_model.visible = false
+		right_weapon.add_child(rocket_model)
+
+	muzzle_light = OmniLight3D.new()
+	muzzle_light.light_color = Color(1.0, 0.9, 0.35)
+	muzzle_light.light_energy = 0.0
+	muzzle_light.omni_range = 9.0
+	muzzle_light.position = Vector3(0.4, 1.45, -1.2)
+	rig_root.add_child(muzzle_light)
+
+func _tint_player_meshes(n: Node) -> void:
+	if n is MeshInstance3D:
+		var mi: MeshInstance3D = n
+		var mat := StandardMaterial3D.new()
+		mat.albedo_color = Color(0.03, 0.16, 0.08) # Deep dark emerald green
+		mat.metallic = 0.62
+		mat.roughness = 0.24
+		mat.emission_enabled = true
+		mat.emission = Color(0.05, 0.36, 0.18) # Subtle dark-green shimmer for clear silhouette contrast
+		mat.emission_energy_multiplier = 0.52
+		mat.rim_enabled = true
+		mat.rim = 1.0
+		mat.rim_tint = 0.88
+		mi.material_override = mat
+	for c in n.get_children():
+		_tint_player_meshes(c)
+
+func _find_anim_player(n: Node) -> AnimationPlayer:
+	if n is AnimationPlayer:
+		return n
+	for c in n.get_children():
+		var r := _find_anim_player(c)
+		if r != null:
+			return r
+	return null
+
+func _find_skeleton(n: Node) -> Skeleton3D:
+	if n is Skeleton3D:
+		return n
+	for c in n.get_children():
+		var r := _find_skeleton(c)
+		if r != null:
+			return r
+	return null
+
+func _make_arm(side: float, coat_mat: Material, armor_mat: Material, is_left: bool) -> Node3D:
+	var arm := Node3D.new()
+	arm.position = Vector3(side * 0.48, 0.72, 0)
+	pelvis.add_child(arm)
+	_make_box(Vector3(0.28, 0.22, 0.28), Vector3.ZERO, accent_mat, arm)
+	_make_box(Vector3(0.19, 0.34, 0.19), Vector3(0, -0.18, 0), coat_mat, arm)
+	_make_box(Vector3(0.16, 0.3, 0.16), Vector3(0, -0.42, -0.04), armor_mat, arm)
+	var w := _make_box(Vector3(0.12, 0.12, 0.52), Vector3(0, -0.52, -0.3), accent_mat, arm)
+	if is_left:
+		left_weapon = w
+	else:
+		right_weapon = w
+	return arm
+
+func _make_leg(side: float, coat_mat: Material, armor_mat: Material) -> Node3D:
+	var leg := Node3D.new()
+	leg.position = Vector3(side * 0.2, 0.92, 0)
+	rig_root.add_child(leg)
+	_make_box(Vector3(0.24, 0.48, 0.25), Vector3(0, -0.24, 0), coat_mat, leg)
+	_make_box(Vector3(0.26, 0.16, 0.12), Vector3(0, -0.46, -0.11), accent_mat, leg)
+	_make_box(Vector3(0.21, 0.3, 0.21), Vector3(0, -0.62, 0), armor_mat, leg)
+	_make_box(Vector3(0.25, 0.22, 0.36), Vector3(0, -0.82, -0.06), armor_mat, leg)
+	return leg
+
+func _build_camera_rig() -> void:
+	cam_pivot = Node3D.new()
+	cam_pivot.position = Vector3(0.82, 1.72, 0.0) # Over-the-right-shoulder pivot!
+	add_child(cam_pivot)
+
+	spring_arm = SpringArm3D.new()
+	spring_arm.spring_length = 3.7
+	spring_arm.collision_mask = 1 # World walls/pillars prevent clipping!
+	spring_arm.margin = 0.25
+	cam_pivot.add_child(spring_arm)
+
+	camera = Camera3D.new()
+	camera.fov = 68.0
+	camera.current = true
+	spring_arm.add_child(camera)
+
+func _make_box(sz: Vector3, pos: Vector3, mat: Material, parent: Node) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = sz
+	mi.mesh = bm
+	mi.position = pos
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	parent.add_child(mi)
+	return mi
+
+func select_weapon(w: String) -> void:
+	weapon = w
+	var col := Color(0.22, 0.74, 0.97)
+	var sc := Vector3.ONE
+	if w == "claws":
+		col = Color(0.95, 0.22, 0.22)
+		sc = Vector3(1.1, 0.7, 2.2)
+	elif w == "hammer":
+		col = Color(0.98, 0.45, 0.08)
+		sc = Vector3(2.8, 2.8, 1.4)
+	elif w == "rocket":
+		col = Color(0.18, 0.85, 0.42)
+		sc = Vector3(2.0, 2.0, 3.4)
+	accent_mat.albedo_color = col
+	accent_mat.emission = col
+	var w_is_rocket := (w == "rocket")
+	if left_pistol_model != null:
+		left_pistol_model.visible = not w_is_rocket
+	if right_pistol_model != null:
+		right_pistol_model.visible = not w_is_rocket
+	if rocket_model != null:
+		rocket_model.visible = w_is_rocket
+	left_weapon.scale = sc
+	right_weapon.scale = Vector3.ONE if w_is_rocket else sc
+	if main_ref != null and main_ref.hud != null:
+		main_ref.hud.set_active_weapon(w)
+
+func _unhandled_input(event: InputEvent) -> void:
+	if main_ref == null or not main_ref.is_running or main_ref.is_paused or main_ref.is_game_over:
+		return
+
+	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		cam_yaw -= event.relative.x * 0.0024
+		cam_pitch = clampf(cam_pitch - event.relative.y * 0.0022, -1.05, 1.05)
+
+	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_MIDDLE:
+		_throw_grenade()
+
+	if event is InputEventKey and event.pressed and not event.echo:
+		match event.keycode:
+			KEY_SPACE:
+				_handle_jump()
+			KEY_E:
+				_trigger_shootdodge()
+			KEY_R:
+				_start_reload()
+			KEY_1:
+				select_weapon("pistols")
+			KEY_2:
+				select_weapon("claws")
+			KEY_3:
+				select_weapon("hammer")
+			KEY_4:
+				select_weapon("rocket")
+			KEY_G:
+				_throw_grenade()
+			KEY_C:
+				main_ref.try_consume_orb(global_position)
+			KEY_X:
+				_trigger_devastator()
+			KEY_H:
+				_use_painkiller()
+			KEY_P:
+				toggle_infinite_bt()
+			KEY_O:
+				toggle_infinite_fire()
+			KEY_CTRL:
+				_trigger_slide()
+			KEY_F:
+				_trigger_gunfu()
+			KEY_T:
+				_throw_weapon()
+
+func _handle_jump() -> void:
+	if wall_running:
+		velocity.y = 13.8
+		velocity.x += wall_normal.x * 13.5
+		velocity.z += wall_normal.z * 13.5
+		wall_running = false
+		wall_kick_lock = 0.2
+		jumps_left = 1
+		main_ref.play_sfx("wall_kick")
+		main_ref.show_banner("WALL-KICK!", Color(0.98, 0.45, 0.45))
+		main_ref.spawn_shockwave(global_position, Color(0.95, 0.25, 0.25), 2.4)
+		return
+	if is_on_floor():
+		velocity.y = 13.5
+		jumps_left = 1
+		main_ref.play_sfx("jump")
+		return
+	if jumps_left > 0:
+		velocity.y = 12.6
+		jumps_left -= 1
+		main_ref.play_sfx("double_jump")
+		main_ref.show_banner("DOUBLE JUMP!", Color(0.22, 0.74, 0.97))
+		main_ref.spawn_shockwave(global_position, Color(0.22, 0.74, 0.97), 2.6)
+
+func toggle_infinite_bt() -> void:
+	infinite_bt = not infinite_bt
+	if infinite_bt:
+		bullet_time = max_bullet_time
+		main_ref.play_sfx("double_jump")
+		main_ref.show_banner("UNENDLICH BULLET TIME: AN [P]", Color(0.22, 0.88, 1.0))
+	else:
+		main_ref.show_banner("UNENDLICH BULLET TIME: AUS [P]", Color(0.75, 0.82, 0.9))
+
+func toggle_infinite_fire() -> void:
+	infinite_fire = not infinite_fire
+	if infinite_fire:
+		reload_timer = 0.0
+		ammo = max_ammo
+		main_ref.play_sfx("reload")
+		main_ref.show_banner("DAUERFEUER OHNE NACHLADEN: AN [O]", Color(0.98, 0.78, 0.16))
+	else:
+		main_ref.show_banner("DAUERFEUER OHNE NACHLADEN: AUS [O]", Color(0.75, 0.82, 0.9))
+
+func _trigger_slide() -> void:
+	if slide_timer > 0.0 or not is_on_floor():
+		return
+	var dir := _get_move_input_dir()
+	if dir.length_squared() < 0.01:
+		dir = -global_transform.basis.z
+	dir = dir.normalized()
+	velocity.x = dir.x * 19.5
+	velocity.z = dir.z * 19.5
+	slide_timer = 0.55
+	main_ref.play_sfx("footstep")
+	main_ref.show_banner("MARMOR-SLIDE!", Color(0.42, 0.92, 0.72))
+	main_ref.spawn_smoke_puff(global_position + Vector3(0, 0.2, 0), 0.7, Color(0.85, 0.88, 0.86, 0.45))
+
+func _trigger_gunfu() -> void:
+	if gunfu_cooldown > 0.0:
+		return
+	gunfu_cooldown = 0.45
+	recoil = 0.45
+	shake = maxf(shake, 0.16)
+	var fwd := -global_transform.basis.z
+	velocity += fwd * 5.0
+	main_ref.play_sfx("claw")
+	main_ref.spawn_shockwave(global_position + Vector3(0, 1.1, 0) + fwd * 1.4, Color(0.98, 0.72, 0.18), 2.5)
+	main_ref.gunfu_strike(global_position, fwd)
+
+func _throw_weapon() -> void:
+	if throw_cooldown > 0.0:
+		return
+	throw_cooldown = 0.75
+	reload_timer = 0.0
+	ammo = max_ammo
+	var origin := global_position + Vector3(0, 1.5, 0)
+	var aim := _get_aim_point()
+	var dir := (aim - origin).normalized()
+	main_ref.play_sfx("reload")
+	main_ref.spawn_thrown_weapon(origin, dir * 34.0)
+	main_ref.show_banner("WAFFENWURF! (+RELOAD)", Color(0.98, 0.82, 0.16))
+
+func _trigger_shootdodge() -> void:
+	if shootdodge_timer > 0.0 or (not infinite_bt and bullet_time < 15.0):
+		return
+	var dir := _get_move_input_dir()
+	if dir.length_squared() < 0.01:
+		dir = -global_transform.basis.z
+	dir = dir.normalized()
+	velocity.x = dir.x * 17.5
+	velocity.z = dir.z * 17.5
+	velocity.y = 6.2
+	shootdodge_timer = 0.72
+	main_ref.play_sfx("double_jump")
+	main_ref.show_banner("SHOOTDODGE!", Color(0.22, 0.74, 0.97))
+
+func _start_reload() -> void:
+	if reload_timer > 0.0 or ammo >= max_ammo:
+		return
+	reload_timer = 1.1
+	main_ref.play_sfx("reload")
+	main_ref.show_banner("NACHLADEN...", Color(0.22, 0.74, 0.97))
+
+func _use_painkiller() -> void:
+	if painkillers <= 0 or hp >= max_hp:
+		return
+	painkillers -= 1
+	hp = minf(max_hp, hp + 35.0)
+	main_ref.play_sfx("heal")
+	main_ref.show_banner("PAINKILLER +35 HP", Color(0.29, 0.87, 0.5))
+
+func _trigger_devastator() -> void:
+	if biomass < 100.0:
+		main_ref.show_banner("BIOMASSE < 100%!", Color(0.65, 0.72, 0.8))
+		return
+	biomass = 0.0
+	main_ref.trigger_explosion(global_position, 18.0, 260.0, "BIO-DEVASTATOR!!")
+
+func _get_aim_point() -> Vector3:
+	var vp := get_viewport().get_visible_rect().size * 0.5
+	var ray_from := camera.project_ray_origin(vp)
+	var ray_dir := camera.project_ray_normal(vp)
+	var ray_to := ray_from + ray_dir * 90.0
+	var q := PhysicsRayQueryParameters3D.create(ray_from, ray_to)
+	q.collision_mask = 1 | 4 # World | Enemy
+	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	if not hit.is_empty():
+		return hit["position"]
+	return ray_to
+
+func _throw_grenade() -> void:
+	if grenades <= 0:
+		main_ref.show_banner("KEINE GRANATEN!", Color(0.65, 0.72, 0.8))
+		return
+	grenades -= 1
+	var origin := global_position + Vector3(0, 1.7, 0)
+	var aim := _get_aim_point()
+	var dir := (aim - origin).normalized()
+	main_ref.spawn_grenade(origin, dir * 22.0 + Vector3(0, 5.5, 0))
+	main_ref.show_banner("GRANATE! (%d übrig)" % grenades, Color(0.29, 0.87, 0.5))
+
+func _handle_attack() -> void:
+	if fire_cooldown > 0.0 or reload_timer > 0.0:
+		return
+	var origin := global_position + Vector3(0, 1.48, 0)
+	var aim := _get_aim_point()
+	var dir := (aim - origin).normalized()
+
+	if weapon == "pistols":
+		if not infinite_fire:
+			if ammo <= 0:
+				_start_reload()
+				return
+			ammo -= 1
+		else:
+			ammo = max_ammo
+		fire_cooldown = 0.075 if infinite_fire else 0.13
+		recoil = 0.35
+		shake = maxf(shake, 0.07)
+		gun_hand = -gun_hand
+		var hand_off := global_transform.basis.x * (gun_hand * 0.48)
+		var gun_origin := origin + hand_off
+		var gun_dir := (aim - gun_origin).normalized()
+		muzzle_light.position = Vector3(gun_hand * 0.48, 1.48, -1.1)
+		muzzle_light.light_energy = 5.2
+		muzzle_timer = 0.05
+		main_ref.play_sfx("shoot")
+		main_ref.spawn_bullet(gun_origin, gun_dir, true, 32.0, 66.0)
+		main_ref.spawn_shell_casing(gun_origin, global_transform.basis.x * gun_hand)
+		main_ref.spawn_smoke_puff(gun_origin + gun_dir * 0.6, 0.14, Color(0.85, 0.88, 0.9, 0.09)) # 20% subtle muzzle smoke!
+		if not infinite_fire and ammo == 0:
+			_start_reload()
+	elif weapon == "claws":
+		fire_cooldown = 0.28
+		recoil = 0.55
+		shake = maxf(shake, 0.12)
+		var fwd := -global_transform.basis.z
+		velocity += fwd * 8.0
+		main_ref.play_sfx("claw")
+		main_ref.spawn_shockwave(origin + fwd * 1.8, Color(0.95, 0.22, 0.22), 3.4)
+		main_ref.melee_damage(global_position, 4.6, 65.0)
+	elif weapon == "hammer":
+		fire_cooldown = 0.55
+		shake = maxf(shake, 0.32)
+		if not is_on_floor():
+			velocity.y = -24.0
+		main_ref.play_sfx("slam")
+		main_ref.spawn_shockwave(global_position, Color(0.98, 0.45, 0.08), 7.8)
+		main_ref.melee_damage(global_position, 7.8, 84.0)
+	elif weapon == "rocket":
+		if not infinite_fire:
+			if rockets <= 0:
+				main_ref.show_banner("KEINE ROCKETS!", Color(0.65, 0.72, 0.8))
+				return
+			rockets -= 1
+		fire_cooldown = 0.28 if infinite_fire else 0.55
+		recoil = 0.65
+		shake = maxf(shake, 0.28)
+		main_ref.play_sfx("rocket")
+		main_ref.spawn_rocket(origin, dir * 38.0)
+		main_ref.spawn_smoke_puff(origin - dir * 0.9, 1.35, Color(0.65, 0.65, 0.68, 0.62)) # Rear backblast plume!
+		main_ref.show_banner("ROCKET ∞!" if infinite_fire else ("ROCKET! (%d übrig)" % rockets), Color(0.98, 0.5, 0.12))
+
+func _get_move_input_dir() -> Vector3:
+	var f := Vector3(-sin(cam_yaw), 0, -cos(cam_yaw))
+	var r := Vector3(cos(cam_yaw), 0, -sin(cam_yaw))
+	var d := Vector3.ZERO
+	if Input.is_key_pressed(KEY_W):
+		d += f
+	if Input.is_key_pressed(KEY_S):
+		d -= f
+	if Input.is_key_pressed(KEY_D):
+		d += r
+	if Input.is_key_pressed(KEY_A):
+		d -= r
+	return d.normalized() if d.length_squared() > 0.01 else Vector3.ZERO
+
+func take_damage(amount: float, _is_headshot: bool = false, _hit_pos: Vector3 = Vector3.ZERO, _hit_dir: Vector3 = Vector3.ZERO) -> void:
+	if main_ref == null or main_ref.is_game_over:
+		return
+	hp -= amount
+	shake = maxf(shake, 0.22)
+	main_ref.play_sfx("hit")
+	main_ref.hud.flash_hit()
+	if hp <= 0.0:
+		hp = 0.0
+		main_ref.trigger_game_over()
+
+func _physics_process(delta: float) -> void:
+	if main_ref == null or not main_ref.is_running or main_ref.is_paused or main_ref.is_game_over:
+		return
+
+	# Bullet Time intent passed to centralized BulletTimeManager in Main.gd!
+	var want_bt := infinite_bt or ((Input.is_key_pressed(KEY_SHIFT) or Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) or shootdodge_timer > 0.0) and bullet_time > 1.0)
+	bt_active = want_bt
+
+	# Real-time delta compensating for Engine.time_scale so player moves crisply at 0.464x in BT
+	var raw_dt := delta / maxf(0.05, Engine.time_scale)
+	var player_dt := raw_dt * lerpf(0.8, 0.464, main_ref.bt_blend)
+	anim_time += player_dt
+
+	if infinite_bt:
+		bullet_time = max_bullet_time
+	elif want_bt:
+		bullet_time = maxf(0.0, bullet_time - raw_dt * 24.0)
+	else:
+		bullet_time = minf(max_bullet_time, bullet_time + raw_dt * 8.0)
+
+	if reload_timer > 0.0:
+		reload_timer -= player_dt
+		if reload_timer <= 0.0:
+			ammo = max_ammo
+			main_ref.show_banner("MAGAZIN VOLL (24)", Color(0.29, 0.87, 0.5))
+
+	if muzzle_timer > 0.0:
+		muzzle_timer -= raw_dt
+		if muzzle_timer <= 0.0:
+			muzzle_light.light_energy = 0.0
+
+	fire_cooldown = maxf(0.0, fire_cooldown - player_dt)
+	recoil = maxf(0.0, recoil - player_dt * 2.5)
+	shake = maxf(0.0, shake - raw_dt * 1.8)
+	wall_kick_lock = maxf(0.0, wall_kick_lock - raw_dt)
+	gunfu_cooldown = maxf(0.0, gunfu_cooldown - raw_dt)
+	throw_cooldown = maxf(0.0, throw_cooldown - raw_dt)
+
+	# Movement
+	var move_dir := _get_move_input_dir()
+	if shootdodge_timer > 0.0:
+		shootdodge_timer -= raw_dt
+	elif slide_timer > 0.0:
+		slide_timer -= raw_dt
+		velocity.x = lerpf(velocity.x, 0.0, minf(1.0, player_dt * 2.2))
+		velocity.z = lerpf(velocity.z, 0.0, minf(1.0, player_dt * 2.2))
+	elif wall_kick_lock <= 0.0:
+		var spd := 15.5 if wall_running else 11.5
+		velocity.x = lerpf(velocity.x, move_dir.x * spd, minf(1.0, player_dt * 12.0))
+		velocity.z = lerpf(velocity.z, move_dir.z * spd, minf(1.0, player_dt * 12.0))
+
+	var grav_mult: float = main_ref.gravity_scale if main_ref != null else 1.0
+	if wall_running:
+		velocity.y = maxf(-1.6, velocity.y - 8.0 * grav_mult * player_dt)
+	else:
+		velocity.y -= 32.0 * grav_mult * player_dt
+
+	move_and_slide()
+
+	if is_on_floor():
+		jumps_left = 2
+		wall_running = false
+	elif is_on_wall() and move_dir.length_squared() > 0.05:
+		if not wall_running:
+			wall_running = true
+			jumps_left = 1
+			main_ref.show_banner("3D WALLRUN!", Color(0.95, 0.25, 0.25))
+		wall_normal = get_wall_normal()
+	else:
+		wall_running = false
+
+	# Rotate player & camera rig
+	rotation.y = cam_yaw
+	cam_pivot.rotation.x = cam_pitch
+
+	# Dynamic TPS zoom-in (closer in Bullet Time & when aiming UP!)
+	var aim_up := maxf(0.0, cam_pitch)
+	var target_len := maxf(1.75, (2.5 if want_bt else 3.7) - aim_up * 1.45)
+	spring_arm.spring_length = lerpf(spring_arm.spring_length, target_len, 0.16)
+	camera.fov = lerpf(camera.fov, 52.0 if want_bt else 68.0, 0.16)
+
+	# Realistic head-bob + marble bootstep audio + wallrun boot dust!
+	var move_spd := Vector2(velocity.x, velocity.z).length()
+	if slide_timer > 0.0:
+		cam_pivot.position.y = lerpf(cam_pivot.position.y, 0.92, 0.28)
+	elif is_on_floor() and move_spd > 1.8:
+		cam_pivot.position.y = 1.72 + sin(anim_time * 13.0) * 0.055
+		footstep_timer -= player_dt
+		if footstep_timer <= 0.0:
+			footstep_timer = 0.34 if move_spd > 7.5 else 0.46
+			main_ref.play_sfx("footstep")
+	else:
+		cam_pivot.position.y = 1.72 + sin(anim_time * 2.2) * 0.015
+
+	if wall_running:
+		wall_dust_timer -= player_dt
+		if wall_dust_timer <= 0.0:
+			wall_dust_timer = 0.07
+			main_ref.spawn_smoke_puff(global_position + Vector3(0, 0.25, 0), 0.45, Color(0.88, 0.9, 0.88, 0.42))
+
+	var target_roll := (wall_normal.dot(Vector3(cos(cam_yaw), 0, -sin(cam_yaw))) * 0.16) if wall_running else 0.0
+	cam_roll = lerpf(cam_roll, target_roll, 0.14)
+	camera.rotation.z = cam_roll
+	if shake > 0.0:
+		camera.h_offset = randf_range(-shake, shake)
+		camera.v_offset = randf_range(-shake, shake)
+	else:
+		camera.h_offset = 0.0
+		camera.v_offset = 0.0
+
+	# Skeletal animation switching (Xbot.glb: idle / run) + Shootdodge/Wallrun tilt!
+	var mspd := Vector2(velocity.x, velocity.z).length()
+	if anim_player != null:
+		var target_anim := "run" if mspd > 1.2 else "idle"
+		if target_anim != current_anim and anim_player.has_animation(target_anim):
+			anim_player.play(target_anim, 0.18)
+			current_anim = target_anim
+		anim_player.speed_scale = 1.0 if want_bt else 1.2
+	rig_root.rotation.x = deg_to_rad(65) if shootdodge_timer > 0.0 else (deg_to_rad(-42) if slide_timer > 0.0 else (deg_to_rad(-12) if wall_running else 0.0))
+	if left_hand_attach != null and right_hand_attach != null:
+		left_weapon.position = weapon_base_offset + Vector3(0.0, recoil * 0.04, 0.0)
+		right_weapon.position = weapon_base_offset + Vector3(0.0, recoil * 0.04, 0.0)
+	else:
+		left_weapon.position.y = 1.08 + sin(anim_time * 4.0) * 0.02 + recoil * 0.08
+		right_weapon.position.y = 1.08 + sin(anim_time * 4.0) * 0.02 + recoil * 0.08
+
+	if (infinite_fire or Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)) and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		_handle_attack()

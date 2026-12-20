@@ -1,0 +1,11 @@
+# Godot 4+ specific ignores
+.godot/
+.nomedia
+*.translation
+export.cfg
+export_presets.cfg
+
+# Imported / OS noise
+.DS_Store
+Thumbs.db
+*.tmp

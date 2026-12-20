@@ -1,0 +1,231 @@
+extends Node3D
+class_name Projectile
+
+## Handles Schwarz Bullets (tracer + expanding air-ripple rings), Rockets, and Bouncing Grenades.
+
+var kind: String = "bullet" # "bullet", "rocket", "grenade"
+var from_player: bool = true
+var velocity: Vector3 = Vector3.ZERO
+var damage: float = 32.0
+var dodge_awarded: bool = false
+var life: float = 2.2
+var fuse: float = 1.45
+var ripple_timer: float = 0.0
+var main_ref: Node = null
+var visual_mesh: MeshInstance3D = null
+
+func setup(p_kind: String, p_origin: Vector3, p_vel: Vector3, p_from_player: bool, p_damage: float, p_main: Node) -> void:
+	kind = p_kind
+	global_position = p_origin
+	velocity = p_vel
+	from_player = p_from_player
+	damage = p_damage
+	main_ref = p_main
+
+	if kind == "bullet":
+		life = 2.2
+		_build_bullet_visual()
+	elif kind == "rocket":
+		life = 4.0
+		_build_rocket_visual()
+	elif kind == "grenade":
+		fuse = 1.45
+		life = 3.0
+		_build_grenade_visual()
+
+	if velocity.length_squared() > 0.01 and kind != "grenade":
+		look_at(global_position + velocity.normalized(), Vector3.UP)
+
+func _build_bullet_visual() -> void:
+	# Bullet core scaled to 20% for crisp realistic Schwarz 9mm projectiles
+	var core := MeshInstance3D.new()
+	var s := SphereMesh.new()
+	s.radius = 0.016
+	s.height = 0.032
+	core.mesh = s
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_color = Color(1.0, 0.92, 0.35) if from_player else Color(1.0, 0.35, 0.45)
+	mat.emission_enabled = true
+	mat.emission = mat.albedo_color
+	mat.emission_energy_multiplier = 4.0
+	core.material_override = mat
+	add_child(core)
+
+	# Elongated Schwarz tracer streak behind the bullet (20% scale)
+	var streak := MeshInstance3D.new()
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = 0.004
+	cyl.bottom_radius = 0.024
+	cyl.height = 0.68 if from_player else 0.52
+	streak.mesh = cyl
+	streak.rotation_degrees = Vector3(90, 0, 0)
+	streak.position = Vector3(0, 0, cyl.height * 0.5)
+	var smat := StandardMaterial3D.new()
+	smat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	smat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	smat.albedo_color = Color(0.82, 0.98, 0.9, 0.62) if from_player else Color(1.0, 0.42, 0.52, 0.62)
+	smat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	streak.material_override = smat
+	add_child(streak)
+
+	# Outer translucent air-distortion wake cone (20% scale)
+	var wake := MeshInstance3D.new()
+	var wcyl := CylinderMesh.new()
+	wcyl.top_radius = 0.006
+	wcyl.bottom_radius = 0.018
+	wcyl.height = 0.48 if from_player else 0.38
+	wake.mesh = wcyl
+	wake.rotation_degrees = Vector3(90, 0, 0)
+	wake.position = Vector3(0, 0, wcyl.height * 0.52)
+	var wmat := StandardMaterial3D.new()
+	wmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	wmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	wmat.albedo_color = Color(0.7, 0.92, 1.0, 0.045) if from_player else Color(1.0, 0.65, 0.72, 0.045)
+	wmat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	wake.material_override = wmat
+	add_child(wake)
+
+func _build_rocket_visual() -> void:
+	visual_mesh = MeshInstance3D.new()
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = 0.1
+	cyl.bottom_radius = 0.14
+	cyl.height = 0.95
+	visual_mesh.mesh = cyl
+	visual_mesh.rotation_degrees = Vector3(90, 0, 0)
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.95, 0.22, 0.18)
+	mat.emission_enabled = true
+	mat.emission = Color(1.0, 0.45, 0.12)
+	mat.emission_energy_multiplier = 3.2
+	visual_mesh.material_override = mat
+	add_child(visual_mesh)
+
+	var light := OmniLight3D.new()
+	light.light_color = Color(1.0, 0.55, 0.18)
+	light.light_energy = 3.0
+	light.omni_range = 8.0
+	add_child(light)
+
+func _build_grenade_visual() -> void:
+	visual_mesh = MeshInstance3D.new()
+	var sph := SphereMesh.new()
+	sph.radius = 0.22
+	sph.height = 0.44
+	visual_mesh.mesh = sph
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.14, 0.42, 0.22)
+	mat.metallic = 0.65
+	mat.roughness = 0.32
+	mat.emission_enabled = true
+	mat.emission = Color(1.0, 0.15, 0.12)
+	mat.emission_energy_multiplier = 1.6
+	visual_mesh.material_override = mat
+	add_child(visual_mesh)
+
+func _physics_process(delta: float) -> void:
+	if main_ref == null or main_ref.is_paused or main_ref.is_game_over:
+		return
+
+	life -= delta
+	if kind == "bullet":
+		velocity.y -= 1.8 * delta # Subtle realistic ballistic gravity drop!
+	elif kind == "grenade":
+		fuse -= delta
+		velocity.y -= 26.0 * delta
+		rotate_x(7.5 * delta)
+		rotate_z(5.0 * delta)
+		if fuse <= 0.0:
+			_explode(9.5, 195.0, "GRANATE BOOM!")
+			return
+	elif life <= 0.0:
+		if kind == "rocket":
+			_explode(10.5, 220.0, "ROCKET BOOM!")
+		else:
+			queue_free()
+		return
+
+	var next_pos: Vector3 = global_position + velocity * delta
+
+	# Spawn Schwarz air-ripple rings along bullet/rocket trajectory
+	if kind == "bullet" or kind == "rocket":
+		ripple_timer -= delta
+		if ripple_timer <= 0.0:
+			ripple_timer = 0.04 if Engine.time_scale < 0.5 else 0.06
+			var dir := velocity.normalized()
+			var col := Color(0.85, 0.96, 1.0, 0.12) if from_player else Color(1.0, 0.72, 0.76, 0.12)
+			if kind == "rocket":
+				col = Color(1.0, 0.78, 0.45, 0.45)
+			if kind == "rocket":
+				main_ref.spawn_ripple(global_position - dir * 0.45, dir, col, 2.4, 0.12, 0.2)
+			else:
+				main_ref.spawn_ripple(global_position - dir * 0.35, dir, col, 0.22, 0.04, 0.068)
+
+	# Dodge-Time (Feature #4): Reward near-misses from enemy bullets with Focus/Bullet-Time!
+	if kind == "bullet" and not from_player and not dodge_awarded and main_ref.player != null:
+		var pd := global_position.distance_to(main_ref.player.global_position + Vector3(0, 1.2, 0))
+		if pd < 2.2:
+			dodge_awarded = true
+			main_ref.on_bullet_dodged(global_position)
+
+	# Raycast segment check to prevent tunneling at high speed
+	var space := get_world_3d().direct_space_state
+	var q := PhysicsRayQueryParameters3D.create(global_position, next_pos)
+	q.collision_mask = 1 | 2 | 4 # World (1) | Player (2) | Enemy (4)
+	if from_player:
+		q.collision_mask = 1 | 4
+	else:
+		q.collision_mask = 1 | 2
+
+	var hit := space.intersect_ray(q)
+	if not hit.is_empty():
+		var hit_pos: Vector3 = hit["position"]
+		var hit_norm: Vector3 = hit["normal"]
+		var collider: Object = hit["collider"]
+
+		if kind == "grenade":
+			if collider != null and collider.has_method("take_damage"):
+				_explode(9.5, 195.0, "GRANATE BOOM!")
+				return
+			# Bounce off walls/floor!
+			velocity = velocity.bounce(hit_norm) * 0.55
+			global_position = hit_pos + hit_norm * 0.24
+			return
+		elif kind == "rocket":
+			global_position = hit_pos + hit_norm * 0.2
+			_explode(10.5, 220.0, "ROCKET BOOM!")
+			return
+		else:
+			# Bullet hit
+			if collider != null and collider.has_method("take_damage"):
+				var is_headshot := false
+				if collider.has_method("is_headshot_pos"):
+					is_headshot = collider.is_headshot_pos(hit_pos)
+				var final_dmg := damage * (2.5 if is_headshot else 1.0)
+				collider.take_damage(final_dmg, is_headshot, hit_pos, velocity.normalized())
+			else:
+				# Hit Schwarz lobby marble column, light tube, or wall!
+				if collider != null and collider.has_method("take_wall_damage"):
+					collider.take_wall_damage(damage, hit_pos, hit_norm)
+				main_ref.spawn_wall_impact(hit_pos, hit_norm)
+
+				# Glancing bullet ricochet off marble/walls (< ~21 deg angle)!
+				var dir_n := velocity.normalized()
+				var incidence := absf(dir_n.dot(hit_norm))
+				if incidence < 0.36 and velocity.length() > 28.0:
+					velocity = dir_n.bounce(hit_norm) * (velocity.length() * 0.72)
+					global_position = hit_pos + hit_norm * 0.14
+					look_at(global_position + velocity.normalized(), Vector3.UP)
+					life = minf(life, 0.75)
+					main_ref.play_sfx("ricochet")
+					return
+			queue_free()
+			return
+
+	global_position = next_pos
+
+func _explode(radius: float, max_dmg: float, label: String) -> void:
+	if main_ref != null:
+		main_ref.trigger_explosion(global_position, radius, max_dmg, label)
+	queue_free()

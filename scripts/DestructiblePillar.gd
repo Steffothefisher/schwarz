@@ -1,0 +1,196 @@
+extends StaticBody3D
+class_name DestructiblePillar
+
+## Schwarz Lobby destructible marble column built from 20 individual 5% marble chunks
+## (5 height tiers x 4 quadrants = 20 chunks) wrapped around a dark concrete & steel rebar core.
+## Shooting or blasting breaks ONLY the specific 5% chunk(s) at the impact point!
+
+var max_hp: float = 280.0
+var hp: float = 280.0
+var stage: int = 0 # 0 = intact, 1 = chipped, 2 = heavily damaged, 3 = all 20 chunks gone
+var main_ref: Node = null
+
+var chunks: Array[Dictionary] = [] # {"mesh": MeshInstance3D, "hp": float, "max_hp": float, "broken": bool, "local_pos": Vector3, "mat": StandardMaterial3D}
+var chunks_broken: int = 0
+var core_mesh: MeshInstance3D = null
+var rebar_group: Node3D = null
+var stump_mesh: MeshInstance3D = null
+var col_mat: StandardMaterial3D = null
+var core_mat: StandardMaterial3D = null
+var orig_color: Color = Color.WHITE
+var orig_roughness: float = 0.38
+
+func setup(pos: Vector3, sz: Vector3, p_col_mat: StandardMaterial3D, p_main: Node) -> void:
+	position = pos
+	main_ref = p_main
+	collision_layer = 1 # World
+	collision_mask = 0
+
+	var cs := CollisionShape3D.new()
+	var bs := BoxShape3D.new()
+	bs.size = sz
+	cs.shape = bs
+	add_child(cs)
+
+	col_mat = p_col_mat.duplicate()
+	orig_color = col_mat.albedo_color
+	orig_roughness = col_mat.roughness
+
+	# Inner dark concrete core revealed behind each broken 5% marble chunk!
+	core_mesh = MeshInstance3D.new()
+	var cbm := BoxMesh.new()
+	cbm.size = Vector3(sz.x * 0.62, sz.y * 0.98, sz.z * 0.62)
+	core_mesh.mesh = cbm
+	core_mat = StandardMaterial3D.new()
+	core_mat.albedo_color = Color(0.14, 0.15, 0.16)
+	core_mat.roughness = 0.92
+	core_mesh.material_override = core_mat
+	core_mesh.visible = false
+	add_child(core_mesh)
+
+	# 4 bent steel rebar rods revealed inside the core
+	rebar_group = Node3D.new()
+	rebar_group.visible = false
+	var rebar_mat := StandardMaterial3D.new()
+	rebar_mat.albedo_color = Color(0.28, 0.24, 0.22)
+	rebar_mat.metallic = 0.85
+	rebar_mat.roughness = 0.45
+	for rx in [-0.62, 0.62]:
+		for rz in [-0.62, 0.62]:
+			var rod := MeshInstance3D.new()
+			var rcyl := CylinderMesh.new()
+			rcyl.top_radius = 0.055
+			rcyl.bottom_radius = 0.055
+			rcyl.height = sz.y * 0.96
+			rod.mesh = rcyl
+			rod.position = Vector3(rx, 0, rz)
+			rod.material_override = rebar_mat
+			rebar_group.add_child(rod)
+	add_child(rebar_group)
+
+	# Jagged low broken stump left behind when all 20 chunks are gone
+	stump_mesh = MeshInstance3D.new()
+	var sbm := BoxMesh.new()
+	sbm.size = Vector3(sz.x * 0.92, 1.8, sz.z * 0.92)
+	stump_mesh.mesh = sbm
+	stump_mesh.position = Vector3(0, -sz.y * 0.5 + 0.9, 0)
+	stump_mesh.material_override = core_mat
+	stump_mesh.visible = false
+	add_child(stump_mesh)
+
+	# Build 20 distinct marble chunks (5 height tiers x 4 quadrants = 5% each!)
+	chunks.clear()
+	var tiers := 5
+	var ch_w := sz.x * 0.5
+	var ch_d := sz.z * 0.5
+	var ch_h := sz.y / float(tiers)
+	var chunk_box := BoxMesh.new()
+	chunk_box.size = Vector3(ch_w - 0.02, ch_h - 0.02, ch_d - 0.02)
+
+	for ty in range(tiers):
+		var ly := -sz.y * 0.5 + ch_h * (float(ty) + 0.5)
+		for qx in [-0.25, 0.25]:
+			for qz in [-0.25, 0.25]:
+				var lpos := Vector3(qx * sz.x, ly, qz * sz.z)
+				var cmi := MeshInstance3D.new()
+				cmi.mesh = chunk_box
+				cmi.position = lpos
+				var cmat := p_col_mat.duplicate()
+				cmi.material_override = cmat
+				cmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+				add_child(cmi)
+				chunks.append({
+					"mesh": cmi,
+					"mat": cmat,
+					"hp": 45.0,
+					"max_hp": 45.0,
+					"broken": false,
+					"local_pos": lpos
+				})
+
+func take_wall_damage(amount: float, hit_pos: Vector3, hit_norm: Vector3) -> void:
+	if stage >= 3:
+		return
+	var dmg_mult: float = main_ref.destruction_mult if main_ref != null else 1.0
+	var eff_amt := amount * dmg_mult
+	var local_hit := to_local(hit_pos)
+
+	# Find the closest intact 5% chunk(s) to the exact impact point
+	var target_idx := -1
+	var best_d := 1e9
+	for i in range(chunks.size()):
+		var ch: Dictionary = chunks[i]
+		if bool(ch["broken"]):
+			continue
+		var d: float = (ch["local_pos"] as Vector3).distance_to(local_hit)
+		if d < best_d:
+			best_d = d
+			target_idx = i
+
+	if target_idx == -1:
+		return
+
+	var target: Dictionary = chunks[target_idx]
+	target["hp"] = maxf(0.0, float(target["hp"]) - eff_amt)
+	var tmat: StandardMaterial3D = target["mat"]
+	var tmesh: MeshInstance3D = target["mesh"]
+
+	# Chipped look before breaking off
+	if float(target["hp"]) > 0.0:
+		tmat.albedo_color = orig_color.darkened(0.18)
+		tmat.roughness = 0.72
+		tmesh.scale = Vector3(0.95, 0.96, 0.95)
+		if main_ref != null:
+			main_ref.spawn_physics_debris(hit_pos, hit_norm, 2, true)
+	else:
+		# Break off ONLY this 5% chunk!
+		target["broken"] = true
+		tmesh.visible = false
+		chunks_broken += 1
+		hp = maxf(0.0, max_hp * (1.0 - float(chunks_broken) / float(chunks.size())))
+		core_mesh.visible = true
+		if rebar_group != null:
+			rebar_group.visible = true
+		if main_ref != null:
+			main_ref.register_destruction(0.6)
+			main_ref.spawn_physics_debris(to_global(target["local_pos"]), hit_norm, 5, true)
+			main_ref.spawn_smoke_puff(to_global(target["local_pos"]), 1.25, Color(0.84, 0.82, 0.78, 0.45))
+
+		# Update high-level stage based on percentage of chunks destroyed
+		if chunks_broken >= chunks.size():
+			stage = 3
+			collision_layer = 0
+			core_mesh.visible = false
+			if rebar_group != null:
+				rebar_group.visible = false
+			if stump_mesh != null:
+				stump_mesh.visible = true
+			if main_ref != null:
+				main_ref.register_destruction(2.5)
+				main_ref.play_sfx("explosion")
+				main_ref.show_banner("SÄULE KOMPLETT ZERSTÖRT!", Color(0.98, 0.45, 0.16))
+		elif chunks_broken >= 10:
+			stage = 2
+		elif chunks_broken >= 1:
+			stage = 1
+
+func reset() -> void:
+	hp = max_hp
+	stage = 0
+	chunks_broken = 0
+	collision_layer = 1
+	for ch in chunks:
+		ch["hp"] = ch["max_hp"]
+		ch["broken"] = false
+		var cmi: MeshInstance3D = ch["mesh"]
+		var cmat: StandardMaterial3D = ch["mat"]
+		cmi.visible = true
+		cmi.scale = Vector3.ONE
+		cmat.albedo_color = orig_color
+		cmat.roughness = orig_roughness
+	if core_mesh != null:
+		core_mesh.visible = false
+	if rebar_group != null:
+		rebar_group.visible = false
+	if stump_mesh != null:
+		stump_mesh.visible = false

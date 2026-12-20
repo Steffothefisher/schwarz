@@ -1,0 +1,1144 @@
+extends Node3D
+
+## Schwarz — Godot 4.8 Vulkan Forward+ Main Controller
+## Builds the Schwarz Lobby (SSR, SDFGI, Glow, Volumetric Fog, PBR Marble Textures),
+## manages waves, explosions, marble wall debris, bullet holes, ripples, orbs & pause menu.
+
+const HALL_W := 52.0
+const HALL_L := 90.0
+const HALL_H := 20.0
+
+var is_running: bool = false
+var is_paused: bool = false
+var is_game_over: bool = false
+var wave: int = 1
+var score: int = 0
+var best_score: int = 0
+var headshots: int = 0
+var combo: int = 0
+var combo_timer: float = 0.0
+var wave_cooldown: float = 0.0
+var bt_blend: float = 0.0 # Smooth 0.0..1.0 Bullet Time transition
+var kill_cam_timer: float = 0.0
+var gravity_scale: float = 1.0
+var base_time_scale: float = 0.8
+var destruction_mult: float = 1.0
+var world_env: Environment = null
+var destruction_points: float = 0.0
+var lights_broken: int = 0
+var emergency_mode: bool = false
+var lobby_lights: Array[OmniLight3D] = []
+var pillars: Array[DestructiblePillar] = []
+var destructible_lights: Array[DestructibleLight] = []
+var rigid_debris: Array[RigidBody3D] = []
+var ragdolls: Array[RigidBody3D] = []
+var crater_tex: ImageTexture = null
+
+var player: Player = null
+var hud: HUD = null
+var sfx: AudioSFX = null
+var enemies: Array[Enemy] = []
+var biomass_orbs: Array[Node3D] = []
+var medkits: Array[Node3D] = []
+var bullet_decals: Array[Node3D] = []
+var active_fx: Array[Dictionary] = []
+var flicker_light: OmniLight3D = null
+var flicker_time: float = 0.0
+
+var marble_floor_tex: Texture2D = null
+var marble_col_tex: Texture2D = null
+var floor_mat_pbr: StandardMaterial3D = null
+var wall_mat_pbr: StandardMaterial3D = null
+var col_mat_pbr: StandardMaterial3D = null
+var plinth_mat_pbr: StandardMaterial3D = null
+var soft_puff_tex: ImageTexture = null
+
+func _ready() -> void:
+	_setup_environment()
+	_build_textures()
+	_build_schwarz_lobby()
+	_load_highscore()
+
+	sfx = AudioSFX.new()
+	add_child(sfx)
+
+	player = Player.new()
+	add_child(player)
+	player.global_position = Vector3(0, 0.2, 34)
+	player.setup(self)
+
+	hud = HUD.new()
+	add_child(hud)
+	hud.setup(self)
+	hud.show_start(true)
+	Engine.time_scale = 0.8
+
+func _setup_environment() -> void:
+	var we := WorldEnvironment.new()
+	var env := Environment.new()
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = Color(0.024, 0.043, 0.035)
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color(0.68, 0.92, 0.82)
+	env.ambient_light_energy = 0.52
+
+	env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	env.glow_enabled = true
+	env.glow_intensity = 0.65
+	env.glow_bloom = 0.18
+	env.ssr_enabled = true
+	env.ssr_max_steps = 56
+	env.ssao_enabled = true
+	env.ssao_radius = 1.4
+	env.ssao_intensity = 1.6
+	env.ssil_enabled = true
+	env.ssil_radius = 4.5
+	env.ssil_intensity = 1.2
+	env.sdfgi_enabled = true
+	env.sdfgi_use_occlusion = true
+	env.volumetric_fog_enabled = true
+	env.volumetric_fog_density = 0.011
+	env.volumetric_fog_albedo = Color(0.75, 0.95, 0.85)
+	env.adjustment_enabled = true
+	env.adjustment_contrast = 1.08
+	env.adjustment_saturation = 0.94
+	we.environment = env
+	world_env = env
+	add_child(we)
+
+	var sun := DirectionalLight3D.new()
+	sun.light_color = Color(0.88, 1.0, 0.94)
+	sun.light_energy = 1.25
+	sun.shadow_enabled = true
+	sun.shadow_blur = 1.6
+	sun.directional_shadow_blend_splits = true
+	sun.rotation_degrees = Vector3(-55, 25, 0)
+	add_child(sun)
+
+	# Ambient drifting lobby dust motes (GPUParticles3D)
+	var dust := GPUParticles3D.new()
+	dust.position = Vector3(0, 9.0, 0)
+	dust.amount = 180
+	dust.lifetime = 8.0
+	dust.preprocess = 4.0
+	var dproc := ParticleProcessMaterial.new()
+	dproc.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	dproc.emission_box_extents = Vector3(24.0, 8.5, 42.0)
+	dproc.gravity = Vector3(0, -0.15, 0)
+	dproc.initial_velocity_min = 0.1
+	dproc.initial_velocity_max = 0.35
+	dproc.scale_min = 0.06
+	dproc.scale_max = 0.14
+	dust.process_material = dproc
+	var dq := QuadMesh.new()
+	dq.size = Vector2(0.45, 0.45)
+	var dmat := StandardMaterial3D.new()
+	dmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	dmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	dmat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	dmat.albedo_color = Color(0.75, 0.98, 0.88, 0.25)
+	dq.material = dmat
+	dust.draw_pass_1 = dq
+	add_child(dust)
+
+func _build_textures() -> void:
+	# Real 2K CC0 PBR Marble & Tile Textures (Color + NormalGL + Roughness) from ambientCG
+	floor_mat_pbr = StandardMaterial3D.new()
+	floor_mat_pbr.albedo_texture = load("res://assets/textures/Tiles074/Tiles074_2K-JPG_Color.jpg")
+	floor_mat_pbr.albedo_color = Color(0.28, 0.36, 0.32) # Sleek dark Schwarz marble tint
+	floor_mat_pbr.normal_enabled = true
+	floor_mat_pbr.normal_texture = load("res://assets/textures/Tiles074/Tiles074_2K-JPG_NormalGL.jpg")
+	floor_mat_pbr.normal_scale = 0.65
+	floor_mat_pbr.roughness_texture = load("res://assets/textures/Tiles074/Tiles074_2K-JPG_Roughness.jpg")
+	floor_mat_pbr.roughness = 0.28 # Crisp SSR reflections on RTX 5070!
+	floor_mat_pbr.metallic = 0.28
+	floor_mat_pbr.clearcoat_enabled = true
+	floor_mat_pbr.clearcoat = 0.65
+	floor_mat_pbr.clearcoat_roughness = 0.14
+	floor_mat_pbr.uv1_scale = Vector3(14, 24, 1)
+
+	col_mat_pbr = StandardMaterial3D.new()
+	col_mat_pbr.albedo_texture = load("res://assets/textures/Marble006/Marble006_2K-JPG_Color.jpg")
+	col_mat_pbr.normal_enabled = true
+	col_mat_pbr.normal_texture = load("res://assets/textures/Marble006/Marble006_2K-JPG_NormalGL.jpg")
+	col_mat_pbr.normal_scale = 0.55
+	col_mat_pbr.roughness_texture = load("res://assets/textures/Marble006/Marble006_2K-JPG_Roughness.jpg")
+	col_mat_pbr.roughness = 0.38
+	col_mat_pbr.metallic = 0.1
+	col_mat_pbr.uv1_scale = Vector3(1, 3.5, 1)
+
+	wall_mat_pbr = StandardMaterial3D.new()
+	wall_mat_pbr.albedo_texture = load("res://assets/textures/Marble012/Marble012_2K-JPG_Color.jpg")
+	wall_mat_pbr.albedo_color = Color(0.24, 0.31, 0.28)
+	wall_mat_pbr.normal_enabled = true
+	wall_mat_pbr.normal_texture = load("res://assets/textures/Marble012/Marble012_2K-JPG_NormalGL.jpg")
+	wall_mat_pbr.normal_scale = 0.5
+	wall_mat_pbr.roughness_texture = load("res://assets/textures/Marble012/Marble012_2K-JPG_Roughness.jpg")
+	wall_mat_pbr.roughness = 0.45
+	wall_mat_pbr.uv1_scale = Vector3(6, 2, 1)
+
+	plinth_mat_pbr = StandardMaterial3D.new()
+	plinth_mat_pbr.albedo_texture = load("res://assets/textures/Marble012/Marble012_2K-JPG_Color.jpg")
+	plinth_mat_pbr.albedo_color = Color(0.18, 0.22, 0.2)
+	plinth_mat_pbr.normal_enabled = true
+	plinth_mat_pbr.normal_texture = load("res://assets/textures/Marble012/Marble012_2K-JPG_NormalGL.jpg")
+	plinth_mat_pbr.roughness = 0.28
+	plinth_mat_pbr.metallic = 0.22
+
+	# Soft radial puff texture for realistic billowing fireballs & smoke clouds
+	var pimg := Image.create(64, 64, false, Image.FORMAT_RGBA8)
+	for py in 64:
+		for px in 64:
+			var dx := (float(px) - 31.5) / 31.5
+			var dy := (float(py) - 31.5) / 31.5
+			var dist := sqrt(dx * dx + dy * dy)
+			var a := clampf(1.0 - dist, 0.0, 1.0)
+			a = a * a
+			var noise := 0.85 + 0.15 * sin(float(px) * 0.45) * cos(float(py) * 0.45)
+			pimg.set_pixel(px, py, Color(1.0, 1.0, 1.0, clampf(a * noise, 0.0, 1.0)))
+	soft_puff_tex = ImageTexture.create_from_image(pimg)
+
+	# Projected 3D bullet crater texture for Decal nodes
+	var cimg := Image.create(64, 64, false, Image.FORMAT_RGBA8)
+	for cy in 64:
+		for cx in 64:
+			var dx := (float(cx) - 31.5) / 31.5
+			var dy := (float(cy) - 31.5) / 31.5
+			var d := sqrt(dx * dx + dy * dy)
+			var chip := clampf(1.0 - d * 1.15, 0.0, 1.0)
+			var hole := 1.0 if d < 0.28 else 0.0
+			var col_v := 0.06 if hole > 0.5 else 0.34
+			cimg.set_pixel(cx, cy, Color(col_v, col_v, col_v, chip * 0.92))
+	crater_tex = ImageTexture.create_from_image(cimg)
+
+func _add_static_box(pos: Vector3, sz: Vector3, mat: Material, collide: bool = true) -> void:
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = sz
+	mi.mesh = bm
+	mi.material_override = mat
+	mi.position = pos
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	add_child(mi)
+
+	if collide:
+		var sb := StaticBody3D.new()
+		sb.collision_layer = 1 # World
+		sb.collision_mask = 0
+		sb.position = pos
+		var cs := CollisionShape3D.new()
+		var bs := BoxShape3D.new()
+		bs.size = sz
+		cs.shape = bs
+		sb.add_child(cs)
+		add_child(sb)
+
+func _build_schwarz_lobby() -> void:
+	var floor_mat: StandardMaterial3D = floor_mat_pbr
+	var wall_mat: StandardMaterial3D = wall_mat_pbr
+	var col_mat: StandardMaterial3D = col_mat_pbr
+	var plinth_mat: StandardMaterial3D = plinth_mat_pbr
+
+	var neon_mat := StandardMaterial3D.new()
+	neon_mat.albedo_color = Color(0.88, 1.0, 0.94)
+	neon_mat.emission_enabled = true
+	neon_mat.emission = Color(0.62, 0.98, 0.8)
+	neon_mat.emission_energy_multiplier = 4.5
+
+	var rail_mat := StandardMaterial3D.new()
+	rail_mat.albedo_color = Color(0.2, 0.82, 0.6)
+	rail_mat.emission_enabled = true
+	rail_mat.emission = Color(0.12, 0.72, 0.48)
+	rail_mat.emission_energy_multiplier = 0.8
+
+	# Floor & Ceiling
+	_add_static_box(Vector3(0, -1, 0), Vector3(HALL_W, 2, HALL_L), floor_mat)
+	_add_static_box(Vector3(0, HALL_H + 0.5, 0), Vector3(HALL_W, 1, HALL_L), wall_mat)
+
+	# Outer Lobby Walls (wallrunnable!)
+	_add_static_box(Vector3(-HALL_W * 0.5, HALL_H * 0.5, 0), Vector3(1.8, HALL_H, HALL_L), wall_mat)
+	_add_static_box(Vector3(HALL_W * 0.5, HALL_H * 0.5, 0), Vector3(1.8, HALL_H, HALL_L), wall_mat)
+	_add_static_box(Vector3(0, HALL_H * 0.5, -HALL_L * 0.5), Vector3(HALL_W, HALL_H, 1.8), wall_mat)
+	_add_static_box(Vector3(0, HALL_H * 0.5, HALL_L * 0.5), Vector3(HALL_W, HALL_H, 1.8), wall_mat)
+
+	# Shootable Overhead Fluorescent Light Strips + Real OmniLights
+	for z in [-34.0, -20.4, -6.8, 6.8, 20.4, 34.0]:
+		var l := OmniLight3D.new()
+		l.position = Vector3(0, HALL_H - 2.0, z)
+		l.light_color = Color(0.84, 1.0, 0.92)
+		l.light_energy = 2.6
+		l.omni_range = 28.0
+		add_child(l)
+		lobby_lights.append(l)
+		if is_equal_approx(z, -6.8):
+			flicker_light = l
+
+		for lx in [-9.0, 9.0]:
+			var dl := DestructibleLight.new()
+			add_child(dl)
+			dl.setup(Vector3(lx, HALL_H - 0.15, z), Vector3(0.7, 0.2, 8.5), neon_mat, l, self)
+			destructible_lights.append(dl)
+
+		var mid_dl := DestructibleLight.new()
+		add_child(mid_dl)
+		mid_dl.setup(Vector3(0, HALL_H - 0.15, z), Vector3(10, 0.2, 0.7), neon_mat, l, self)
+		destructible_lights.append(mid_dl)
+
+	# 12 Towering Destructible Veined Marble Columns (intact -> chipped -> exposed core!)
+	for cz in [-30.0, -18.0, -6.0, 6.0, 18.0, 30.0]:
+		for cx in [-9.5, 9.5]:
+			var dp := DestructiblePillar.new()
+			add_child(dp)
+			dp.setup(Vector3(cx, HALL_H * 0.5, cz), Vector3(2.8, HALL_H, 2.8), col_mat, self)
+			pillars.append(dp)
+			_add_static_box(Vector3(cx, 0.8, cz), Vector3(3.3, 1.6, 3.3), plinth_mat)
+			_add_static_box(Vector3(cx, HALL_H - 0.9, cz), Vector3(3.5, 1.4, 3.5), plinth_mat, false)
+
+	# Left & Right Mezzanine Balconies
+	_add_static_box(Vector3(-20.5, 6.2, -4), Vector3(9.2, 0.9, 68), plinth_mat)
+	_add_static_box(Vector3(20.5, 6.2, -4), Vector3(9.2, 0.9, 68), plinth_mat)
+	_add_static_box(Vector3(-16.1, 7.2, -4), Vector3(0.3, 1.1, 68), rail_mat)
+	_add_static_box(Vector3(16.1, 7.2, -4), Vector3(0.3, 1.1, 68), rail_mat)
+
+	# Grand Elevator Bank at North End
+	for ex in [-10.0, -4.0, 4.0, 10.0]:
+		_add_static_box(Vector3(ex, 4.2, -HALL_L * 0.5 + 1.1), Vector3(4.2, 8.4, 0.5), plinth_mat, false)
+		_add_static_box(Vector3(ex, 8.7, -HALL_L * 0.5 + 1.2), Vector3(4.6, 0.5, 0.65), rail_mat, false)
+
+	# Security Reception Desk
+	_add_static_box(Vector3(0, 1.1, -24), Vector3(11.5, 2.2, 2.4), plinth_mat)
+	_add_static_box(Vector3(0, 2.25, -24), Vector3(11.8, 0.14, 2.6), rail_mat, false)
+
+	# Security Metal Detector Arches near Spawn
+	for sx in [-4.2, 4.2]:
+		_add_static_box(Vector3(sx - 1.1, 2.4, 24), Vector3(0.35, 4.8, 1.2), plinth_mat)
+		_add_static_box(Vector3(sx + 1.1, 2.4, 24), Vector3(0.35, 4.8, 1.2), plinth_mat)
+		_add_static_box(Vector3(sx, 4.8, 24), Vector3(2.55, 0.38, 1.25), rail_mat)
+
+func start_game() -> void:
+	for e in enemies:
+		if is_instance_valid(e):
+			e.queue_free()
+	enemies.clear()
+	for o in biomass_orbs:
+		if is_instance_valid(o):
+			o.queue_free()
+	biomass_orbs.clear()
+	for m in medkits:
+		if is_instance_valid(m):
+			m.queue_free()
+	medkits.clear()
+	for d in bullet_decals:
+		if is_instance_valid(d):
+			d.queue_free()
+	bullet_decals.clear()
+	for rb in rigid_debris:
+		if is_instance_valid(rb):
+			rb.queue_free()
+	rigid_debris.clear()
+	for rg in ragdolls:
+		if is_instance_valid(rg):
+			rg.queue_free()
+	ragdolls.clear()
+
+	wave = 1
+	score = 0
+	headshots = 0
+	combo = 0
+	combo_timer = 0.0
+	wave_cooldown = 0.0
+	bt_blend = 0.0
+	kill_cam_timer = 0.0
+	destruction_points = 0.0
+	lights_broken = 0
+	emergency_mode = false
+	for l in lobby_lights:
+		if is_instance_valid(l):
+			l.light_color = Color(0.84, 1.0, 0.92)
+			l.light_energy = 2.6
+	for p in pillars:
+		if is_instance_valid(p):
+			p.reset()
+	for dl in destructible_lights:
+		if is_instance_valid(dl):
+			dl.reset()
+	is_game_over = false
+	is_paused = false
+	is_running = true
+
+	player.global_position = Vector3(0, 0.2, 34)
+	player.velocity = Vector3.ZERO
+	player.cam_yaw = 0.0
+	player.cam_pitch = -0.1
+	player.cam_roll = 0.0
+	player.rotation.y = 0.0
+	player.shootdodge_timer = 0.0
+	player.wall_running = false
+	player.wall_kick_lock = 0.0
+	player.jumps_left = 2
+	player.hp = player.max_hp
+	player.ammo = player.max_ammo
+	player.reload_timer = 0.0
+	player.bullet_time = player.max_bullet_time
+	player.biomass = 0.0
+	player.grenades = 5
+	player.rockets = 5
+	player.painkillers = 2
+	player.select_weapon("pistols")
+
+	hud.show_start(false)
+	hud.show_pause(false)
+	hud.hide_gameover()
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	spawn_wave(1)
+
+func set_paused(p: bool) -> void:
+	if not is_running or is_game_over:
+		return
+	is_paused = p
+	hud.show_pause(p)
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if p else Input.MOUSE_MODE_CAPTURED
+
+func _load_highscore() -> void:
+	var cfg := ConfigFile.new()
+	if cfg.load("user://highscore.cfg") == OK:
+		best_score = int(cfg.get_value("stats", "best_score", 0))
+
+func _save_highscore() -> void:
+	if score > best_score:
+		best_score = score
+		var cfg := ConfigFile.new()
+		cfg.set_value("stats", "best_score", best_score)
+		cfg.save("user://highscore.cfg")
+
+func play_sfx(clip_name: String) -> void:
+	if sfx != null:
+		sfx.play(clip_name)
+
+func trigger_game_over() -> void:
+	is_game_over = true
+	is_running = false
+	_save_highscore()
+	Engine.time_scale = 1.0
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	hud.show_gameover(wave, score, headshots, best_score)
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
+		if is_running and not is_game_over:
+			set_paused(not is_paused)
+
+func spawn_wave(w: int) -> void:
+	var count := 4 + w * 2
+	show_banner("WELLE %d — FEINDKONTAKT" % w, Color(0.22, 0.74, 0.97))
+	for i in count:
+		var etype := "trooper"
+		if w >= 3 and i % 5 == 4:
+			etype = "drone"
+		elif w >= 2 and i % 4 == 3:
+			etype = "heavy"
+		var e := Enemy.new()
+		add_child(e)
+		e.setup(etype, w, self, player)
+		var on_balcony := (w >= 2 and i % 4 == 2)
+		var lane_x := (-20.0 if i % 2 == 0 else 20.0) if on_balcony else (-4.5 if i % 2 == 0 else 4.5)
+		var sz := -36.0 + float(i % 6) * 7.5
+		e.global_position = Vector3(lane_x, 7.5 if etype == "drone" else (6.9 if on_balcony else 0.1), sz)
+		enemies.append(e)
+
+func spawn_bullet(origin: Vector3, dir: Vector3, from_player: bool, dmg: float, speed: float) -> void:
+	var p := Projectile.new()
+	add_child(p)
+	p.setup("bullet", origin, dir * speed, from_player, dmg, self)
+
+func spawn_rocket(origin: Vector3, vel: Vector3) -> void:
+	var p := Projectile.new()
+	add_child(p)
+	p.setup("rocket", origin, vel, true, 220.0, self)
+
+func spawn_grenade(origin: Vector3, vel: Vector3) -> void:
+	var p := Projectile.new()
+	add_child(p)
+	p.setup("grenade", origin, vel, true, 195.0, self)
+
+func melee_damage(pos: Vector3, radius: float, dmg: float) -> void:
+	for e in enemies:
+		if is_instance_valid(e) and not e.dying and e.global_position.distance_to(pos) < radius:
+			e.stun_timer = 1.2
+			e.take_damage(dmg, false, e.global_position + Vector3(0, 1.2, 0))
+
+func trigger_explosion(pos: Vector3, radius: float, max_dmg: float, label: String) -> void:
+	play_sfx("explosion")
+	if player != null:
+		player.shake = maxf(player.shake, 0.62)
+	show_banner(label, Color(0.98, 0.55, 0.14))
+
+	# 1. Ground pressure shockwave rings
+	spawn_shockwave(pos, Color(1.0, 0.55, 0.12), radius * 1.15)
+	spawn_shockwave(pos, Color(1.0, 0.9, 0.45), radius * 0.72)
+
+	# 2. Scorched large blast crater decal + bouncing marble rubble
+	spawn_wall_impact(Vector3(pos.x, maxf(0.05, pos.y), pos.z), Vector3.UP)
+	if crater_tex != null:
+		var blast_decal := Decal.new()
+		blast_decal.texture_albedo = crater_tex
+		blast_decal.size = Vector3(4.2, 1.2, 4.2)
+		blast_decal.position = Vector3(pos.x, 0.05, pos.z)
+		add_child(blast_decal)
+		bullet_decals.append(blast_decal)
+
+	# 3. Blinding dynamic flash light illuminating the SSR marble floor & columns
+	var light_node := OmniLight3D.new()
+	light_node.position = pos + Vector3(0, 1.4, 0)
+	light_node.light_color = Color(1.0, 0.72, 0.32)
+	light_node.light_energy = 28.0
+	light_node.omni_range = radius * 3.0
+	add_child(light_node)
+	active_fx.append({"node": light_node, "light": light_node, "life": 0.62, "max_life": 0.62, "type": "light"})
+
+	# 3b. Instant white-hot ignition core sphere
+	var flash_sph := MeshInstance3D.new()
+	var smesh := SphereMesh.new()
+	smesh.radius = 1.6
+	smesh.height = 3.2
+	flash_sph.mesh = smesh
+	var fcore_mat := StandardMaterial3D.new()
+	fcore_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	fcore_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	fcore_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	fcore_mat.albedo_color = Color(1.0, 0.96, 0.78, 0.95)
+	flash_sph.material_override = fcore_mat
+	flash_sph.position = pos + Vector3(0, 0.75, 0)
+	add_child(flash_sph)
+	active_fx.append({"node": flash_sph, "mat": fcore_mat, "life": 0.16, "max_life": 0.16, "max_scale": 2.4, "type": "ripple"})
+
+	# 4. Multi-stage rising fireball plume (white-hot -> yellow -> orange -> soot) with growth curve & turbulence
+	var fire_p := GPUParticles3D.new()
+	fire_p.position = pos + Vector3(0, 0.55, 0)
+	fire_p.one_shot = true
+	fire_p.explosiveness = 0.94
+	fire_p.amount = 64
+	fire_p.lifetime = 0.95
+	var fproc := ParticleProcessMaterial.new()
+	fproc.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+	fproc.emission_sphere_radius = 1.05
+	fproc.direction = Vector3(0, 1, 0)
+	fproc.spread = 72.0
+	fproc.initial_velocity_min = 4.2
+	fproc.initial_velocity_max = 13.5
+	fproc.gravity = Vector3(0, 3.2, 0) # Hot buoyancy upward!
+	fproc.damping_min = 2.4
+	fproc.damping_max = 4.8
+	fproc.turbulence_enabled = true
+	fproc.turbulence_noise_strength = 2.2
+	fproc.scale_min = 1.6
+	fproc.scale_max = 3.8
+	var fcurve := Curve.new()
+	fcurve.add_point(Vector2(0.0, 0.4))
+	fcurve.add_point(Vector2(0.25, 1.0))
+	fcurve.add_point(Vector2(1.0, 1.65))
+	var fcurve_tex := CurveTexture.new()
+	fcurve_tex.curve = fcurve
+	fproc.scale_curve = fcurve_tex
+	var fgrad := Gradient.new()
+	fgrad.offsets = PackedFloat32Array([0.0, 0.14, 0.38, 0.72, 1.0])
+	fgrad.colors = PackedColorArray([
+		Color(1.0, 0.99, 0.9, 1.0),
+		Color(1.0, 0.76, 0.18, 0.96),
+		Color(0.98, 0.32, 0.04, 0.88),
+		Color(0.32, 0.06, 0.03, 0.48),
+		Color(0.06, 0.05, 0.05, 0.0)
+	])
+	var fgrad_tex := GradientTexture1D.new()
+	fgrad_tex.gradient = fgrad
+	fproc.color_ramp = fgrad_tex
+	fire_p.process_material = fproc
+	var fquad := QuadMesh.new()
+	fquad.size = Vector2(2.4, 2.4)
+	var fmat := StandardMaterial3D.new()
+	fmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	fmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	fmat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	fmat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	fmat.vertex_color_use_as_albedo = true
+	fmat.albedo_texture = soft_puff_tex
+	fquad.material = fmat
+	fire_p.draw_pass_1 = fquad
+	add_child(fire_p)
+	fire_p.emitting = true
+	active_fx.append({"node": fire_p, "life": 1.8, "max_life": 1.8, "type": "particle"})
+
+	# 4b. Ground-hugging radial dust skirt blast wave
+	var skirt_p := GPUParticles3D.new()
+	skirt_p.position = Vector3(pos.x, 0.35, pos.z)
+	skirt_p.one_shot = true
+	skirt_p.explosiveness = 0.95
+	skirt_p.amount = 36
+	skirt_p.lifetime = 1.4
+	var skproc := ParticleProcessMaterial.new()
+	skproc.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_RING
+	skproc.emission_ring_radius = 1.2
+	skproc.emission_ring_inner_radius = 0.4
+	skproc.emission_ring_height = 0.25
+	skproc.spread = 15.0
+	skproc.direction = Vector3(0, 0.15, 0)
+	skproc.initial_velocity_min = 8.0
+	skproc.initial_velocity_max = 16.0
+	skproc.damping_min = 4.0
+	skproc.damping_max = 6.5
+	skproc.scale_min = 2.0
+	skproc.scale_max = 3.8
+	var skgrad := Gradient.new()
+	skgrad.colors = PackedColorArray([Color(0.68, 0.64, 0.58, 0.62), Color(0.28, 0.27, 0.25, 0.0)])
+	var skgrad_tex := GradientTexture1D.new()
+	skgrad_tex.gradient = skgrad
+	skproc.color_ramp = skgrad_tex
+	skirt_p.process_material = skproc
+	var skquad := QuadMesh.new()
+	skquad.size = Vector2(2.2, 2.2)
+	var skmat := StandardMaterial3D.new()
+	skmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	skmat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	skmat.vertex_color_use_as_albedo = true
+	skmat.albedo_texture = soft_puff_tex
+	skquad.material = skmat
+	skirt_p.draw_pass_1 = skquad
+	add_child(skirt_p)
+	skirt_p.emitting = true
+	active_fx.append({"node": skirt_p, "life": 2.0, "max_life": 2.0, "type": "particle"})
+
+	# 5. Lingering dark billowing smoke column with turbulence
+	var smoke_p := GPUParticles3D.new()
+	smoke_p.position = pos + Vector3(0, 0.9, 0)
+	smoke_p.one_shot = true
+	smoke_p.explosiveness = 0.78
+	smoke_p.amount = 48
+	smoke_p.lifetime = 3.2
+	var sproc := ParticleProcessMaterial.new()
+	sproc.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+	sproc.emission_sphere_radius = 1.6
+	sproc.direction = Vector3(0, 1, 0)
+	sproc.spread = 56.0
+	sproc.initial_velocity_min = 2.4
+	sproc.initial_velocity_max = 8.4
+	sproc.gravity = Vector3(0, 1.8, 0)
+	sproc.damping_min = 1.9
+	sproc.damping_max = 3.4
+	sproc.turbulence_enabled = true
+	sproc.turbulence_noise_strength = 1.6
+	sproc.scale_min = 2.6
+	sproc.scale_max = 5.2
+	var sgrad := Gradient.new()
+	sgrad.offsets = PackedFloat32Array([0.0, 0.22, 0.7, 1.0])
+	sgrad.colors = PackedColorArray([
+		Color(0.26, 0.21, 0.18, 0.78),
+		Color(0.12, 0.12, 0.12, 0.65),
+		Color(0.08, 0.08, 0.08, 0.35),
+		Color(0.05, 0.05, 0.05, 0.0)
+	])
+	var sgrad_tex := GradientTexture1D.new()
+	sgrad_tex.gradient = sgrad
+	sproc.color_ramp = sgrad_tex
+	smoke_p.process_material = sproc
+	var squad := QuadMesh.new()
+	squad.size = Vector2(2.8, 2.8)
+	var smat := StandardMaterial3D.new()
+	smat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	smat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	smat.vertex_color_use_as_albedo = true
+	smat.albedo_texture = soft_puff_tex
+	squad.material = smat
+	smoke_p.draw_pass_1 = squad
+	add_child(smoke_p)
+	smoke_p.emitting = true
+	active_fx.append({"node": smoke_p, "life": 3.8, "max_life": 3.8, "type": "particle"})
+
+	# 6. High-velocity glowing hot sparks & embers
+	var spark_p := GPUParticles3D.new()
+	spark_p.position = pos + Vector3(0, 0.6, 0)
+	spark_p.one_shot = true
+	spark_p.explosiveness = 0.97
+	spark_p.amount = 95
+	spark_p.lifetime = 1.15
+	var kproc := ParticleProcessMaterial.new()
+	kproc.direction = Vector3(0, 1, 0)
+	kproc.spread = 88.0
+	kproc.initial_velocity_min = 10.5
+	kproc.initial_velocity_max = 26.0
+	kproc.gravity = Vector3(0, -19.0, 0)
+	var kgrad := Gradient.new()
+	kgrad.colors = PackedColorArray([Color(1.0, 0.97, 0.6, 1.0), Color(1.0, 0.38, 0.05, 0.0)])
+	var kgrad_tex := GradientTexture1D.new()
+	kgrad_tex.gradient = kgrad
+	kproc.color_ramp = kgrad_tex
+	spark_p.process_material = kproc
+	var kmesh := BoxMesh.new()
+	kmesh.size = Vector3(0.06, 0.06, 0.36)
+	var kmat := StandardMaterial3D.new()
+	kmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	kmat.vertex_color_use_as_albedo = true
+	kmesh.material = kmat
+	spark_p.draw_pass_1 = kmesh
+	add_child(spark_p)
+	spark_p.emitting = true
+	active_fx.append({"node": spark_p, "life": 1.6, "max_life": 1.6, "type": "particle"})
+
+	for e in enemies:
+		if is_instance_valid(e) and not e.dying:
+			var d: float = e.global_position.distance_to(pos)
+			if d < radius:
+				e.stun_timer = 1.1
+				# Blast impulse knockback away from explosion epicenter!
+				var push := (e.global_position - pos).normalized()
+				e.velocity += push * (12.0 * (1.0 - d / radius)) + Vector3(0, 6.5, 0)
+				e.take_damage(max_dmg * (1.0 - (d / radius) * 0.45), false, e.global_position + Vector3(0, 1.2, 0), push)
+
+	# Persistent Debris & Ragdoll shockwave reaction (Feature #6)!
+	for rb in rigid_debris:
+		if is_instance_valid(rb):
+			var dist := rb.global_position.distance_to(pos)
+			if dist < radius * 1.4:
+				var pdir := (rb.global_position - pos).normalized()
+				rb.apply_central_impulse((pdir + Vector3(0, 0.55, 0)).normalized() * (14.0 * (1.0 - dist / (radius * 1.4))))
+	for rg in ragdolls:
+		if is_instance_valid(rg):
+			var dist := rg.global_position.distance_to(pos)
+			if dist < radius * 1.3:
+				var pdir := (rg.global_position - pos).normalized()
+				rg.apply_central_impulse((pdir + Vector3(0, 0.45, 0)).normalized() * (18.0 * (1.0 - dist / (radius * 1.3))))
+
+	# Blast damage to nearby DestructiblePillars & DestructibleLights!
+	for p in pillars:
+		if is_instance_valid(p) and p.stage < 3:
+			var pdist := Vector2(p.global_position.x - pos.x, p.global_position.z - pos.z).length()
+			if pdist < radius * 1.35:
+				var pnorm := (Vector3(pos.x, 2.0, pos.z) - Vector3(p.global_position.x, 2.0, p.global_position.z)).normalized()
+				p.take_wall_damage(max_dmg * 0.9 * (1.0 - pdist / (radius * 1.5)), Vector3(p.global_position.x, 2.2, p.global_position.z), pnorm)
+	for dl in destructible_lights:
+		if is_instance_valid(dl) and not dl.broken:
+			if dl.global_position.distance_to(pos) < radius * 2.2:
+				dl.take_wall_damage(100.0, dl.global_position, Vector3.DOWN)
+
+func spawn_shell_casing(pos: Vector3, side_dir: Vector3) -> void:
+	var c := MeshInstance3D.new()
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = 0.03
+	cyl.bottom_radius = 0.03
+	cyl.height = 0.13
+	c.mesh = cyl
+	var cmat := StandardMaterial3D.new()
+	cmat.albedo_color = Color(0.95, 0.78, 0.25)
+	cmat.metallic = 0.9
+	cmat.roughness = 0.22
+	c.material_override = cmat
+	c.position = pos
+	add_child(c)
+	var vel := side_dir * randf_range(2.8, 4.8) + Vector3(randf_range(-0.8, 0.8), randf_range(2.2, 4.0), randf_range(-0.8, 0.8))
+	active_fx.append({"node": c, "mat": cmat, "vel": vel, "life": 1.6, "max_life": 1.6, "type": "debris"})
+
+func spawn_smoke_puff(pos: Vector3, scale_val: float = 0.65, col: Color = Color(0.85, 0.88, 0.9, 0.42)) -> void:
+	if soft_puff_tex == null:
+		return
+	var mi := MeshInstance3D.new()
+	var qm := QuadMesh.new()
+	qm.size = Vector2(scale_val, scale_val)
+	mi.mesh = qm
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	mat.albedo_color = col
+	mat.albedo_texture = soft_puff_tex
+	mi.material_override = mat
+	mi.position = pos
+	add_child(mi)
+	active_fx.append({"node": mi, "mat": mat, "life": 0.45, "max_life": 0.45, "max_scale": 2.2, "type": "ripple"})
+
+func spawn_blood_splatter(pos: Vector3) -> void:
+	var decal := MeshInstance3D.new()
+	var qm := QuadMesh.new()
+	qm.size = Vector2(randf_range(0.55, 1.15), randf_range(0.55, 1.15))
+	decal.mesh = qm
+	var dmat := StandardMaterial3D.new()
+	dmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	dmat.albedo_color = Color(0.52, 0.04, 0.06, 0.72)
+	dmat.albedo_texture = soft_puff_tex
+	dmat.roughness = 0.25
+	decal.material_override = dmat
+	decal.position = Vector3(pos.x, 0.03, pos.z)
+	decal.rotation_degrees.x = -90.0
+	add_child(decal)
+	bullet_decals.append(decal)
+	if bullet_decals.size() > 160:
+		var old: Node3D = bullet_decals.pop_front()
+		if is_instance_valid(old):
+			old.queue_free()
+
+func register_ragdoll(rb: RigidBody3D) -> void:
+	ragdolls.append(rb)
+	if ragdolls.size() > 24:
+		var old: RigidBody3D = ragdolls.pop_front()
+		if is_instance_valid(old):
+			old.queue_free()
+
+func spawn_blood_spray(pos: Vector3, is_headshot: bool = false) -> void:
+	# High-impact directional crimson blood droplet spray (GPUParticles3D)!
+	var bp := GPUParticles3D.new()
+	bp.position = pos
+	bp.one_shot = true
+	bp.explosiveness = 0.94
+	bp.amount = 38 if is_headshot else 20
+	bp.lifetime = 0.72
+	var bproc := ParticleProcessMaterial.new()
+	bproc.direction = Vector3(0, 0.5, 0)
+	bproc.spread = 85.0
+	bproc.initial_velocity_min = 3.2
+	bproc.initial_velocity_max = 9.5 if is_headshot else 6.8
+	bproc.gravity = Vector3(0, -16.0, 0)
+	bproc.scale_min = 0.14 if is_headshot else 0.1
+	bproc.scale_max = 0.34 if is_headshot else 0.24
+	var bgrad := Gradient.new()
+	bgrad.colors = PackedColorArray([Color(0.85, 0.04, 0.06, 0.95), Color(0.32, 0.01, 0.02, 0.0)])
+	var bgt := GradientTexture1D.new()
+	bgt.gradient = bgrad
+	bproc.color_ramp = bgt
+	bp.process_material = bproc
+	var bquad := QuadMesh.new()
+	bquad.size = Vector2(0.45, 0.45)
+	var bmat := StandardMaterial3D.new()
+	bmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	bmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	bmat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	bmat.vertex_color_use_as_albedo = true
+	bmat.albedo_texture = soft_puff_tex
+	bquad.material = bmat
+	bp.draw_pass_1 = bquad
+	add_child(bp)
+	bp.emitting = true
+	active_fx.append({"node": bp, "life": 1.1, "max_life": 1.1, "type": "particle"})
+
+func on_enemy_hit(e: Enemy, dmg: float, is_headshot: bool, pos: Vector3) -> void:
+	if hud != null:
+		hud.flash_hitmarker(is_headshot)
+	spawn_blood_spray(pos, is_headshot)
+	spawn_blood_splatter(e.global_position)
+	if is_headshot:
+		headshots += 1
+		play_sfx("headshot")
+		player.bullet_time = minf(player.max_bullet_time, player.bullet_time + 10.0)
+		show_banner("HEADSHOT! -%d" % int(dmg), Color(0.98, 0.82, 0.12))
+		spawn_shockwave(pos, Color(0.98, 0.82, 0.12), 2.2)
+	else:
+		play_sfx("hit")
+
+func register_destruction(pts: float) -> void:
+	destruction_points = minf(100.0, destruction_points + pts * destruction_mult)
+	# Dynamic lobby dust haze thickens with battle destruction (Feature #7)!
+	if world_env != null:
+		world_env.volumetric_fog_density = lerpf(0.011, 0.032, destruction_points / 100.0)
+
+func on_bullet_dodged(_pos: Vector3) -> void:
+	if player != null:
+		player.bullet_time = minf(player.max_bullet_time, player.bullet_time + 12.0)
+	combo += 1
+	combo_timer = 4.5
+	score += 35
+	show_banner("DODGE-TIME! +12 FOCUS", Color(0.22, 0.92, 1.0))
+
+func gunfu_strike(pos: Vector3, fwd: Vector3) -> void:
+	for e in enemies:
+		if is_instance_valid(e) and not e.dying and e.global_position.distance_to(pos) < 3.8:
+			var is_finisher := (e.hp <= 45.0)
+			e.stun_timer = 1.35
+			e.velocity += fwd * 14.0 + Vector3(0, 4.5, 0)
+			e.take_damage(999.0 if is_finisher else 55.0, is_finisher, e.global_position + Vector3(0, 1.35, 0), fwd)
+			if is_finisher:
+				show_banner("GUN-FU FINISHER!", Color(0.98, 0.82, 0.12))
+			else:
+				show_banner("GUN-FU KICK!", Color(0.98, 0.62, 0.16))
+			return
+
+func spawn_thrown_weapon(origin: Vector3, vel: Vector3) -> void:
+	var p := Projectile.new()
+	add_child(p)
+	p.setup("bullet", origin, vel, true, 58.0, self)
+	if p.visual_mesh != null:
+		p.visual_mesh.scale = Vector3(2.8, 1.8, 1.2)
+
+func on_light_destroyed(hit_pos: Vector3, hit_norm: Vector3) -> void:
+	lights_broken += 1
+	register_destruction(3.5)
+	play_sfx("glass_break")
+	spawn_physics_debris(hit_pos, hit_norm, 8, false)
+	show_banner("LICHT ZERSCHOSSEN!", Color(0.98, 0.85, 0.25))
+	if lights_broken >= 4 and not emergency_mode:
+		emergency_mode = true
+		show_banner("NOTBELEUCHTUNG AKTIV!", Color(0.98, 0.2, 0.2))
+		for l in lobby_lights:
+			if is_instance_valid(l) and l.light_energy > 0.0:
+				l.light_color = Color(1.0, 0.18, 0.16)
+				l.light_energy = 1.9
+
+func spawn_physics_debris(pos: Vector3, normal: Vector3, count: int = 5, is_marble: bool = true) -> void:
+	for i in count:
+		var rb := RigidBody3D.new()
+		rb.collision_layer = 0
+		rb.collision_mask = 1 # Bounce & settle realistically on marble floor!
+		rb.mass = 0.6
+		var s := randf_range(0.14, 0.34)
+		var cs := CollisionShape3D.new()
+		var bs := BoxShape3D.new()
+		bs.size = Vector3(s, s * 0.7, s)
+		cs.shape = bs
+		rb.add_child(cs)
+		var mi := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = bs.size
+		mi.mesh = bm
+		var mat := StandardMaterial3D.new()
+		mat.albedo_color = Color(0.86, 0.89, 0.87) if is_marble else Color(0.85, 0.96, 1.0)
+		mat.roughness = 0.35 if is_marble else 0.1
+		mi.material_override = mat
+		rb.add_child(mi)
+		rb.position = pos + normal * 0.28
+		add_child(rb)
+		var impulse := normal * randf_range(3.5, 8.0) + Vector3(randf_range(-4.0, 4.0), randf_range(1.5, 5.5), randf_range(-4.0, 4.0))
+		rb.apply_central_impulse(impulse)
+		rigid_debris.append(rb)
+		if rigid_debris.size() > 220:
+			var old: RigidBody3D = rigid_debris.pop_front()
+			if is_instance_valid(old):
+				old.queue_free()
+
+func on_enemy_killed(e: Enemy, is_headshot: bool) -> void:
+	combo += 1
+	combo_timer = 4.5
+	var mult := 3 if combo >= 10 else (2 if combo >= 5 else 1)
+	score += ((200 if e.enemy_type == "heavy" else 100) + (75 if is_headshot else 0)) * mult
+	player.bullet_time = minf(player.max_bullet_time, player.bullet_time + 18.0)
+	player.biomass = minf(100.0, player.biomass + 12.0)
+	player.grenades += 5
+	player.rockets += 5
+	# Last enemy of the wave triggers cinematic Kill-Cam slow-mo!
+	var alive_left := enemies.filter(func(en): return is_instance_valid(en) and not en.dying).size()
+	if alive_left == 0:
+		kill_cam_timer = 0.95
+		show_banner("WAVE CLEARED — KILL CAM!", Color(0.98, 0.84, 0.2))
+	elif not is_headshot:
+		show_banner("+5 GRANATEN  +5 ROCKETS", Color(0.29, 0.87, 0.5))
+
+	# Drop glowing Biomass Orb
+	var orb := MeshInstance3D.new()
+	var sph := SphereMesh.new()
+	sph.radius = 0.36
+	sph.height = 0.72
+	orb.mesh = sph
+	var omat := StandardMaterial3D.new()
+	omat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	omat.albedo_color = Color(0.98, 0.2, 0.22)
+	orb.material_override = omat
+	orb.position = Vector3(e.global_position.x, maxf(0.6, e.global_position.y + 0.6), e.global_position.z)
+	add_child(orb)
+	biomass_orbs.append(orb)
+
+	# 25% Painkiller Medkit drop
+	if randf() < 0.25:
+		var med := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(0.55, 0.35, 0.42)
+		med.mesh = bm
+		var mmat := StandardMaterial3D.new()
+		mmat.albedo_color = Color(0.22, 0.74, 0.97)
+		mmat.emission_enabled = true
+		mmat.emission = Color(0.12, 0.62, 0.95)
+		mmat.emission_energy_multiplier = 2.5
+		med.material_override = mmat
+		med.position = Vector3(e.global_position.x + 0.8, 0.65, e.global_position.z)
+		add_child(med)
+		medkits.append(med)
+
+func try_consume_orb(pos: Vector3) -> void:
+	for i in range(biomass_orbs.size() - 1, -1, -1):
+		var o: Node3D = biomass_orbs[i]
+		if is_instance_valid(o) and o.global_position.distance_to(pos) < 5.0:
+			o.queue_free()
+			biomass_orbs.remove_at(i)
+			player.hp = minf(player.max_hp, player.hp + 25.0)
+			player.biomass = minf(100.0, player.biomass + 35.0)
+			play_sfx("consume")
+			show_banner("CONSUME! +25 HP & +35% BIOMASSE", Color(0.29, 0.87, 0.5))
+			spawn_shockwave(pos, Color(0.22, 0.85, 0.45), 3.0)
+			return
+
+func spawn_ripple(pos: Vector3, dir: Vector3, col: Color, max_scale: float, inner_r: float = 0.12, outer_r: float = 0.2) -> void:
+	var mi := MeshInstance3D.new()
+	var tm := TorusMesh.new()
+	tm.inner_radius = inner_r
+	tm.outer_radius = outer_r
+	tm.rings = 16
+	tm.ring_segments = 6
+	mi.mesh = tm
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.albedo_color = col
+	mi.material_override = mat
+	mi.position = pos
+	add_child(mi)
+	if dir.length_squared() > 0.01:
+		mi.look_at(pos + dir, Vector3.UP)
+		mi.rotate_object_local(Vector3.RIGHT, PI * 0.5)
+	active_fx.append({"node": mi, "mat": mat, "life": 0.42, "max_life": 0.42, "max_scale": max_scale, "type": "ripple"})
+
+func spawn_shockwave(pos: Vector3, col: Color, max_scale: float) -> void:
+	var mi := MeshInstance3D.new()
+	var tm := TorusMesh.new()
+	tm.inner_radius = 0.35
+	tm.outer_radius = 0.55
+	tm.rings = 24
+	tm.ring_segments = 6
+	mi.mesh = tm
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.albedo_color = col
+	mi.material_override = mat
+	mi.position = Vector3(pos.x, maxf(0.2, pos.y), pos.z)
+	add_child(mi)
+	active_fx.append({"node": mi, "mat": mat, "life": 0.38, "max_life": 0.38, "max_scale": max_scale, "type": "ripple"})
+
+func spawn_wall_impact(pos: Vector3, normal: Vector3) -> void:
+	if randf() < 0.32:
+		play_sfx("ricochet")
+	register_destruction(0.15)
+
+	# Projected 3D Decal bullet crater (wraps cleanly onto columns & walls!)
+	var decal := Decal.new()
+	decal.texture_albedo = crater_tex
+	decal.size = Vector3(0.46, 0.46, 0.46)
+	decal.position = pos
+	add_child(decal)
+	if absf(normal.y) < 0.99:
+		decal.look_at(decal.position + normal, Vector3.UP)
+		decal.rotate_object_local(Vector3.RIGHT, PI * 0.5)
+	bullet_decals.append(decal)
+	if bullet_decals.size() > 140:
+		var old: Node3D = bullet_decals.pop_front()
+		if is_instance_valid(old):
+			old.queue_free()
+
+	# Short impact spark OmniLight3D flash
+	var sp_l := OmniLight3D.new()
+	sp_l.position = pos + normal * 0.16
+	sp_l.light_color = Color(1.0, 0.85, 0.35)
+	sp_l.light_energy = 3.2
+	sp_l.omni_range = 3.2
+	add_child(sp_l)
+	active_fx.append({"node": sp_l, "light": sp_l, "life": 0.08, "max_life": 0.08, "type": "light"})
+
+	# Real physics bouncing marble chunks!
+	spawn_physics_debris(pos, normal, 3, true)
+
+func show_banner(text: String, col: Color) -> void:
+	if hud != null:
+		hud.show_banner(text, col)
+
+func _process(delta: float) -> void:
+	if not is_running or is_paused or is_game_over:
+		return
+
+	# Centralized Smooth BulletTimeManager (0.15s smooth blend + Audio LowPass/Reverb + Kill-Cam!)
+	var real_dt := delta / maxf(0.05, Engine.time_scale)
+	if kill_cam_timer > 0.0:
+		kill_cam_timer -= real_dt
+	var target_bt := 1.0 if ((player != null and player.bt_active) or kill_cam_timer > 0.0) else 0.0
+	bt_blend = move_toward(bt_blend, target_bt, real_dt / 0.15)
+	Engine.time_scale = lerpf(base_time_scale, 0.18 if kill_cam_timer > 0.0 else 0.224, bt_blend)
+	if sfx != null:
+		sfx.set_bullet_time_filter(bt_blend)
+
+	if combo_timer > 0.0:
+		combo_timer -= delta
+		if combo_timer <= 0.0:
+			combo = 0
+
+	# Subtle realistic fluorescent ceiling buzz/flicker
+	if flicker_light != null:
+		flicker_time += delta
+		flicker_light.light_energy = 2.6 if sin(flicker_time * 17.0) * sin(flicker_time * 3.7) > -0.78 else 1.45
+
+	# Clean up dead enemy refs & check next wave
+	enemies = enemies.filter(func(e): return is_instance_valid(e) and not e.dying)
+	if enemies.is_empty():
+		wave_cooldown += delta / maxf(0.05, Engine.time_scale)
+		if wave_cooldown > 2.0:
+			wave += 1
+			wave_cooldown = 0.0
+			spawn_wave(wave)
+
+	# Auto-collect Medkits
+	for i in range(medkits.size() - 1, -1, -1):
+		var m: Node3D = medkits[i]
+		if not is_instance_valid(m):
+			medkits.remove_at(i)
+			continue
+		m.rotation.y += delta * 2.5
+		if m.global_position.distance_to(player.global_position) < 2.2:
+			player.painkillers += 1
+			play_sfx("heal")
+			show_banner("+1 PAINKILLER", Color(0.22, 0.74, 0.97))
+			m.queue_free()
+			medkits.remove_at(i)
+
+	# Auto-collect Healing / Biomass Orbs (gentle magnet pull < 7.0m, instant pickup < 3.0m)
+	for i in range(biomass_orbs.size() - 1, -1, -1):
+		var o: Node3D = biomass_orbs[i]
+		if not is_instance_valid(o):
+			biomass_orbs.remove_at(i)
+			continue
+		var odist: float = o.global_position.distance_to(player.global_position)
+		if odist < 3.0:
+			o.queue_free()
+			biomass_orbs.remove_at(i)
+			player.hp = minf(player.max_hp, player.hp + 25.0)
+			player.biomass = minf(100.0, player.biomass + 35.0)
+			play_sfx("consume")
+			show_banner("HEILUNG! +25 HP & +35% BIOMASSE", Color(0.29, 0.87, 0.5))
+			spawn_shockwave(player.global_position, Color(0.22, 0.85, 0.45), 2.8)
+		elif odist < 7.0:
+			var ptarget := player.global_position + Vector3(0, 1.0, 0)
+			o.global_position = o.global_position.lerp(ptarget, minf(1.0, real_dt * 6.5))
+
+	# Update Ripples, Shockwaves & Bouncing Marble Debris
+	for i in range(active_fx.size() - 1, -1, -1):
+		var fx: Dictionary = active_fx[i]
+		var n: Node3D = fx["node"]
+		fx["life"] -= delta
+		if fx["life"] <= 0.0 or not is_instance_valid(n):
+			if is_instance_valid(n):
+				n.queue_free()
+			active_fx.remove_at(i)
+			continue
+		var t: float = 1.0 - (float(fx["life"]) / float(fx["max_life"]))
+		if fx["type"] == "light":
+			var ln: OmniLight3D = fx["light"]
+			ln.light_energy = 18.0 * (1.0 - t) * (1.0 - t)
+		elif fx["type"] == "particle":
+			pass # GPU particle emitter self-runs and is freed when life expires
+		elif fx["type"] == "ripple":
+			var sc: float = 1.0 + t * float(fx["max_scale"])
+			n.scale = Vector3(sc, sc, sc)
+			var mat: StandardMaterial3D = fx["mat"]
+			mat.albedo_color.a = (1.0 - t) * 0.65
+		else:
+			var vel: Vector3 = fx["vel"]
+			vel.y -= 20.0 * delta
+			n.position += vel * delta
+			n.rotate_x(8.0 * delta)
+			n.rotate_y(6.0 * delta)
+			if n.position.y < 0.1 and vel.y < 0.0:
+				n.position.y = 0.1
+				vel.y *= -0.38
+				vel.x *= 0.65
+				vel.z *= 0.65
+			fx["vel"] = vel

@@ -1,0 +1,469 @@
+extends CanvasLayer
+class_name HUD
+
+## Crisp Neo-Noir HUD for Godot 4:
+## HP, Bullet Time, Biomass, Ammo, Rockets, Grenades, Painkillers,
+## Combo Style Rank (D->S), Centered Crosshair, Live Radar, Vignettes & Menus.
+
+var main_ref: Node = null
+
+var hp_bar: ProgressBar
+var bt_bar: ProgressBar
+var bt_lbl: Label
+var bio_bar: ProgressBar
+var ammo_lbl: Label
+var rockets_lbl: Label
+var grenades_lbl: Label
+var pk_lbl: Label
+var wave_lbl: Label
+var score_lbl: Label
+var banner_lbl: Label
+var combo_lbl: Label
+var bt_vig: ColorRect
+var hit_vig: ColorRect
+var hit_timer: float = 0.0
+var banner_timer: float = 0.0
+var hitmarker_timer: float = 0.0
+var hitmarker_crit: bool = false
+var crosshair_ticks: Array[ColorRect] = []
+var crosshair_dot: ColorRect
+var radar_ctrl: RadarControl
+var pause_stats_lbl: Label
+var weapon_buttons: Dictionary = {}
+
+var start_overlay: PanelContainer
+var pause_overlay: PanelContainer
+var gameover_overlay: PanelContainer
+var gameover_desc: Label
+
+func setup(p_main: Node) -> void:
+	main_ref = p_main
+	_build_ui()
+
+func _build_ui() -> void:
+	# Bullet Time & Hit Vignettes
+	bt_vig = ColorRect.new()
+	bt_vig.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bt_vig.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bt_vig.color = Color(0.02, 0.45, 0.78, 0.0)
+	add_child(bt_vig)
+
+	hit_vig = ColorRect.new()
+	hit_vig.set_anchors_preset(Control.PRESET_FULL_RECT)
+	hit_vig.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hit_vig.color = Color(0.88, 0.12, 0.15, 0.0)
+	add_child(hit_vig)
+
+	# Exact Center Crosshair
+	var ch_outer := ColorRect.new()
+	ch_outer.size = Vector2(22, 22)
+	ch_outer.set_anchors_preset(Control.PRESET_CENTER)
+	ch_outer.offset_left = -11
+	ch_outer.offset_top = -11
+	ch_outer.offset_right = 11
+	ch_outer.offset_bottom = 11
+	ch_outer.color = Color(1, 1, 1, 0.0)
+	ch_outer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(ch_outer)
+
+	var dot := ColorRect.new()
+	dot.size = Vector2(4, 4)
+	dot.position = Vector2(9, 9)
+	dot.color = Color(0.22, 0.85, 1.0, 0.95)
+	dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ch_outer.add_child(dot)
+	crosshair_dot = dot
+	for rect_args in [
+		[Vector2(10, 0), Vector2(2, 6)],
+		[Vector2(10, 16), Vector2(2, 6)],
+		[Vector2(0, 10), Vector2(6, 2)],
+		[Vector2(16, 10), Vector2(6, 2)]
+	]:
+		var tick := ColorRect.new()
+		tick.position = rect_args[0]
+		tick.size = rect_args[1]
+		tick.color = Color(1, 1, 1, 0.92)
+		tick.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		ch_outer.add_child(tick)
+		crosshair_ticks.append(tick)
+
+	# Live Schwarz Lobby Radar (top-left below HUD bar)
+	radar_ctrl = RadarControl.new()
+	radar_ctrl.main_ref = main_ref
+	radar_ctrl.position = Vector2(14, 78)
+	radar_ctrl.size = Vector2(132, 132)
+	add_child(radar_ctrl)
+	var rl := Label.new()
+	rl.text = "LOBBY RADAR"
+	rl.position = Vector2(14, 212)
+	rl.custom_minimum_size = Vector2(132, 18)
+	rl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	rl.add_theme_font_size_override("font_size", 10)
+	rl.add_theme_color_override("font_color", Color(0.42, 0.92, 0.72))
+	add_child(rl)
+
+	# Top Bar Container
+	var top := PanelContainer.new()
+	top.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	top.offset_left = 14
+	top.offset_top = 12
+	top.offset_right = -14
+	top.offset_bottom = 66
+	var top_style := StyleBoxFlat.new()
+	top_style.bg_color = Color(0.05, 0.06, 0.09, 0.86)
+	top_style.corner_radius_top_left = 10
+	top_style.corner_radius_top_right = 10
+	top_style.corner_radius_bottom_left = 10
+	top_style.corner_radius_bottom_right = 10
+	top_style.border_color = Color(1, 1, 1, 0.14)
+	top_style.set_border_width_all(1)
+	top.add_theme_stylebox_override("panel", top_style)
+	add_child(top)
+
+	var hbox := HBoxContainer.new()
+	hbox.add_theme_constant_override("separation", 14)
+	hbox.alignment = BoxContainer.ALIGNMENT_CENTER
+	top.add_child(hbox)
+
+	var brand := Label.new()
+	brand.text = "SCHWARZ"
+	brand.add_theme_color_override("font_color", Color(0.95, 0.28, 0.28))
+	brand.add_theme_font_size_override("font_size", 14)
+	hbox.add_child(brand)
+
+	hp_bar = _make_bar(hbox, Color(0.22, 0.82, 0.45), "HP")
+	bt_bar = _make_bar(hbox, Color(0.22, 0.74, 0.97), "BULLET TIME")
+	bio_bar = _make_bar(hbox, Color(0.95, 0.24, 0.36), "BIOMASSE")
+
+	ammo_lbl = _make_stat(hbox, "AMMO 24/24")
+	rockets_lbl = _make_stat(hbox, "RKT 5")
+	grenades_lbl = _make_stat(hbox, "GRN 5")
+	pk_lbl = _make_stat(hbox, "MED 2")
+	wave_lbl = _make_stat(hbox, "W1")
+	score_lbl = _make_stat(hbox, "0 PTS")
+
+	# Action Banner (top center)
+	banner_lbl = Label.new()
+	banner_lbl.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	banner_lbl.offset_left = -260
+	banner_lbl.offset_right = 260
+	banner_lbl.offset_top = 82
+	banner_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	banner_lbl.add_theme_font_size_override("font_size", 22)
+	banner_lbl.modulate.a = 0.0
+	add_child(banner_lbl)
+
+	# Combo Label (top right)
+	combo_lbl = Label.new()
+	combo_lbl.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	combo_lbl.offset_left = -180
+	combo_lbl.offset_right = -20
+	combo_lbl.offset_top = 84
+	combo_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	combo_lbl.add_theme_color_override("font_color", Color(0.98, 0.82, 0.12))
+	combo_lbl.add_theme_font_size_override("font_size", 26)
+	combo_lbl.text = ""
+	add_child(combo_lbl)
+
+	# Bottom Weapon Dock
+	var dock := HBoxContainer.new()
+	dock.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	dock.offset_top = -54
+	dock.offset_bottom = -12
+	dock.alignment = BoxContainer.ALIGNMENT_CENTER
+	dock.add_theme_constant_override("separation", 10)
+	add_child(dock)
+	for entry in [
+		["pistols", "[1] Dual Pistols"],
+		["claws", "[2] Bio-Claws"],
+		["hammer", "[3] Hammerfists"],
+		["rocket", "[4] Rocket Launcher"]
+	]:
+		var btn := Label.new()
+		btn.text = "  " + entry[1] + "  "
+		btn.add_theme_font_size_override("font_size", 13)
+		dock.add_child(btn)
+		weapon_buttons[entry[0]] = btn
+
+	var hint := Label.new()
+	hint.text = "  |  WASD  |  Ctrl Slide  |  Space x2 Wallrun  |  F Gun-Fu  |  T Wurf  |  MMB/G Grenade  |  P Inf-BT  |  O Dauerfeuer  |  ESC"
+	hint.add_theme_color_override("font_color", Color(0.75, 0.8, 0.88))
+	hint.add_theme_font_size_override("font_size", 11)
+	dock.add_child(hint)
+
+	# Overlays
+	start_overlay = _make_overlay(
+		"SCHWARZ",
+		"Vulkan Forward+ Schwarz Lobby | SSR Reflexionen | SDFGI | 3D Wallrunning & Double Jump\nBullet Time (0.224x) | Shootdodge | 2.5x Headshots | Rocket Launcher & Grenades (+5 pro Kill)\n\nKlicke STARTEN für Pointer Lock.",
+		"EINSATZ STARTEN",
+		func(): main_ref.start_game()
+	)
+	add_child(start_overlay)
+
+	pause_overlay = _make_overlay(
+		"PAUSE — MENÜ",
+		"WASD Bewegen | Ctrl Slide | Space x2 Jump/Wallrun | E Shootdodge | F Gun-Fu | T Waffenwurf\nMMB/G Granate | Shift/RMB BT | P Unendlich BT | O Dauerfeuer | C Consume | X Devastator | H Heal",
+		"WEITERSPIELEN",
+		func(): main_ref.set_paused(false),
+		true
+	)
+	pause_overlay.visible = false
+	add_child(pause_overlay)
+
+	gameover_overlay = _make_overlay(
+		"SYSTEM TERMINIERT",
+		"",
+		"NEUER EINSATZ",
+		func(): main_ref.start_game(),
+		false
+	)
+	gameover_overlay.visible = false
+	add_child(gameover_overlay)
+
+func _make_bar(parent: Control, col: Color, label_text: String) -> ProgressBar:
+	var vb := VBoxContainer.new()
+	vb.custom_minimum_size = Vector2(120, 0)
+	var l := Label.new()
+	l.text = label_text
+	l.add_theme_font_size_override("font_size", 10)
+	l.add_theme_color_override("font_color", Color(0.8, 0.85, 0.9))
+	if label_text == "BULLET TIME":
+		bt_lbl = l
+	vb.add_child(l)
+	var pb := ProgressBar.new()
+	pb.show_percentage = false
+	pb.custom_minimum_size = Vector2(120, 10)
+	pb.value = 100
+	var fill := StyleBoxFlat.new()
+	fill.bg_color = col
+	fill.corner_radius_top_left = 4
+	fill.corner_radius_top_right = 4
+	fill.corner_radius_bottom_left = 4
+	fill.corner_radius_bottom_right = 4
+	pb.add_theme_stylebox_override("fill", fill)
+	vb.add_child(pb)
+	parent.add_child(vb)
+	return pb
+
+func _make_stat(parent: Control, txt: String) -> Label:
+	var l := Label.new()
+	l.text = txt
+	l.add_theme_font_size_override("font_size", 12)
+	l.add_theme_color_override("font_color", Color(0.92, 0.95, 1.0))
+	parent.add_child(l)
+	return l
+
+func _make_overlay(title: String, desc: String, btn_text: String, cb: Callable, is_pause: bool = false) -> PanelContainer:
+	var p := PanelContainer.new()
+	p.set_anchors_preset(Control.PRESET_CENTER)
+	p.offset_left = -310
+	p.offset_right = 310
+	p.offset_top = -175
+	p.offset_bottom = 175
+	var st := StyleBoxFlat.new()
+	st.bg_color = Color(0.05, 0.06, 0.1, 0.92)
+	st.border_color = Color(0.92, 0.25, 0.25, 0.7)
+	st.set_border_width_all(2)
+	st.set_corner_radius_all(18)
+	st.set_content_margin_all(26)
+	p.add_theme_stylebox_override("panel", st)
+
+	var vb := VBoxContainer.new()
+	vb.alignment = BoxContainer.ALIGNMENT_CENTER
+	vb.add_theme_constant_override("separation", 14)
+	p.add_child(vb)
+
+	var t := Label.new()
+	t.text = title
+	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	t.add_theme_font_size_override("font_size", 28)
+	t.add_theme_color_override("font_color", Color(0.98, 0.35, 0.35))
+	vb.add_child(t)
+
+	if is_pause:
+		pause_stats_lbl = Label.new()
+		pause_stats_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		pause_stats_lbl.add_theme_color_override("font_color", Color(0.98, 0.84, 0.22))
+		pause_stats_lbl.add_theme_font_size_override("font_size", 15)
+		vb.add_child(pause_stats_lbl)
+
+		# Sandbox / Mutator Panel (Feature #20)
+		var mut_grid := GridContainer.new()
+		mut_grid.columns = 2
+		mut_grid.add_theme_constant_override("h_separation", 12)
+		mut_grid.add_theme_constant_override("v_separation", 6)
+		vb.add_child(mut_grid)
+
+		var g_lbl := Label.new()
+		g_lbl.text = "Schwerkraft: 1.0x"
+		g_lbl.add_theme_font_size_override("font_size", 12)
+		mut_grid.add_child(g_lbl)
+		var g_sl := HSlider.new()
+		g_sl.min_value = 0.3
+		g_sl.max_value = 1.5
+		g_sl.step = 0.1
+		g_sl.value = 1.0
+		g_sl.custom_minimum_size = Vector2(180, 16)
+		g_sl.value_changed.connect(func(v: float):
+			if main_ref != null:
+				main_ref.gravity_scale = v
+			g_lbl.text = "Schwerkraft: %.1fx" % v
+		)
+		mut_grid.add_child(g_sl)
+
+		var t_lbl := Label.new()
+		t_lbl.text = "Base-Speed: 0.8x"
+		t_lbl.add_theme_font_size_override("font_size", 12)
+		mut_grid.add_child(t_lbl)
+		var t_sl := HSlider.new()
+		t_sl.min_value = 0.4
+		t_sl.max_value = 1.2
+		t_sl.step = 0.1
+		t_sl.value = 0.8
+		t_sl.custom_minimum_size = Vector2(180, 16)
+		t_sl.value_changed.connect(func(v: float):
+			if main_ref != null:
+				main_ref.base_time_scale = v
+			t_lbl.text = "Base-Speed: %.1fx" % v
+		)
+		mut_grid.add_child(t_sl)
+
+		var d_lbl := Label.new()
+		d_lbl.text = "Zerstörung: 1.0x"
+		d_lbl.add_theme_font_size_override("font_size", 12)
+		mut_grid.add_child(d_lbl)
+		var d_sl := HSlider.new()
+		d_sl.min_value = 1.0
+		d_sl.max_value = 4.0
+		d_sl.step = 0.5
+		d_sl.value = 1.0
+		d_sl.custom_minimum_size = Vector2(180, 16)
+		d_sl.value_changed.connect(func(v: float):
+			if main_ref != null:
+				main_ref.destruction_mult = v
+			d_lbl.text = "Zerstörung: %.1fx" % v
+		)
+		mut_grid.add_child(d_sl)
+
+	var d := Label.new()
+	d.text = desc
+	d.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	d.autowrap_mode = TextServer.AUTOWRAP_WORD
+	d.add_theme_color_override("font_color", Color(0.84, 0.88, 0.94))
+	vb.add_child(d)
+	if title == "SYSTEM TERMINIERT":
+		gameover_desc = d
+
+	var btn_row := HBoxContainer.new()
+	btn_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	btn_row.add_theme_constant_override("separation", 12)
+	vb.add_child(btn_row)
+
+	var btn := Button.new()
+	btn.text = btn_text
+	btn.custom_minimum_size = Vector2(180, 42)
+	btn.pressed.connect(cb)
+	btn_row.add_child(btn)
+
+	if is_pause:
+		var rbtn := Button.new()
+		rbtn.text = "NEUSTART"
+		rbtn.custom_minimum_size = Vector2(140, 42)
+		rbtn.pressed.connect(func(): main_ref.start_game())
+		btn_row.add_child(rbtn)
+
+		var qbtn := Button.new()
+		qbtn.text = "BEENDEN"
+		qbtn.custom_minimum_size = Vector2(130, 42)
+		qbtn.pressed.connect(func(): main_ref.get_tree().quit())
+		btn_row.add_child(qbtn)
+	return p
+
+func set_active_weapon(w: String) -> void:
+	for k in weapon_buttons.keys():
+		var lbl: Label = weapon_buttons[k]
+		lbl.add_theme_color_override("font_color", Color(0.98, 0.32, 0.32) if k == w else Color(0.75, 0.8, 0.86))
+
+func show_banner(text: String, col: Color) -> void:
+	banner_lbl.text = text
+	banner_lbl.add_theme_color_override("font_color", col)
+	banner_lbl.modulate.a = 1.0
+	banner_timer = 1.2
+
+func flash_hit() -> void:
+	hit_timer = 0.22
+
+func flash_hitmarker(is_crit: bool = false) -> void:
+	hitmarker_timer = 0.14
+	hitmarker_crit = is_crit
+
+func show_start(show: bool) -> void:
+	start_overlay.visible = show
+
+func show_pause(show: bool) -> void:
+	pause_overlay.visible = show
+	if show and pause_stats_lbl != null and main_ref != null:
+		pause_stats_lbl.text = "Welle %d  |  %d Punkte  |  %d Headshots  |  Zerstörung: %d%%  |  Best: %d" % [main_ref.wave, main_ref.score, main_ref.headshots, int(main_ref.destruction_points), main_ref.best_score]
+
+func show_gameover(wave: int, score: int, headshots: int, best: int = 0) -> void:
+	var dest := int(main_ref.destruction_points) if main_ref != null else 0
+	gameover_desc.text = "Welle %d erreicht  |  %d Punkte  |  %d Headshots  |  Zerstörung: %d%%\nHighscore: %d Punkte" % [wave, score, headshots, dest, best]
+	gameover_overlay.visible = true
+
+func hide_gameover() -> void:
+	gameover_overlay.visible = false
+
+func _process(delta: float) -> void:
+	var raw_dt := delta / maxf(0.05, Engine.time_scale)
+	if banner_timer > 0.0:
+		banner_timer -= raw_dt
+		if banner_timer <= 0.0:
+			banner_lbl.modulate.a = 0.0
+	if hit_timer > 0.0:
+		hit_timer -= raw_dt
+		hit_vig.color.a = clampf(hit_timer * 1.8, 0.0, 0.42)
+	elif main_ref != null and main_ref.player != null and main_ref.player.hp <= 35.0:
+		# Schwarz low-HP heartbeat adrenaline pulse!
+		hit_vig.color.a = 0.12 + maxf(0.0, sin(Time.get_ticks_msec() * 0.008)) * 0.16
+	else:
+		hit_vig.color.a = 0.0
+
+	if hitmarker_timer > 0.0:
+		hitmarker_timer -= raw_dt
+		var hc := Color(0.98, 0.82, 0.12, 1.0) if hitmarker_crit else Color(0.98, 0.24, 0.24, 1.0)
+		for tk in crosshair_ticks:
+			tk.color = hc
+		if crosshair_dot != null:
+			crosshair_dot.color = hc
+	else:
+		for tk in crosshair_ticks:
+			tk.color = Color(1, 1, 1, 0.92)
+		if crosshair_dot != null:
+			crosshair_dot.color = Color(0.22, 0.85, 1.0, 0.95)
+
+	if main_ref == null or main_ref.player == null:
+		return
+	var p: Player = main_ref.player
+	bt_vig.color.a = lerpf(bt_vig.color.a, 0.24 if p.bt_active else 0.0, 0.14)
+	hp_bar.value = (p.hp / p.max_hp) * 100.0
+	bt_bar.value = (p.bullet_time / p.max_bullet_time) * 100.0
+	if bt_lbl != null:
+		bt_lbl.text = "BULLET TIME ∞ [P]" if p.infinite_bt else "BULLET TIME"
+		bt_lbl.add_theme_color_override("font_color", Color(0.22, 0.92, 1.0) if p.infinite_bt else Color(0.8, 0.85, 0.9))
+	bio_bar.value = p.biomass
+	if p.infinite_fire:
+		ammo_lbl.text = "AMMO ∞ [O]"
+		ammo_lbl.add_theme_color_override("font_color", Color(0.98, 0.78, 0.16))
+	else:
+		ammo_lbl.text = "RELOAD %.1fs" % p.reload_timer if p.reload_timer > 0.0 else "AMMO %d/%d" % [p.ammo, p.max_ammo]
+		ammo_lbl.add_theme_color_override("font_color", Color(0.92, 0.95, 1.0))
+	rockets_lbl.text = "RKT %d" % p.rockets
+	grenades_lbl.text = "GRN %d" % p.grenades
+	pk_lbl.text = "MED %d" % p.painkillers
+	wave_lbl.text = "W%d" % main_ref.wave
+	score_lbl.text = "%d PTS" % main_ref.score
+	if main_ref.combo >= 2:
+		var rank := "S" if main_ref.combo >= 10 else ("A" if main_ref.combo >= 7 else ("B" if main_ref.combo >= 5 else "C"))
+		combo_lbl.text = "%s  %dx" % [rank, main_ref.combo]
+	else:
+		combo_lbl.text = ""
