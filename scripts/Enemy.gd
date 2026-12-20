@@ -79,7 +79,9 @@ func setup(p_type: String, p_wave: int, p_main: Node, p_player: CharacterBody3D)
 	collision_layer = 4 # Enemy
 	collision_mask = 1 | 4 # Collides with Schwarz Lobby walls/columns & other enemies!
 
-	if enemy_type == "heavy":
+	if enemy_type == "red_robot":
+		max_hp = 260.0 + p_wave * 22.0
+	elif enemy_type == "heavy":
 		max_hp = 145.0 + p_wave * 15.0
 	elif enemy_type == "drone":
 		max_hp = 75.0 + p_wave * 6.0
@@ -87,12 +89,16 @@ func setup(p_type: String, p_wave: int, p_main: Node, p_player: CharacterBody3D)
 		max_hp = 80.0 + p_wave * 8.0
 	hp = max_hp
 
-	# Tight form-fitting Capsule collider matching actual Soldier.glb silhouette
+	# Tight form-fitting Capsule collider matching actual silhouette
 	var col := CollisionShape3D.new()
 	var shape := CapsuleShape3D.new()
 	if enemy_type == "drone":
 		shape.radius = 0.56
 		shape.height = 1.12
+	elif enemy_type == "red_robot":
+		shape.radius = 0.72
+		shape.height = 2.65
+		col.position.y = 1.325
 	elif enemy_type == "heavy":
 		shape.radius = 0.42
 		shape.height = 2.32
@@ -109,6 +115,8 @@ func setup(p_type: String, p_wave: int, p_main: Node, p_player: CharacterBody3D)
 
 	if enemy_type == "drone":
 		_build_drone_rig()
+	elif enemy_type == "red_robot":
+		_build_red_robot_rig()
 	else:
 		_build_humanoid_rig(1.18 if enemy_type == "heavy" else 1.0)
 
@@ -253,6 +261,72 @@ func _find_anim_player(n: Node) -> AnimationPlayer:
 			return r
 	return null
 
+func _build_red_robot_rig() -> void:
+	# Combat Mech inspired by godotengine/tps-demo enemies/red_robot/!
+	var armor_mat := StandardMaterial3D.new()
+	armor_mat.albedo_color = Color(0.76, 0.12, 0.14)
+	armor_mat.metallic = 0.55
+	armor_mat.roughness = 0.36
+	armor_mat.rim_enabled = true
+	armor_mat.rim = 0.48
+	armor_mat.rim_tint = 0.6
+	body_mat = armor_mat
+	enemy_mats.append(armor_mat)
+
+	var frame_mat := StandardMaterial3D.new()
+	frame_mat.albedo_color = Color(0.16, 0.18, 0.20)
+	frame_mat.metallic = 0.72
+	frame_mat.roughness = 0.44
+	enemy_mats.append(frame_mat)
+
+	var eye_mat := StandardMaterial3D.new()
+	eye_mat.albedo_color = Color(1.0, 0.35, 0.12)
+	eye_mat.emission_enabled = true
+	eye_mat.emission = Color(1.0, 0.24, 0.08)
+	eye_mat.emission_energy_multiplier = 4.0
+	enemy_mats.append(eye_mat)
+
+	# Heavy armored legs
+	_make_box(Vector3(0.32, 0.96, 0.36), Vector3(-0.34, 0.48, 0.0), frame_mat, rig_root)
+	_make_box(Vector3(0.32, 0.96, 0.36), Vector3(0.34, 0.48, 0.0), frame_mat, rig_root)
+	_make_box(Vector3(0.38, 0.52, 0.42), Vector3(-0.34, 0.62, 0.04), armor_mat, rig_root)
+	_make_box(Vector3(0.38, 0.52, 0.42), Vector3(0.34, 0.62, 0.04), armor_mat, rig_root)
+
+	# Broad crimson torso core
+	_make_box(Vector3(1.12, 0.98, 0.74), Vector3(0.0, 1.56, 0.0), armor_mat, rig_root)
+	_make_box(Vector3(0.68, 0.28, 0.80), Vector3(0.0, 1.18, 0.0), frame_mat, rig_root)
+
+	# Signature twin armored shoulder shields (PartShield1 & PartShield2)
+	_make_box(Vector3(0.32, 0.86, 0.88), Vector3(-0.78, 1.88, 0.0), armor_mat, rig_root)
+	_make_box(Vector3(0.32, 0.86, 0.88), Vector3(0.78, 1.88, 0.0), armor_mat, rig_root)
+
+	# Heavy forearm laser cannons
+	left_arm = Node3D.new()
+	left_arm.position = Vector3(-0.78, 1.48, 0.0)
+	rig_root.add_child(left_arm)
+	_make_box(Vector3(0.24, 0.28, 0.88), Vector3(0.0, 0.0, -0.35), frame_mat, left_arm)
+
+	right_arm = Node3D.new()
+	right_arm.position = Vector3(0.78, 1.48, 0.0)
+	rig_root.add_child(right_arm)
+	_make_box(Vector3(0.24, 0.28, 0.88), Vector3(0.0, 0.0, -0.35), frame_mat, right_arm)
+
+	# Mech Head + Glowing Laser Emitter Eye (precision headshot target!)
+	var head_m := _make_box(Vector3(0.56, 0.44, 0.56), Vector3(0.0, 2.28, 0.04), armor_mat, rig_root)
+	var eye_m := _make_box(Vector3(0.42, 0.14, 0.12), Vector3(0.0, 0.04, -0.26), eye_mat, head_m)
+	eye_m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	head_node = head_m
+
+	# Grounded contact blob shadow decal
+	if main_ref != null and "blob_shadow_tex" in main_ref and main_ref.blob_shadow_tex != null:
+		var bdec := Decal.new()
+		bdec.texture_albedo = main_ref.blob_shadow_tex
+		bdec.size = Vector3(1.85, 2.4, 1.85)
+		bdec.position = Vector3(0.0, -0.35, 0.0)
+		bdec.modulate = Color(1, 1, 1, 0.78)
+		bdec.cull_mask = 1
+		add_child(bdec)
+
 func _build_drone_rig() -> void:
 	body_mat = StandardMaterial3D.new()
 	body_mat.albedo_color = Color(0.98, 0.82, 0.12)
@@ -303,7 +377,7 @@ func _build_drone_rig() -> void:
 
 func _build_hp_bar() -> void:
 	hp_bar_root = Node3D.new()
-	hp_bar_root.position.y = 1.25 if enemy_type == "drone" else (2.82 if enemy_type == "heavy" else 2.48)
+	hp_bar_root.position.y = 1.25 if enemy_type == "drone" else (3.25 if enemy_type == "red_robot" else (2.82 if enemy_type == "heavy" else 2.48))
 	add_child(hp_bar_root)
 
 	var bg := MeshInstance3D.new()
@@ -455,6 +529,9 @@ func _sever_limb(limb_key: String, bone_name: String, hit_pos: Vector3, hit_dir:
 	skel.set_bone_pose_scale(bidx, Vector3.ONE * 0.001)
 	if limb_key == "head" and head_node != null:
 		head_node.visible = false
+	# Both legs severed -> fatal bleedout, immediately drop to 0 HP!
+	if severed_limbs.has("left_leg") and severed_limbs.has("right_leg"):
+		hp = 0.0
 
 	# Spawn flying physics severed limb chunk (Jolt Physics!)
 	var rb := RigidBody3D.new()
@@ -480,6 +557,31 @@ func _sever_limb(limb_key: String, bone_name: String, hit_pos: Vector3, hit_dir:
 	var idir := hit_dir.normalized() if hit_dir.length_squared() > 0.01 else Vector3(randf_range(-1, 1), 0.5, randf_range(-1, 1)).normalized()
 	rb.apply_central_impulse((idir + Vector3(randf_range(-0.35, 0.35), 0.55, randf_range(-0.35, 0.35))).normalized() * 10.5)
 	rb.angular_velocity = Vector3(randf_range(-9, 9), randf_range(-9, 9), randf_range(-9, 9))
+	if main_ref != null and enemy_type == "red_robot":
+		# Signature tps-demo Red Robot blast shatter effect on death!
+		main_ref.spawn_shockwave(global_position + Vector3(0, 1.4, 0), Color(1.0, 0.32, 0.12), 4.6)
+		main_ref.spawn_smoke_puff(global_position + Vector3(0, 1.6, 0), 2.2, Color(0.28, 0.24, 0.24, 0.72))
+		for _i in range(4):
+			var shard := RigidBody3D.new()
+			shard.collision_layer = 0
+			shard.collision_mask = 1
+			shard.mass = 0.65
+			shard.position = global_position + Vector3(randf_range(-0.6, 0.6), randf_range(0.8, 2.0), randf_range(-0.6, 0.6))
+			var scs := CollisionShape3D.new()
+			var sbs := BoxShape3D.new()
+			sbs.size = Vector3(0.38, 0.38, 0.45)
+			scs.shape = sbs
+			shard.add_child(scs)
+			var smi := MeshInstance3D.new()
+			var sbm := BoxMesh.new()
+			sbm.size = sbs.size
+			smi.mesh = sbm
+			smi.material_override = body_mat
+			shard.add_child(smi)
+			get_parent().add_child(shard)
+			shard.apply_central_impulse(Vector3(randf_range(-7.5, 7.5), randf_range(4.0, 9.5), randf_range(-7.5, 7.5)))
+			main_ref.register_ragdoll(shard)
+
 	if main_ref != null:
 		main_ref.register_ragdoll(rb)
 		main_ref.spawn_blood_spray(rb.position, true)
@@ -606,6 +708,31 @@ func _physics_process(delta: float) -> void:
 		limb_ctrl.setup(rb, skel, impulse_dir, offset, is_headshot)
 
 	ragdoll_rb = rb
+	if main_ref != null and enemy_type == "red_robot":
+		# Signature tps-demo Red Robot blast shatter effect on death!
+		main_ref.spawn_shockwave(global_position + Vector3(0, 1.4, 0), Color(1.0, 0.32, 0.12), 4.6)
+		main_ref.spawn_smoke_puff(global_position + Vector3(0, 1.6, 0), 2.2, Color(0.28, 0.24, 0.24, 0.72))
+		for _i in range(4):
+			var shard := RigidBody3D.new()
+			shard.collision_layer = 0
+			shard.collision_mask = 1
+			shard.mass = 0.65
+			shard.position = global_position + Vector3(randf_range(-0.6, 0.6), randf_range(0.8, 2.0), randf_range(-0.6, 0.6))
+			var scs := CollisionShape3D.new()
+			var sbs := BoxShape3D.new()
+			sbs.size = Vector3(0.38, 0.38, 0.45)
+			scs.shape = sbs
+			shard.add_child(scs)
+			var smi := MeshInstance3D.new()
+			var sbm := BoxMesh.new()
+			sbm.size = sbs.size
+			smi.mesh = sbm
+			smi.material_override = body_mat
+			shard.add_child(smi)
+			get_parent().add_child(shard)
+			shard.apply_central_impulse(Vector3(randf_range(-7.5, 7.5), randf_range(4.0, 9.5), randf_range(-7.5, 7.5)))
+			main_ref.register_ragdoll(shard)
+
 	if main_ref != null:
 		main_ref.register_ragdoll(rb)
 

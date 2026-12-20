@@ -994,7 +994,11 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func spawn_wave(w: int) -> void:
 	var count := 4 + w * 2
-	show_banner("WELLE %d — FEINDKONTAKT" % w, Color(0.22, 0.74, 0.97))
+	var red_robot_count: int = int(w / 5) # +1 TPS-Demo Red Robot at Wave 5, 10, 15, 20, ...
+	if red_robot_count > 0:
+		show_banner("WELLE %d — +%d RED ROBOT!" % [w, red_robot_count], Color(1.0, 0.28, 0.22))
+	else:
+		show_banner("WELLE %d — FEINDKONTAKT" % w, Color(0.22, 0.74, 0.97))
 	for i in count:
 		var etype := "trooper"
 		if w >= 2 and i % 4 == 3:
@@ -1009,6 +1013,16 @@ func spawn_wave(w: int) -> void:
 			sz = -48.0 + float(i % 6) * 12.0
 		e.global_position = Vector3(lane_x, 6.9 if on_balcony else 0.1, sz)
 		enemies.append(e)
+
+	# Spawn TPS-Demo Red Robot reinforcements (1 at wave 5, 2 at wave 10, 3 at wave 15, ...)
+	for ri in red_robot_count:
+		var rr := Enemy.new()
+		add_child(rr)
+		rr.setup("red_robot", w, self, player)
+		var rx := -12.0 + float(ri % 5) * 6.0
+		var rz := -26.0 - float(int(ri / 5)) * 7.0
+		rr.global_position = Vector3(rx, 0.1, rz)
+		enemies.append(rr)
 
 func set_gravity_scale(v: float) -> void:
 	gravity_scale = v
@@ -1845,7 +1859,8 @@ func on_enemy_killed(e: Enemy, is_headshot: bool) -> void:
 	combo += 1
 	combo_timer = 4.5
 	var mult := 3 if combo >= 10 else (2 if combo >= 5 else 1)
-	score += ((200 if e.enemy_type == "heavy" else 100) + (75 if is_headshot else 0)) * mult
+	var base_pts := 350 if e.enemy_type == "red_robot" else (200 if e.enemy_type == "heavy" else 100)
+	score += (base_pts + (75 if is_headshot else 0)) * mult
 	player.bullet_time = minf(player.max_bullet_time, player.bullet_time + 18.0)
 	player.biomass = minf(100.0, player.biomass + 12.0)
 	player.grenades += 5

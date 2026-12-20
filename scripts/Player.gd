@@ -99,7 +99,11 @@ var rig_root: Node3D = null
 var anim_player: AnimationPlayer = null
 var anim_tree: AnimationTree = null
 var current_blend_pos: Vector2 = Vector2.ZERO
+var current_anim_state: String = "walk"
+var airborne_time: float = 0.0
 var current_anim: String = ""
+const MIN_AIRBORNE_TIME: float = 0.1
+const MAX_TRAUMA: float = 1.2
 var pelvis: Node3D = null
 var left_arm: Node3D = null
 var right_arm: Node3D = null
@@ -465,15 +469,42 @@ func _setup_animation_tree(model: Node3D, ap: AnimationPlayer) -> void:
 
 	blend_tree.add_node(&"movement_blend", bs)
 
+	# TPS-Demo State Transition node (walk / strafe / jump_up / jump_down with smooth 0.15s xfade!)
+	var state_tr := AnimationNodeTransition.new()
+	state_tr.input_count = 4
+	state_tr.xfade_time = 0.15
+	state_tr.set_input_name(0, &"walk")
+	state_tr.set_input_name(1, &"strafe")
+	state_tr.set_input_name(2, &"jump_up")
+	state_tr.set_input_name(3, &"jump_down")
+	blend_tree.add_node(&"state", state_tr)
+
+	var walk_anim := AnimationNodeAnimation.new()
+	walk_anim.animation = &"Walk" if has_walk else &"Idle"
+	blend_tree.add_node(&"jump_up_anim", walk_anim)
+
+	var down_anim := AnimationNodeAnimation.new()
+	down_anim.animation = &"Idle"
+	blend_tree.add_node(&"jump_down_anim", down_anim)
+
+	var strafe_bs: AnimationNodeBlendSpace2D = bs.duplicate(true)
+	blend_tree.add_node(&"strafe_blend", strafe_bs)
+
 	var ts := AnimationNodeTimeScale.new()
 	blend_tree.add_node(&"TimeScale", ts)
 
-	blend_tree.connect_node(&"TimeScale", 0, &"movement_blend")
+	blend_tree.connect_node(&"state", 0, &"movement_blend")
+	blend_tree.connect_node(&"state", 1, &"strafe_blend")
+	blend_tree.connect_node(&"state", 2, &"jump_up_anim")
+	blend_tree.connect_node(&"state", 3, &"jump_down_anim")
+	blend_tree.connect_node(&"TimeScale", 0, &"state")
 	blend_tree.connect_node(&"output", 0, &"TimeScale")
 
 	tree.tree_root = blend_tree
 	tree.active = true
 	tree.set("parameters/movement_blend/blend_position", Vector2.ZERO)
+	tree.set("parameters/strafe_blend/blend_position", Vector2.ZERO)
+	tree.set("parameters/state/transition_request", "walk")
 	tree.set("parameters/TimeScale/scale", 1.0)
 	anim_tree = tree
 
@@ -1383,18 +1414,52 @@ func _physics_process(delta: float) -> void:
 		camera.h_offset = 0.0
 		camera.v_offset = 0.0
 
-	# AnimationTree BlendSpace2D (Continuous) + Bullet-Time TimeScale compensation!
+	# TPS-Demo airborne hysteresis & landing feedback (camera trauma + squash)
+	airborne_time += player_dt
+	if is_on_floor():
+		if airborne_time > 0.5:
+			shake = minf(MAX_TRAUMA, shake + 0.16)
+			squash_y = minf(squash_y, 0.84)
+		airborne_time = 0.0
+	var is_airborne := airborne_time > MIN_AIRBORNE_TIME
+
+	# Void fall-out safety respawn (from godotengine/tps-demo player.gd)
+	if global_position.y < -40.0:
+		global_position = Vector3(0.0, 0.4, 42.0 if (main_ref != null and main_ref.current_level == "warehouse") else 44.0)
+		velocity = Vector3.ZERO
+
+	# AnimationTree State Machine (walk/strafe/jump_up/jump_down) + BlendSpace2D + BT TimeScale!
 	var mspd := Vector2(velocity.x, velocity.z).length()
 	if anim_tree != null and anim_tree.active:
+		var target_state := "walk"
+		if is_airborne:
+			target_state = "jump_up" if velocity.y > 0.0 else "jump_down"
+		elif bt_active or sniper_scoped or Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+			target_state = "strafe"
+		if target_state != current_anim_state:
+			current_anim_state = target_state
+			anim_tree.set("parameters/state/transition_request", target_state)
+
 		var local_vel_anim: Vector3 = global_transform.basis.inverse() * Vector3(velocity.x, 0.0, velocity.z)
 		var move_norm := Vector2(local_vel_anim.x, -local_vel_anim.z) / maxf(1.0, 8.2)
 		if move_norm.length() > 1.0:
 			move_norm = move_norm.normalized()
 		current_blend_pos = current_blend_pos.lerp(move_norm, minf(1.0, raw_dt * 10.0))
 		anim_tree.set("parameters/movement_blend/blend_position", current_blend_pos)
+		anim_tree.set("parameters/strafe_blend/blend_position", current_blend_pos)
 		var ts_comp: float = (1.0 / maxf(Engine.time_scale, 0.2)) * 0.85
 		var speed_factor: float = clampf(mspd / 6.2, 0.72, 1.85) if mspd > 0.85 else 1.0
 		anim_tree.set("parameters/TimeScale/scale", ts_comp * speed_factor)
+
+		# TPS-Demo upper-body aim pitch tracking (Spine2 & Head follow camera pitch!)
+		if player_skel != null and is_instance_valid(player_skel) and roll_timer <= 0.0:
+			var aim_p := clampf(cam_pitch, -0.58, 0.58)
+			var sp_idx := player_skel.find_bone("mixamorig_Spine2")
+			if sp_idx >= 0:
+				player_skel.set_bone_pose_rotation(sp_idx, player_skel.get_bone_pose_rotation(sp_idx) * Quaternion.from_euler(Vector3(-aim_p * 0.45, 0.0, 0.0)))
+			var hd_idx := player_skel.find_bone("mixamorig_Head")
+			if hd_idx >= 0:
+				player_skel.set_bone_pose_rotation(hd_idx, player_skel.get_bone_pose_rotation(hd_idx) * Quaternion.from_euler(Vector3(-aim_p * 0.35, 0.0, 0.0)))
 	elif anim_player != null:
 		var run_name := "Run" if anim_player.has_animation("Run") else "run"
 		var idle_name := "Idle" if anim_player.has_animation("Idle") else "idle"
