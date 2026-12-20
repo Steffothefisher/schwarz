@@ -204,6 +204,16 @@ func _build_humanoid_rig(s: float) -> void:
 		head_node.position = Vector3(0, 1.72, 0)
 		rig_root.add_child(head_node)
 
+	# Grounded contact blob shadow decal beneath enemy (inspired by tps-demo effects_shared/blob_shadow.tres)
+	if main_ref != null and "blob_shadow_tex" in main_ref and main_ref.blob_shadow_tex != null:
+		var bdec := Decal.new()
+		bdec.texture_albedo = main_ref.blob_shadow_tex
+		bdec.size = Vector3(1.25 * s, 2.4, 1.25 * s)
+		bdec.position = Vector3(0.0, -0.35, 0.0)
+		bdec.modulate = Color(1, 1, 1, 0.68)
+		bdec.cull_mask = 1
+		add_child(bdec)
+
 func _apply_enemy_mat(n: Node) -> void:
 	if n is MeshInstance3D:
 		var mi: MeshInstance3D = n

@@ -33,6 +33,8 @@ var crosshair_dot: ColorRect
 var sniper_scope_ctrl: Control = null
 var radar_ctrl: RadarControl
 var pause_stats_lbl: Label
+var debug_panel: PanelContainer = null
+var debug_lbl: Label = null
 var weapon_buttons: Dictionary = {}
 var active_weapon_lbl: Label = null
 
@@ -283,14 +285,17 @@ func _draw() -> void:
 	bt_bar = focus_bar
 	bt_lbl = flbl
 
-	# Action Banner (top center)
+	# Action Banner (top center, non-blocking with crisp outline)
 	banner_lbl = Label.new()
 	banner_lbl.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	banner_lbl.offset_left = -260
-	banner_lbl.offset_right = 260
+	banner_lbl.offset_left = -300
+	banner_lbl.offset_right = 300
 	banner_lbl.offset_top = 82
 	banner_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	banner_lbl.add_theme_font_size_override("font_size", 22)
+	banner_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	banner_lbl.add_theme_font_size_override("font_size", 28)
+	banner_lbl.add_theme_color_override("font_outline_color", Color(0.0, 0.0, 0.0, 0.85))
+	banner_lbl.add_theme_constant_override("outline_size", 5)
 	banner_lbl.modulate.a = 0.0
 	add_child(banner_lbl)
 
@@ -353,6 +358,25 @@ func _draw() -> void:
 	hint.add_theme_color_override("font_color", Color(0.66, 0.70, 0.74, 0.58))
 	hint.add_theme_font_size_override("font_size", 11)
 	dock.add_child(hint)
+
+	# F3 Debug Overlay (hidden by default, toggle with F3)
+	debug_panel = PanelContainer.new()
+	debug_panel.position = Vector2(14, 236)
+	debug_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	debug_panel.visible = false
+	var dbg_style := StyleBoxFlat.new()
+	dbg_style.bg_color = Color(0.03, 0.05, 0.04, 0.72)
+	dbg_style.border_color = Color(0.32, 0.85, 0.62, 0.42)
+	dbg_style.set_border_width_all(1)
+	dbg_style.set_corner_radius_all(6)
+	dbg_style.set_content_margin_all(8)
+	debug_panel.add_theme_stylebox_override("panel", dbg_style)
+	add_child(debug_panel)
+	debug_lbl = Label.new()
+	debug_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	debug_lbl.add_theme_font_size_override("font_size", 11)
+	debug_lbl.add_theme_color_override("font_color", Color(0.68, 0.96, 0.82, 0.92))
+	debug_panel.add_child(debug_lbl)
 
 	# Overlays
 	start_overlay = _make_overlay(
@@ -420,8 +444,8 @@ func _make_stat(parent: Control, txt: String) -> Label:
 func _make_overlay(title: String, desc: String, btn_text: String, cb: Callable, is_pause: bool = false) -> PanelContainer:
 	var p := PanelContainer.new()
 	p.set_anchors_preset(Control.PRESET_CENTER)
-	p.offset_left = -310
-	p.offset_right = 310
+	p.offset_left = -380
+	p.offset_right = 380
 	p.offset_top = -175
 	p.offset_bottom = 175
 	var st := StyleBoxFlat.new()
@@ -474,6 +498,8 @@ func _make_overlay(title: String, desc: String, btn_text: String, cb: Callable, 
 			elif main_ref != null:
 				main_ref.gravity_scale = v
 			g_lbl.text = "Schwerkraft: %.1fx" % v
+			if main_ref != null and main_ref.has_method("save_settings"):
+				main_ref.save_settings()
 		)
 		mut_grid.add_child(g_sl)
 
@@ -491,6 +517,8 @@ func _make_overlay(title: String, desc: String, btn_text: String, cb: Callable, 
 			if main_ref != null:
 				main_ref.base_time_scale = v
 			t_lbl.text = "Base-Speed: %.1fx" % v
+			if main_ref != null and main_ref.has_method("save_settings"):
+				main_ref.save_settings()
 		)
 		mut_grid.add_child(t_sl)
 
@@ -508,6 +536,8 @@ func _make_overlay(title: String, desc: String, btn_text: String, cb: Callable, 
 			if main_ref != null:
 				main_ref.destruction_mult = v
 			d_lbl.text = "Zerstörung: %.1fx" % v
+			if main_ref != null and main_ref.has_method("save_settings"):
+				main_ref.save_settings()
 		)
 		mut_grid.add_child(d_sl)
 
@@ -525,6 +555,8 @@ func _make_overlay(title: String, desc: String, btn_text: String, cb: Callable, 
 			if main_ref != null:
 				main_ref.mouse_sensitivity = v
 			m_lbl.text = "Maus-Sens: %.1fx" % v
+			if main_ref != null and main_ref.has_method("save_settings"):
+				main_ref.save_settings()
 		)
 		mut_grid.add_child(m_sl)
 
@@ -555,12 +587,22 @@ func _make_overlay(title: String, desc: String, btn_text: String, cb: Callable, 
 		wbtn.pressed.connect(func(): main_ref.switch_level("warehouse"))
 		btn_row.add_child(wbtn)
 
+		var cbtn := Button.new()
+		cbtn.text = "SCHLOSS"
+		cbtn.custom_minimum_size = Vector2(160, 42)
+		cbtn.pressed.connect(func(): main_ref.switch_level("castle"))
+		btn_row.add_child(cbtn)
+
 	if is_pause:
 		var lbtn := Button.new()
-		lbtn.text = "LAGERRAUM / LOBBY"
+		lbtn.text = "MAP WECHSELN"
 		lbtn.custom_minimum_size = Vector2(170, 42)
 		lbtn.pressed.connect(func():
-			var next_lvl := "lobby" if main_ref.current_level == "warehouse" else "warehouse"
+			var next_lvl := "warehouse"
+			if main_ref.current_level == "warehouse":
+				next_lvl = "castle"
+			elif main_ref.current_level == "castle":
+				next_lvl = "lobby"
 			main_ref.switch_level(next_lvl)
 		)
 		btn_row.add_child(lbtn)
@@ -587,6 +629,12 @@ func set_active_weapon(w: String) -> void:
 		var label_txt: String = str(main_ref.player.WEAPON_LABELS.get(w, w.to_upper()))
 		active_weapon_lbl.text = "  [%d/%d] %s  " % [idx + 1, main_ref.player.WEAPON_ORDER.size(), label_txt]
 
+func toggle_debug() -> bool:
+	if debug_panel == null:
+		return false
+	debug_panel.visible = not debug_panel.visible
+	return debug_panel.visible
+
 func toggle_bodycam() -> bool:
 	bodycam_enabled = not bodycam_enabled
 	if bodycam_rect != null:
@@ -599,7 +647,7 @@ func show_banner(text: String, col: Color) -> void:
 	banner_lbl.text = text
 	banner_lbl.add_theme_color_override("font_color", col)
 	banner_lbl.modulate.a = 1.0
-	banner_timer = 1.2
+	banner_timer = 1.9 if "KILL" in text else 1.2
 
 func flash_hit() -> void:
 	hit_timer = 0.22
@@ -682,6 +730,19 @@ func _process(delta: float) -> void:
 	pk_lbl.text = "MED %d" % p.painkillers
 	wave_lbl.text = "W%d" % main_ref.wave
 	score_lbl.text = "%d PTS" % main_ref.score
+	if debug_panel != null and debug_panel.visible and debug_lbl != null:
+		var rdr: String = str(ProjectSettings.get_setting("rendering/renderer/rendering_method", "forward_plus"))
+		debug_lbl.text = "DEBUG [F3]\nFPS: %d  |  TimeScale: %.2fx\nMap: %s  |  Renderer: %s\nGegner: %d  |  Ragdolls: %d\nHülsen: %d  |  Debris: %d  |  FX: %d" % [
+			Engine.get_frames_per_second(),
+			Engine.time_scale,
+			main_ref.current_level.to_upper(),
+			rdr,
+			main_ref.enemies.size(),
+			main_ref.ragdolls.size(),
+			main_ref.shell_casings.size(),
+			main_ref.rigid_debris.size(),
+			main_ref.active_fx.size()
+		]
 	if main_ref.combo >= 2:
 		var rank := "S" if main_ref.combo >= 10 else ("A" if main_ref.combo >= 7 else ("B" if main_ref.combo >= 5 else "C"))
 		combo_lbl.text = "%s  %dx" % [rank, main_ref.combo]

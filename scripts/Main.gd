@@ -11,7 +11,7 @@ const HALL_H := 26.0
 var is_running: bool = false
 var is_paused: bool = false
 var is_game_over: bool = false
-var current_level: String = "lobby" # "lobby" or "warehouse"
+var current_level: String = "lobby" # "lobby", "warehouse", or "castle"
 var level_root: Node3D = null
 var sun_light: DirectionalLight3D = null
 var wave: int = 1
@@ -75,10 +75,12 @@ var col_mat_pbr: StandardMaterial3D = null
 var plinth_mat_pbr: StandardMaterial3D = null
 var concrete_mat_pbr: StandardMaterial3D = null
 var soft_puff_tex: Texture2D = null
+var blob_shadow_tex: Texture2D = null
 
 func _ready() -> void:
 	_build_textures()
 	_setup_environment()
+	_load_settings()
 	level_root = Node3D.new()
 	add_child(level_root)
 	_build_schwarz_lobby()
@@ -93,14 +95,46 @@ func _ready() -> void:
 
 	player = Player.new()
 	add_child(player)
-	player.global_position = Vector3(0, 0.2, 42.0 if current_level == "warehouse" else 51.0)
+	player.global_position = Vector3(0, 0.2, 42.0 if current_level == "warehouse" else (44.0 if current_level == "castle" else 51.0))
 	player.setup(self)
 
 	hud = HUD.new()
 	add_child(hud)
 	hud.setup(self)
 	hud.show_start(true)
+	_build_background_cache()
 	Engine.time_scale = 0.8
+
+func _build_background_cache() -> void:
+	# Prewarm key PBR & particle shaders inside a hidden node during the start menu to prevent first-shot stuttering
+	var cache := Node3D.new()
+	cache.name = "BackgroundCache"
+	cache.position = Vector3(0, -18.0, 0)
+	add_child(cache)
+	var mats: Array[Material] = [floor_mat_pbr, col_mat_pbr, wall_mat_pbr, plinth_mat_pbr, concrete_mat_pbr]
+	for i in range(mats.size()):
+		if mats[i] == null:
+			continue
+		var mi := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(0.05, 0.05, 0.05)
+		mi.mesh = bm
+		mi.position = Vector3(float(i) * 0.1, 0.0, 0.0)
+		mi.material_override = mats[i]
+		cache.add_child(mi)
+	if soft_puff_tex != null:
+		var pmi := MeshInstance3D.new()
+		var qm := QuadMesh.new()
+		qm.size = Vector2(0.05, 0.05)
+		var pm := StandardMaterial3D.new()
+		pm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		pm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		pm.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		pm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+		pm.albedo_texture = soft_puff_tex
+		qm.material = pm
+		pmi.mesh = qm
+		cache.add_child(pmi)
 
 func _setup_environment() -> void:
 	var we := WorldEnvironment.new()
@@ -270,6 +304,23 @@ func _build_textures() -> void:
 	ptex.height = 64
 	soft_puff_tex = ptex
 
+	# Soft radial contact blob shadow texture (inspired by godotengine/tps-demo effects_shared/blob_shadow.tres)
+	var bgrad := Gradient.new()
+	bgrad.offsets = PackedFloat32Array([0.0, 0.45, 1.0])
+	bgrad.colors = PackedColorArray([
+		Color(0.0, 0.0, 0.0, 0.62),
+		Color(0.0, 0.0, 0.0, 0.28),
+		Color(0.0, 0.0, 0.0, 0.0)
+	])
+	var btex := GradientTexture2D.new()
+	btex.gradient = bgrad
+	btex.fill = GradientTexture2D.FILL_RADIAL
+	btex.fill_from = Vector2(0.5, 0.5)
+	btex.fill_to = Vector2(0.5, 0.0)
+	btex.width = 64
+	btex.height = 64
+	blob_shadow_tex = btex
+
 	# Projected 3D bullet crater texture for Decal nodes
 	var cimg := Image.create(64, 64, false, Image.FORMAT_RGBA8)
 	for cy in 64:
@@ -318,9 +369,222 @@ func switch_level(lvl: String) -> void:
 	flicker_light = null
 	if lvl == "warehouse":
 		_build_warehouse_level()
+	elif lvl == "castle":
+		_build_castle_level()
 	else:
 		_build_schwarz_lobby()
 	start_game()
+
+func _add_castle_mesh(mesh: Mesh, pos: Vector3, rot_deg: Vector3, mat: Material) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.position = pos
+	mi.rotation_degrees = rot_deg
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	level_root.add_child(mi)
+	return mi
+
+func _build_castle_turret(x: float, z: float, base_y: float, tower_h: float, radius: float, spire_h: float, wall_mat: Material, roof_mat: Material, gold_mat: Material, win_mat: Material) -> void:
+	# Slender cylindrical limestone tower shaft
+	var shaft := CylinderMesh.new()
+	shaft.top_radius = radius
+	shaft.bottom_radius = radius * 1.06
+	shaft.height = tower_h
+	shaft.radial_segments = 16
+	_add_castle_mesh(shaft, Vector3(x, base_y + tower_h * 0.5, z), Vector3.ZERO, wall_mat)
+
+	# Flared stone watch-gallery corbel ring near top
+	var corbel := CylinderMesh.new()
+	corbel.top_radius = radius * 1.24
+	corbel.bottom_radius = radius * 1.02
+	corbel.height = 1.6
+	corbel.radial_segments = 16
+	_add_castle_mesh(corbel, Vector3(x, base_y + tower_h - 0.2, z), Vector3.ZERO, wall_mat)
+
+	# Gallery dark window band
+	var band := CylinderMesh.new()
+	band.top_radius = radius * 1.18
+	band.bottom_radius = radius * 1.18
+	band.height = 1.2
+	band.radial_segments = 16
+	_add_castle_mesh(band, Vector3(x, base_y + tower_h + 1.0, z), Vector3.ZERO, win_mat)
+
+	# Tall iconic conical royal slate-blue Neuschwanstein spire
+	var spire := CylinderMesh.new()
+	spire.top_radius = 0.08
+	spire.bottom_radius = radius * 1.38
+	spire.height = spire_h
+	spire.radial_segments = 16
+	_add_castle_mesh(spire, Vector3(x, base_y + tower_h + 1.5 + spire_h * 0.5, z), Vector3.ZERO, roof_mat)
+
+	# Golden finial orb & needle
+	var finial := SphereMesh.new()
+	finial.radius = maxf(0.35, radius * 0.14)
+	_add_castle_mesh(finial, Vector3(x, base_y + tower_h + 1.5 + spire_h + 0.3, z), Vector3.ZERO, gold_mat)
+
+func _build_castle_level() -> void:
+	# Grand Alpine Fairytale Castle inspired by Schloss Neuschwanstein (110 x 136 courtyard)
+	if world_env != null:
+		world_env.background_color = Color(0.50, 0.70, 0.92)
+		world_env.ambient_light_color = Color(0.84, 0.92, 1.0)
+		world_env.ambient_light_energy = 0.62
+		world_env.fog_enabled = false
+		world_env.volumetric_fog_enabled = false
+		world_env.tonemap_mode = Environment.TONE_MAPPER_ACES
+		world_env.tonemap_exposure = 1.02
+	if sun_light != null:
+		sun_light.light_color = Color(1.0, 0.97, 0.90)
+		sun_light.light_energy = 1.45
+		sun_light.rotation_degrees = Vector3(-42, 32, 0)
+
+	var c_w := 110.0
+	var c_l := 136.0
+	var wall_h := 14.0
+
+	var limestone_mat: StandardMaterial3D = concrete_mat_pbr.duplicate()
+	limestone_mat.albedo_color = Color(0.94, 0.92, 0.86)
+	limestone_mat.roughness = 0.76
+	limestone_mat.uv1_scale = Vector3(0.28, 0.28, 0.28)
+
+	var courtyard_mat: StandardMaterial3D = floor_mat_pbr.duplicate()
+	courtyard_mat.albedo_color = Color(0.62, 0.64, 0.66)
+	courtyard_mat.roughness = 0.72
+	courtyard_mat.clearcoat_enabled = false
+	courtyard_mat.uv1_scale = Vector3(0.24, 0.24, 0.24)
+
+	var slate_roof_mat: StandardMaterial3D = wall_mat_pbr.duplicate()
+	slate_roof_mat.albedo_color = Color(0.18, 0.29, 0.44)
+	slate_roof_mat.roughness = 0.48
+	slate_roof_mat.metallic = 0.14
+	slate_roof_mat.uv1_scale = Vector3(0.32, 0.32, 0.32)
+
+	var brick_gate_mat: StandardMaterial3D = concrete_mat_pbr.duplicate()
+	brick_gate_mat.albedo_color = Color(0.68, 0.28, 0.22)
+	brick_gate_mat.roughness = 0.82
+	brick_gate_mat.uv1_scale = Vector3(0.35, 0.35, 0.35)
+
+	var gold_mat := StandardMaterial3D.new()
+	gold_mat.albedo_color = Color(0.88, 0.72, 0.28)
+	gold_mat.metallic = 0.78
+	gold_mat.roughness = 0.28
+
+	var win_mat := StandardMaterial3D.new()
+	win_mat.albedo_color = Color(0.14, 0.26, 0.38)
+	win_mat.metallic = 0.62
+	win_mat.roughness = 0.14
+
+	var water_mat := StandardMaterial3D.new()
+	water_mat.albedo_color = Color(0.20, 0.62, 0.78, 0.88)
+	water_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	water_mat.roughness = 0.08
+	water_mat.metallic = 0.25
+
+	# Courtyard Cobblestone Ground
+	_add_static_box(Vector3(0, -1.0, 0), Vector3(c_w, 2.0, c_l), courtyard_mat)
+
+	# Outer Curtain Walls + Battlements (Zinnen)
+	_add_static_box(Vector3(-c_w * 0.5, wall_h * 0.5, 0), Vector3(2.8, wall_h, c_l), limestone_mat)
+	_add_static_box(Vector3(c_w * 0.5, wall_h * 0.5, 0), Vector3(2.8, wall_h, c_l), limestone_mat)
+	_add_static_box(Vector3(0, wall_h * 0.5, -c_l * 0.5), Vector3(c_w, wall_h, 2.8), limestone_mat)
+	_add_static_box(Vector3(0, wall_h * 0.5, c_l * 0.5), Vector3(c_w, wall_h, 2.8), limestone_mat)
+
+	# Elevated Battlement Walkways (Wehrgang) for Zipline & Sniper
+	_add_static_box(Vector3(-c_w * 0.5 + 3.6, 10.5, 0), Vector3(4.4, 0.9, c_l - 8.0), limestone_mat)
+	_add_static_box(Vector3(c_w * 0.5 - 3.6, 10.5, 0), Vector3(4.4, 0.9, c_l - 8.0), limestone_mat)
+	for bz in range(-58, 59, 6):
+		_add_static_box(Vector3(-c_w * 0.5 + 0.6, wall_h + 1.1, float(bz)), Vector3(1.6, 2.2, 2.8), limestone_mat, false)
+		_add_static_box(Vector3(c_w * 0.5 - 0.6, wall_h + 1.1, float(bz)), Vector3(1.6, 2.2, 2.8), limestone_mat, false)
+
+	# NORTH GRAND PALAS (Iconic Schloss Neuschwanstein Main Keep!)
+	_add_static_box(Vector3(0, 14.0, -52.0), Vector3(54.0, 28.0, 16.0), limestone_mat)
+	# Steep royal slate-blue pitched roof ridge
+	var roof_prism := PrismMesh.new()
+	roof_prism.size = Vector3(56.0, 11.5, 18.0)
+	_add_castle_mesh(roof_prism, Vector3(0, 33.75, -52.0), Vector3.ZERO, slate_roof_mat)
+	# Golden roof ridge trim & central Dachreiter spire
+	_add_static_box(Vector3(0, 39.6, -52.0), Vector3(54.0, 0.45, 0.45), gold_mat, false)
+	_build_castle_turret(0.0, -52.0, 28.0, 12.0, 2.0, 16.0, limestone_mat, slate_roof_mat, gold_mat, win_mat)
+
+	# Rhythmic Arched Tall Palace Windows across the Palas facade
+	for wy in [9.5, 16.5, 22.8]:
+		for wx in [-20, -14, -8, 0, 8, 14, 20]:
+			_add_static_box(Vector3(float(wx), wy, -43.85), Vector3(2.4, 4.4, 0.4), win_mat, false)
+			_add_static_box(Vector3(float(wx), wy + 2.4, -43.75), Vector3(2.9, 0.38, 0.6), gold_mat, false)
+
+	# Royal Raised Terrace & Grand Double Entrance Stairs
+	_add_static_box(Vector3(0, 1.4, -39.0), Vector3(30.0, 2.8, 10.0), limestone_mat)
+	for step_i in range(6):
+		var sy := 0.25 + float(step_i) * 0.45
+		var sz := -30.0 - float(step_i) * 0.85
+		_add_static_box(Vector3(0, sy * 0.5, sz), Vector3(12.0, sy, 1.0), limestone_mat)
+
+	# 4 Iconic Corner Turrets + 2 Soaring Rear Skyline Towers!
+	_build_castle_turret(-27.0, -44.0, 0.0, 31.0, 3.6, 17.0, limestone_mat, slate_roof_mat, gold_mat, win_mat)
+	_build_castle_turret(27.0, -44.0, 0.0, 31.0, 3.6, 17.0, limestone_mat, slate_roof_mat, gold_mat, win_mat)
+	_build_castle_turret(-28.0, -59.0, 0.0, 38.0, 4.2, 20.0, limestone_mat, slate_roof_mat, gold_mat, win_mat)
+	_build_castle_turret(28.0, -59.0, 0.0, 42.0, 4.5, 22.0, limestone_mat, slate_roof_mat, gold_mat, win_mat)
+	# Courtyard wall corner towers
+	_build_castle_turret(-c_w * 0.5 + 1.0, c_l * 0.5 - 1.0, 0.0, 20.0, 4.0, 12.0, limestone_mat, slate_roof_mat, gold_mat, win_mat)
+	_build_castle_turret(c_w * 0.5 - 1.0, c_l * 0.5 - 1.0, 0.0, 20.0, 4.0, 12.0, limestone_mat, slate_roof_mat, gold_mat, win_mat)
+
+	# SOUTH RED-BRICK GATEHOUSE (Authentic Neuschwanstein Torbau!)
+	_add_static_box(Vector3(-14.0, 7.5, 58.0), Vector3(18.0, 15.0, 10.0), brick_gate_mat)
+	_add_static_box(Vector3(14.0, 7.5, 58.0), Vector3(18.0, 15.0, 10.0), brick_gate_mat)
+	_add_static_box(Vector3(0.0, 12.5, 58.0), Vector3(12.0, 5.0, 10.0), brick_gate_mat)
+	var gate_roof := PrismMesh.new()
+	gate_roof.size = Vector3(48.0, 6.5, 11.5)
+	_add_castle_mesh(gate_roof, Vector3(0, 18.2, 58.0), Vector3.ZERO, slate_roof_mat)
+
+	# Interactive South Gatehouse Portcullis (raises smoothly on approach)
+	var gate_door := InteractiveDoor.new()
+	level_root.add_child(gate_door)
+	gate_door.setup(Vector3(0.0, 0.0, 58.0), Vector3(9.8, 9.6, 0.65), "slide_up", slate_roof_mat, 10.5, Color(0.88, 0.72, 0.28))
+
+	# 12 Destructible Limestone Courtyard Colonnade Pillars (20 chunks each!)
+	for cz in [-26.0, -14.0, -2.0, 10.0, 22.0, 34.0]:
+		for cx in [-18.0, 18.0]:
+			var dp := DestructiblePillar.new()
+			level_root.add_child(dp)
+			dp.setup(Vector3(cx, 6.0, cz), Vector3(2.8, 12.0, 2.8), limestone_mat, self)
+			pillars.append(dp)
+			_add_static_box(Vector3(cx, 12.4, cz), Vector3(3.4, 0.8, 3.4), slate_roof_mat, false)
+
+	# Royal Stone Courtyard Fountain centerpiece
+	var basin_outer := CylinderMesh.new()
+	basin_outer.top_radius = 6.2
+	basin_outer.bottom_radius = 6.5
+	basin_outer.height = 1.2
+	basin_outer.radial_segments = 24
+	_add_castle_mesh(basin_outer, Vector3(0, 0.6, 2.0), Vector3.ZERO, limestone_mat)
+	var basin_water := CylinderMesh.new()
+	basin_water.top_radius = 5.4
+	basin_water.bottom_radius = 5.4
+	basin_water.height = 0.25
+	basin_water.radial_segments = 24
+	_add_castle_mesh(basin_water, Vector3(0, 1.15, 2.0), Vector3.ZERO, water_mat)
+	var f_spire := CylinderMesh.new()
+	f_spire.top_radius = 0.35
+	f_spire.bottom_radius = 1.1
+	f_spire.height = 4.2
+	_add_castle_mesh(f_spire, Vector3(0, 2.1, 2.0), Vector3.ZERO, limestone_mat)
+	var f_orb := SphereMesh.new()
+	f_orb.radius = 0.55
+	_add_castle_mesh(f_orb, Vector3(0, 4.4, 2.0), Vector3.ZERO, gold_mat)
+
+	# Carved Courtyard Cover Parapets with royal slate cap trim
+	for cp in [
+		[Vector3(-9.5, 1.1, 16.0), Vector3(5.2, 2.2, 1.8)],
+		[Vector3(9.5, 1.1, 16.0), Vector3(5.2, 2.2, 1.8)],
+		[Vector3(-11.0, 1.1, -14.0), Vector3(5.6, 2.2, 1.8)],
+		[Vector3(11.0, 1.1, -14.0), Vector3(5.6, 2.2, 1.8)],
+		[Vector3(-34.0, 1.4, -2.0), Vector3(3.2, 2.8, 12.0)],
+		[Vector3(34.0, 1.4, -2.0), Vector3(3.2, 2.8, 12.0)],
+	]:
+		var cpos: Vector3 = cp[0]
+		var csize: Vector3 = cp[1]
+		_add_static_box(cpos, csize, limestone_mat)
+		_add_static_box(cpos + Vector3(0, csize.y * 0.5 + 0.1, 0), Vector3(csize.x + 0.2, 0.2, csize.z + 0.2), slate_roof_mat, false)
 
 func _build_warehouse_level() -> void:
 	# Balanced industrial test warehouse (84 x 110 x 20 — 50% darker so walls read clearly)
@@ -405,6 +669,11 @@ func _build_warehouse_level() -> void:
 		var csize: Vector3 = cp[1]
 		_add_static_box(cpos, csize, crate_mat)
 		_add_static_box(cpos + Vector3(0, csize.y * 0.5 + 0.07, 0), Vector3(csize.x + 0.16, 0.14, csize.z + 0.16), steel_mat, false)
+
+	# Interactive North Loading Bay Roll-Up Door
+	var bay_door := InteractiveDoor.new()
+	level_root.add_child(bay_door)
+	bay_door.setup(Vector3(0.0, 0.0, -53.8), Vector3(10.0, 6.2, 0.45), "slide_up", steel_mat, 10.0, Color(0.95, 0.68, 0.18))
 
 	# Elevated catwalk shelf at far north wall for sniper/zipline testing
 	_add_static_box(Vector3(0, 6.0, -48.0), Vector3(48.0, 0.8, 5.5), steel_mat)
@@ -503,6 +772,11 @@ func _build_schwarz_lobby() -> void:
 	_add_static_box(Vector3(36.4, 6.2, -6), Vector3(3.4, 0.9, 102), plinth_mat)
 	_add_static_box(Vector3(-34.75, 7.2, -6), Vector3(0.3, 1.1, 102), rail_mat)
 	_add_static_box(Vector3(34.75, 7.2, -6), Vector3(0.3, 1.1, 102), rail_mat)
+
+	# Interactive Grand Center Elevator Doors (split horizontally on approach!)
+	var elev_door := InteractiveDoor.new()
+	level_root.add_child(elev_door)
+	elev_door.setup(Vector3(0.0, 0.0, -HALL_L * 0.5 + 1.5), Vector3(6.8, 8.8, 0.45), "split_x", rail_mat, 9.5, Color(0.22, 0.92, 0.65))
 
 	# Grand Elevator Bank at North End
 	for ex in [-15.0, -6.0, 6.0, 15.0]:
@@ -621,7 +895,7 @@ func start_game() -> void:
 	is_paused = false
 	is_running = true
 
-	player.global_position = Vector3(0, 0.2, 42.0 if current_level == "warehouse" else 51.0)
+	player.global_position = Vector3(0, 0.2, 42.0 if current_level == "warehouse" else (44.0 if current_level == "castle" else 51.0))
 	player.velocity = Vector3.ZERO
 	player.cam_yaw = 0.0
 	player.cam_pitch = -0.1
@@ -657,6 +931,27 @@ func set_paused(p: bool) -> void:
 	hud.show_pause(p)
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if p else Input.MOUSE_MODE_CAPTURED
 
+func _load_settings() -> void:
+	var cfg := ConfigFile.new()
+	if cfg.load("user://settings.cfg") != OK:
+		return
+	mouse_sensitivity = float(cfg.get_value("controls", "mouse_sensitivity", mouse_sensitivity))
+	gravity_scale = float(cfg.get_value("gameplay", "gravity_scale", gravity_scale))
+	base_time_scale = float(cfg.get_value("gameplay", "base_time_scale", base_time_scale))
+	destruction_mult = float(cfg.get_value("gameplay", "destruction_mult", destruction_mult))
+	var want_fs := bool(cfg.get_value("display", "fullscreen", false))
+	if want_fs:
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
+
+func save_settings() -> void:
+	var cfg := ConfigFile.new()
+	cfg.set_value("controls", "mouse_sensitivity", mouse_sensitivity)
+	cfg.set_value("gameplay", "gravity_scale", gravity_scale)
+	cfg.set_value("gameplay", "base_time_scale", base_time_scale)
+	cfg.set_value("gameplay", "destruction_mult", destruction_mult)
+	cfg.set_value("display", "fullscreen", DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN)
+	cfg.save("user://settings.cfg")
+
 func _load_highscore() -> void:
 	var cfg := ConfigFile.new()
 	if cfg.load("user://highscore.cfg") == OK:
@@ -682,9 +977,20 @@ func trigger_game_over() -> void:
 	hud.show_gameover(wave, score, headshots, best_score)
 
 func _unhandled_input(event: InputEvent) -> void:
-	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
-		if is_running and not is_game_over:
-			set_paused(not is_paused)
+	if event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode == KEY_ESCAPE:
+			if is_running and not is_game_over:
+				set_paused(not is_paused)
+		elif event.keycode == KEY_F3:
+			if hud != null:
+				hud.toggle_debug()
+		elif event.keycode == KEY_F11 or (event.keycode == KEY_ENTER and event.alt_pressed):
+			var cur_mode := DisplayServer.window_get_mode()
+			if cur_mode == DisplayServer.WINDOW_MODE_FULLSCREEN:
+				DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
+			else:
+				DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
+			save_settings()
 
 func spawn_wave(w: int) -> void:
 	var count := 4 + w * 2
@@ -1273,6 +1579,7 @@ func trigger_explosion(pos: Vector3, radius: float, max_dmg: float, label: Strin
 	spark_p.emitting = true
 	active_fx.append({"node": spark_p, "life": 1.6, "max_life": 1.6, "type": "particle"})
 
+	var kills_this_blast := 0
 	for e in enemies:
 		if is_instance_valid(e) and not e.dying:
 			var d: float = e.global_position.distance_to(pos)
@@ -1282,6 +1589,19 @@ func trigger_explosion(pos: Vector3, radius: float, max_dmg: float, label: Strin
 				var push := (e.global_position - pos).normalized()
 				e.velocity += push * (12.0 * (1.0 - d / radius)) + Vector3(0, 6.5, 0)
 				e.take_damage(max_dmg * (1.0 - (d / radius) * 0.45), false, e.global_position + Vector3(0, 1.2, 0), push)
+				if not is_instance_valid(e) or e.dying or e.hp <= 0.0:
+					kills_this_blast += 1
+
+	if kills_this_blast == 3:
+		show_banner("MULTIKILL!", Color(1.0, 0.82, 0.16))
+	elif kills_this_blast == 4:
+		show_banner("QUADRAKILL!", Color(1.0, 0.56, 0.12))
+	elif kills_this_blast == 5:
+		show_banner("PENTAKILL!", Color(1.0, 0.28, 0.20))
+	elif kills_this_blast == 6:
+		show_banner("SEXTAKILL!", Color(0.95, 0.20, 0.85))
+	elif kills_this_blast >= 7:
+		show_banner("SEXTAKILL x%d!" % kills_this_blast, Color(1.0, 0.22, 0.92))
 
 	# Persistent Debris & Ragdoll shockwave reaction (Feature #6)!
 	for rb in rigid_debris:
@@ -1388,6 +1708,7 @@ func register_ragdoll(rb: RigidBody3D) -> void:
 	if ragdolls.size() > 24:
 		var old: RigidBody3D = ragdolls.pop_front()
 		if is_instance_valid(old):
+			spawn_smoke_puff(old.global_position + Vector3(0, 0.35, 0), 0.75, Color(0.55, 0.62, 0.60, 0.32))
 			old.queue_free()
 
 func spawn_blood_spray(pos: Vector3, is_headshot: bool = false) -> void:
@@ -1517,6 +1838,7 @@ func spawn_physics_debris(pos: Vector3, normal: Vector3, count: int = 5, is_marb
 		if rigid_debris.size() > 220:
 			var old: RigidBody3D = rigid_debris.pop_front()
 			if is_instance_valid(old):
+				spawn_smoke_puff(old.global_position, 0.42, Color(0.70, 0.72, 0.70, 0.25))
 				old.queue_free()
 
 func on_enemy_killed(e: Enemy, is_headshot: bool) -> void:

@@ -72,6 +72,8 @@ var throw_cooldown: float = 0.0
 var fire_cooldown: float = 0.0
 var recoil: float = 0.0
 var shake: float = 0.0
+var shake_time: float = 0.0
+var shake_noise: FastNoiseLite = FastNoiseLite.new()
 var gun_hand: float = 1.0
 var footstep_timer: float = 0.0
 var wall_dust_timer: float = 0.0
@@ -167,6 +169,20 @@ func _build_articulated_rig() -> void:
 			if anim_player.has_animation(start_a):
 				anim_player.play(start_a)
 				current_anim = start_a
+
+	# Subtle contact blob shadow decal beneath player (inspired by tps-demo effects_shared/blob_shadow.tres)
+	if main_ref != null and "blob_shadow_tex" in main_ref and main_ref.blob_shadow_tex != null:
+		var bdec := Decal.new()
+		bdec.texture_albedo = main_ref.blob_shadow_tex
+		bdec.size = Vector3(1.15, 2.6, 1.15)
+		bdec.position = Vector3(0.0, -0.35, 0.0)
+		bdec.modulate = Color(1, 1, 1, 0.72)
+		bdec.cull_mask = 1
+		add_child(bdec)
+
+	shake_noise.seed = randi()
+	shake_noise.fractal_octaves = 1
+	shake_noise.fractal_lacunarity = 1.0
 
 	# Subtle rim/backlight so the player's silhouette & armor details stay readable in dark shadow pools
 	var rim_fill := OmniLight3D.new()
@@ -1043,14 +1059,19 @@ func _get_move_input_dir() -> Vector3:
 	var f := Vector3(-sin(cam_yaw), 0, -cos(cam_yaw))
 	var r := Vector3(cos(cam_yaw), 0, -sin(cam_yaw))
 	var d := Vector3.ZERO
-	if Input.is_key_pressed(KEY_W):
+	if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
 		d += f
-	if Input.is_key_pressed(KEY_S):
+	if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
 		d -= f
-	if Input.is_key_pressed(KEY_D):
+	if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
 		d += r
-	if Input.is_key_pressed(KEY_A):
+	if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
 		d -= r
+	# Gamepad Left Stick support (axis 0 = X, axis 1 = Y)
+	var jx := Input.get_joy_axis(0, JOY_AXIS_LEFT_X)
+	var jy := Input.get_joy_axis(0, JOY_AXIS_LEFT_Y)
+	if absf(jx) > 0.2 or absf(jy) > 0.2:
+		d += r * jx - f * jy
 	return d.normalized() if d.length_squared() > 0.01 else Vector3.ZERO
 
 func take_damage(amount: float, _is_headshot: bool = false, _hit_pos: Vector3 = Vector3.ZERO, _hit_dir: Vector3 = Vector3.ZERO) -> void:
@@ -1141,6 +1162,18 @@ func _physics_process(delta: float) -> void:
 			var b_dir := (_get_aim_point() - b_orig).normalized()
 			main_ref.play_sfx("claw")
 			main_ref.spawn_shuriken(b_orig, b_dir * 72.0)
+
+	# Gamepad Right Stick camera look (axis 2 = X, axis 3 = Y)
+	var rx := Input.get_joy_axis(0, JOY_AXIS_RIGHT_X)
+	var ry := Input.get_joy_axis(0, JOY_AXIS_RIGHT_Y)
+	if absf(rx) > 0.2 or absf(ry) > 0.2:
+		var look_spd: float = 2.4 * (float(main_ref.mouse_sensitivity) if main_ref != null else 0.5) * 2.0
+		cam_yaw -= rx * look_spd * raw_dt
+		cam_pitch = clampf(cam_pitch - ry * look_spd * raw_dt, -0.75, 0.72)
+		if cam_pivot != null:
+			cam_pivot.rotation.y = cam_yaw
+		if spring_arm != null:
+			spring_arm.rotation.x = cam_pitch
 
 	# Movement
 	var move_dir := _get_move_input_dir()
@@ -1260,11 +1293,25 @@ func _physics_process(delta: float) -> void:
 	if main_ref != null and main_ref.hud != null and main_ref.hud.bodycam_enabled:
 		target_roll += sin(Time.get_ticks_msec() * 0.0042) * 0.022 # Subtle handheld bodycam sway
 	cam_roll = lerpf(cam_roll, target_roll, 0.14)
-	camera.rotation.z = cam_roll
 	if shake > 0.0:
-		camera.h_offset = randf_range(-shake, shake)
-		camera.v_offset = randf_range(-shake, shake)
+		# Smooth FastNoiseLite camera shake with quadratic trauma decay (from godotengine/tps-demo)
+		shake_time += raw_dt * 1200.0
+		var sq := shake * shake
+		shake_noise.seed = 101
+		var s_yaw := 0.045 * sq * shake_noise.get_noise_1d(shake_time)
+		shake_noise.seed = 202
+		var s_pitch := 0.045 * sq * shake_noise.get_noise_1d(shake_time)
+		shake_noise.seed = 303
+		var s_roll := 0.085 * sq * shake_noise.get_noise_1d(shake_time)
+		camera.rotation.x = s_pitch
+		camera.rotation.y = s_yaw
+		camera.rotation.z = cam_roll + s_roll
+		camera.h_offset = s_yaw * 2.2
+		camera.v_offset = s_pitch * 2.2
 	else:
+		camera.rotation.x = 0.0
+		camera.rotation.y = 0.0
+		camera.rotation.z = cam_roll
 		camera.h_offset = 0.0
 		camera.v_offset = 0.0
 

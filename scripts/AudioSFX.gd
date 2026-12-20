@@ -46,7 +46,7 @@ func _ready() -> void:
 
 	for i in 12:
 		var p := AudioStreamPlayer.new()
-		p.bus = "Master"
+		p.bus = "SFX"
 		add_child(p)
 		players.append(p)
 
@@ -81,7 +81,7 @@ func _ready() -> void:
 
 	# Reactive 10-track Deep House & Techno deck (filtered by Master LowPass in Bullet Time!)
 	music_player = AudioStreamPlayer.new()
-	music_player.bus = "Master"
+	music_player.bus = "Music"
 	music_player.volume_db = -12.5
 	add_child(music_player)
 	play_track(1) # Start with Emerald Sub (122 BPM Deep House)
