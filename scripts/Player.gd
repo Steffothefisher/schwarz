@@ -702,14 +702,14 @@ func _handle_attack() -> void:
 		recoil = 0.35
 		shake = maxf(shake, 0.07)
 		gun_hand = -gun_hand
-		var hand_off := global_transform.basis.x * (gun_hand * 0.096) # 80% tighter pistol convergence/spread
+		var hand_off := global_transform.basis.x * (gun_hand * 0.048) # +50% precision
 		var gun_origin := origin + hand_off
 		var gun_dir := (aim - gun_origin).normalized()
-		muzzle_light.position = Vector3(gun_hand * 0.48, 1.48, -1.1)
+		muzzle_light.position = Vector3(gun_hand * 0.048, 1.48, -1.1)
 		muzzle_light.light_energy = 5.2
 		muzzle_timer = 0.05
 		main_ref.play_sfx("shoot")
-		main_ref.spawn_bullet(gun_origin, gun_dir, true, 32.0, 99.0, 4.9) # 9mm pistol (+50% speed, -50% drop)
+		main_ref.spawn_bullet(gun_origin, gun_dir, true, 32.0, 99.0, 2.45) # 9mm pistol (+50% precision)
 		main_ref.spawn_shell_casing(gun_origin, global_transform.basis.x * gun_hand)
 		if randf() < 0.3:
 			main_ref.spawn_smoke_puff(gun_origin + gun_dir * 0.6, 0.11, Color(0.85, 0.88, 0.9, 0.025)) # Ultra-subtle wisp or nothing
@@ -726,14 +726,14 @@ func _handle_attack() -> void:
 		fire_cooldown = 0.048 if infinite_fire else 0.068
 		recoil = 0.24
 		shake = maxf(shake, 0.055)
-		var spread := Vector3(randf_range(-0.0125, 0.0125), randf_range(-0.01, 0.01), randf_range(-0.0125, 0.0125)) # -50% MG spread
+		var spread := Vector3(randf_range(-0.00625, 0.00625), randf_range(-0.005, 0.005), randf_range(-0.00625, 0.00625)) # +50% MG precision
 		var mg_dir := (dir + spread).normalized()
-		var mg_origin := origin + global_transform.basis.x * 0.35
-		muzzle_light.position = Vector3(0.35, 1.48, -1.1)
+		var mg_origin := origin + global_transform.basis.x * 0.175
+		muzzle_light.position = Vector3(0.175, 1.48, -1.1)
 		muzzle_light.light_energy = 4.6
 		muzzle_timer = 0.04
 		main_ref.play_sfx("shoot")
-		main_ref.spawn_bullet(mg_origin, mg_dir, true, 24.0, 111.0, 3.1) # MG (+50% speed, -50% drop)
+		main_ref.spawn_bullet(mg_origin, mg_dir, true, 24.0, 111.0, 1.55) # MG (+50% precision)
 		main_ref.spawn_shell_casing(mg_origin, global_transform.basis.x)
 		if not infinite_fire and ammo == 0:
 			_start_reload()
@@ -742,7 +742,7 @@ func _handle_attack() -> void:
 		recoil = 0.38
 		shake = maxf(shake, 0.06)
 		main_ref.play_sfx("claw")
-		main_ref.spawn_knife(origin, dir * 78.0 + Vector3(0, 1.8, 0))
+		main_ref.spawn_knife(origin, dir * 78.0 + Vector3(0, 0.9, 0)) # +50% knife precision
 		main_ref.show_banner("WURFMESSER!", Color(0.82, 0.92, 1.0))
 	elif weapon == "boomerang":
 		fire_cooldown = 0.55 if infinite_fire else 0.85
@@ -756,7 +756,7 @@ func _handle_attack() -> void:
 		recoil = 0.36
 		shake = maxf(shake, 0.09)
 		main_ref.play_sfx("jump")
-		main_ref.spawn_molotov(origin, dir * 36.0 + Vector3(0, 6.2, 0))
+		main_ref.spawn_molotov(origin, dir * 36.0 + Vector3(0, 3.1, 0)) # +50% molotov precision
 		main_ref.show_banner("MOLOTOV COCKTAIL!", Color(1.0, 0.45, 0.1))
 	elif weapon == "sniper":
 		fire_cooldown = 0.55 if infinite_fire else 0.95
@@ -775,16 +775,16 @@ func _handle_attack() -> void:
 		muzzle_light.light_energy = 7.0
 		muzzle_timer = 0.06
 		main_ref.play_sfx("shoot")
-		main_ref.spawn_bullet(origin + global_transform.basis.x * 0.3, dir, true, 95.0, 125.0, 1.3, true) # Wall-piercing sniper slug!
+		main_ref.spawn_bullet(origin, dir, true, 95.0, 125.0, 0.65, true) # Dead-center wall-piercing sniper slug!
 	elif weapon == "nailgun":
 		fire_cooldown = 0.16 if infinite_fire else 0.24
-		recoil = 0.42
-		shake = maxf(shake, 0.12)
-		muzzle_light.position = Vector3(0.35, 1.48, -1.1)
+		recoil = 0.22
+		shake = maxf(shake, 0.06)
+		muzzle_light.position = Vector3(0.18, 1.48, -1.1)
 		muzzle_light.light_energy = 4.2
 		muzzle_timer = 0.04
 		main_ref.play_sfx("ricochet")
-		main_ref.spawn_nail(origin + global_transform.basis.x * 0.25, dir * 88.0)
+		main_ref.spawn_nail(origin, (aim - origin).normalized() * 118.0) # Laser-precise center trajectory!
 	elif weapon == "rocket":
 		if not infinite_fire:
 			if rockets <= 0:

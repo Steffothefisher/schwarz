@@ -225,11 +225,11 @@ func _physics_process(delta: float) -> void:
 	if kind == "bullet":
 		velocity.y -= gravity_drop * gscale * delta # Per-weapon ballistic bullet drop!
 	elif kind == "nail":
-		velocity.y -= 2.8 * gscale * delta # Flat heavy steel nail arc!
+		velocity.y -= 0.275 * gscale * delta # +50% precision laser steel nail!
 	elif kind == "rocket":
-		velocity.y -= 1.4 * gscale * delta # Subtle heavy rocket sag
+		velocity.y -= 0.7 * gscale * delta # +50% precision rocket arc
 	elif kind == "knife":
-		velocity.y -= 13.5 * gscale * delta
+		velocity.y -= 6.75 * gscale * delta # +50% precision knife arc
 		rotate_x(18.0 * delta)
 	elif kind == "boomerang":
 		rotate_y(24.0 * delta)
@@ -244,7 +244,7 @@ func _physics_process(delta: float) -> void:
 				return
 			velocity = velocity.lerp(to_p.normalized() * 51.0, minf(1.0, delta * 7.5))
 	elif kind == "molotov":
-		velocity.y -= 22.0 * gscale * delta
+		velocity.y -= 11.0 * gscale * delta # +50% precision molotov arc
 		rotate_x(9.0 * delta)
 		rotate_z(5.5 * delta)
 	elif kind == "grenade":
@@ -287,13 +287,14 @@ func _physics_process(delta: float) -> void:
 			dodge_awarded = true
 			main_ref.on_bullet_dodged(global_position)
 
-	# Half-Life: Alyx Suppression — player bullets whizzing close force enemies to duck into cover!
+	# Half-Life: Alyx Suppression — only after bullet has passed close by (never warns enemy to dodge incoming shot in slow-mo!)
 	if kind == "bullet" and from_player and not dodge_awarded and main_ref != null:
 		for e in main_ref.enemies:
 			if is_instance_valid(e) and not e.dying and e.global_position.distance_to(global_position) < 2.9:
-				dodge_awarded = true
-				e.apply_suppression(global_position)
-				break
+				if (global_position - e.global_position).dot(velocity) > 0.0:
+					dodge_awarded = true
+					e.apply_suppression(global_position)
+					break
 
 	# Raycast segment check to prevent tunneling at high speed
 	var space := get_world_3d().direct_space_state

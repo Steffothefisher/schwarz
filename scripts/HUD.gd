@@ -497,7 +497,23 @@ func _make_overlay(title: String, desc: String, btn_text: String, cb: Callable, 
 	btn.pressed.connect(cb)
 	btn_row.add_child(btn)
 
+	if title == "SCHWARZ":
+		var wbtn := Button.new()
+		wbtn.text = "LAGERRAUM (TEST)"
+		wbtn.custom_minimum_size = Vector2(180, 42)
+		wbtn.pressed.connect(func(): main_ref.switch_level("warehouse"))
+		btn_row.add_child(wbtn)
+
 	if is_pause:
+		var lbtn := Button.new()
+		lbtn.text = "LAGERRAUM / LOBBY"
+		lbtn.custom_minimum_size = Vector2(170, 42)
+		lbtn.pressed.connect(func():
+			var next_lvl := "lobby" if main_ref.current_level == "warehouse" else "warehouse"
+			main_ref.switch_level(next_lvl)
+		)
+		btn_row.add_child(lbtn)
+
 		var rbtn := Button.new()
 		rbtn.text = "NEUSTART"
 		rbtn.custom_minimum_size = Vector2(140, 42)

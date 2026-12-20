@@ -11,6 +11,9 @@ const HALL_H := 26.0
 var is_running: bool = false
 var is_paused: bool = false
 var is_game_over: bool = false
+var current_level: String = "lobby" # "lobby" or "warehouse"
+var level_root: Node3D = null
+var sun_light: DirectionalLight3D = null
 var wave: int = 1
 var score: int = 0
 var best_score: int = 0
@@ -69,6 +72,8 @@ var soft_puff_tex: ImageTexture = null
 func _ready() -> void:
 	_setup_environment()
 	_build_textures()
+	level_root = Node3D.new()
+	add_child(level_root)
 	_build_schwarz_lobby()
 	_load_highscore()
 
@@ -81,7 +86,7 @@ func _ready() -> void:
 
 	player = Player.new()
 	add_child(player)
-	player.global_position = Vector3(0, 0.2, 51)
+	player.global_position = Vector3(0, 0.2, 42.0 if current_level == "warehouse" else 51.0)
 	player.setup(self)
 
 	hud = HUD.new()
@@ -130,6 +135,7 @@ func _setup_environment() -> void:
 	sun.shadow_blur = 1.6
 	sun.directional_shadow_blend_splits = true
 	sun.rotation_degrees = Vector3(-55, 25, 0)
+	sun_light = sun
 	add_child(sun)
 
 	# Ambient drifting lobby dust motes (GPUParticles3D)
@@ -236,7 +242,7 @@ func _add_static_box(pos: Vector3, sz: Vector3, mat: Material, collide: bool = t
 	mi.material_override = mat
 	mi.position = pos
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-	add_child(mi)
+	level_root.add_child(mi)
 
 	if collide:
 		var sb := StaticBody3D.new()
@@ -248,9 +254,112 @@ func _add_static_box(pos: Vector3, sz: Vector3, mat: Material, collide: bool = t
 		bs.size = sz
 		cs.shape = bs
 		sb.add_child(cs)
-		add_child(sb)
+		level_root.add_child(sb)
+
+func switch_level(lvl: String) -> void:
+	current_level = lvl
+	if level_root != null:
+		for c in level_root.get_children():
+			c.queue_free()
+	lobby_lights.clear()
+	pillars.clear()
+	destructible_lights.clear()
+	flicker_light = null
+	if lvl == "warehouse":
+		_build_warehouse_level()
+	else:
+		_build_schwarz_lobby()
+	start_game()
+
+func _build_warehouse_level() -> void:
+	# Bright, sunlit industrial test warehouse (84 x 110 x 20)
+	if world_env != null:
+		world_env.background_color = Color(0.84, 0.88, 0.9)
+		world_env.ambient_light_color = Color(0.96, 0.97, 0.95)
+		world_env.ambient_light_energy = 1.48
+	if sun_light != null:
+		sun_light.light_color = Color(1.0, 0.98, 0.94)
+		sun_light.light_energy = 2.15
+
+	var w_w := 84.0
+	var w_l := 110.0
+	var w_h := 20.0
+
+	var floor_mat := StandardMaterial3D.new()
+	floor_mat.albedo_color = Color(0.76, 0.78, 0.79)
+	floor_mat.roughness = 0.58
+	floor_mat.metallic = 0.08
+
+	var wall_mat := StandardMaterial3D.new()
+	wall_mat.albedo_color = Color(0.86, 0.88, 0.87)
+	wall_mat.roughness = 0.72
+
+	var crate_wood := StandardMaterial3D.new()
+	crate_wood.albedo_color = Color(0.68, 0.5, 0.3)
+	crate_wood.roughness = 0.82
+
+	var steel_mat := StandardMaterial3D.new()
+	steel_mat.albedo_color = Color(0.32, 0.38, 0.42)
+	steel_mat.metallic = 0.65
+	steel_mat.roughness = 0.36
+
+	var sky_mat := StandardMaterial3D.new()
+	sky_mat.albedo_color = Color(1.0, 1.0, 1.0)
+	sky_mat.emission_enabled = true
+	sky_mat.emission = Color(0.96, 0.98, 1.0)
+	sky_mat.emission_energy_multiplier = 3.2
+
+	# Bright concrete floor, walls & ceiling
+	_add_static_box(Vector3(0, -1, 0), Vector3(w_w, 2, w_l), floor_mat)
+	_add_static_box(Vector3(0, w_h + 0.5, 0), Vector3(w_w, 1, w_l), wall_mat)
+	_add_static_box(Vector3(-w_w * 0.5, w_h * 0.5, 0), Vector3(1.8, w_h, w_l), wall_mat)
+	_add_static_box(Vector3(w_w * 0.5, w_h * 0.5, 0), Vector3(1.8, w_h, w_l), wall_mat)
+	_add_static_box(Vector3(0, w_h * 0.5, -w_l * 0.5), Vector3(w_w, w_h, 1.8), wall_mat)
+	_add_static_box(Vector3(0, w_h * 0.5, w_l * 0.5), Vector3(w_w, w_h, 1.8), wall_mat)
+
+	# Overhead daylight skylight strips
+	for z in [-36.0, -12.0, 12.0, 36.0]:
+		var l := OmniLight3D.new()
+		l.position = Vector3(0, w_h - 2.0, z)
+		l.light_color = Color(0.98, 0.99, 1.0)
+		l.light_energy = 5.2
+		l.omni_range = 52.0
+		level_root.add_child(l)
+		lobby_lights.append(l)
+		_add_static_box(Vector3(0, w_h - 0.15, z), Vector3(36.0, 0.2, 2.2), sky_mat, false)
+
+	# 10 destructible concrete warehouse columns (20 x 5% chunks each!)
+	for cz in [-32.0, -16.0, 0.0, 16.0, 32.0]:
+		for cx in [-18.0, 18.0]:
+			var dp := DestructiblePillar.new()
+			level_root.add_child(dp)
+			dp.setup(Vector3(cx, w_h * 0.5, cz), Vector3(2.6, w_h, 2.6), wall_mat, self)
+			pillars.append(dp)
+
+	# Wooden shipping crate stacks & steel storage racks for cover & Ziplining
+	for cp in [
+		[Vector3(-8, 1.4, 12), Vector3(3.6, 2.8, 3.6)],
+		[Vector3(8, 1.4, 4), Vector3(3.6, 2.8, 3.6)],
+		[Vector3(-12, 2.2, -12), Vector3(4.5, 4.4, 4.0)],
+		[Vector3(10, 1.6, -20), Vector3(5.2, 3.2, 3.4)],
+		[Vector3(0, 1.4, -2), Vector3(4.2, 2.8, 2.8)],
+		[Vector3(-28, 2.6, -6), Vector3(5.0, 5.2, 14.0)],
+		[Vector3(28, 2.6, 6), Vector3(5.0, 5.2, 14.0)],
+	]:
+		_add_static_box(cp[0], cp[1], crate_wood)
+
+	# Elevated catwalk shelf at far north wall for sniper/zipline testing
+	_add_static_box(Vector3(0, 6.0, -48.0), Vector3(48.0, 0.8, 5.5), steel_mat)
+	_add_static_box(Vector3(0, 6.95, -45.4), Vector3(48.0, 1.1, 0.28), steel_mat)
 
 func _build_schwarz_lobby() -> void:
+	if world_env != null:
+		world_env.background_color = Color(0.024, 0.043, 0.035)
+		world_env.ambient_light_color = Color(0.76, 0.94, 0.86)
+		world_env.ambient_light_energy = 0.98
+	if sun_light != null:
+		sun_light.light_color = Color(0.88, 1.0, 0.94)
+		sun_light.light_energy = 1.95
 	var floor_mat: StandardMaterial3D = floor_mat_pbr
 	var wall_mat: StandardMaterial3D = wall_mat_pbr
 	var col_mat: StandardMaterial3D = col_mat_pbr
@@ -285,19 +394,19 @@ func _build_schwarz_lobby() -> void:
 		l.light_color = Color(0.88, 1.0, 0.94)
 		l.light_energy = 4.6
 		l.omni_range = 48.0
-		add_child(l)
+		level_root.add_child(l)
 		lobby_lights.append(l)
 		if is_equal_approx(z, -17.0):
 			flicker_light = l
 
 		for lx in [-14.0, 14.0]:
 			var dl := DestructibleLight.new()
-			add_child(dl)
+			level_root.add_child(dl)
 			dl.setup(Vector3(lx, HALL_H - 0.15, z), Vector3(0.9, 0.2, 11.0), neon_mat, l, self)
 			destructible_lights.append(dl)
 
 		var mid_dl := DestructibleLight.new()
-		add_child(mid_dl)
+		level_root.add_child(mid_dl)
 		mid_dl.setup(Vector3(0, HALL_H - 0.15, z), Vector3(14, 0.2, 0.9), neon_mat, l, self)
 		destructible_lights.append(mid_dl)
 
@@ -305,17 +414,17 @@ func _build_schwarz_lobby() -> void:
 	for cz in [-45.0, -31.5, -18.0, -4.5, 9.0, 22.5, 36.0, 49.5]:
 		for cx in [-14.2, 14.2]:
 			var dp := DestructiblePillar.new()
-			add_child(dp)
+			level_root.add_child(dp)
 			dp.setup(Vector3(cx, HALL_H * 0.5, cz), Vector3(3.2, HALL_H, 3.2), col_mat, self)
 			pillars.append(dp)
 			_add_static_box(Vector3(cx, 0.8, cz), Vector3(3.7, 1.6, 3.7), plinth_mat)
 			_add_static_box(Vector3(cx, HALL_H - 0.9, cz), Vector3(3.9, 1.4, 3.9), plinth_mat, false)
 
-	# Left & Right Mezzanine Balconies (1.5x larger)
-	_add_static_box(Vector3(-31.5, 6.2, -6), Vector3(13.5, 0.9, 102), plinth_mat)
-	_add_static_box(Vector3(31.5, 6.2, -6), Vector3(13.5, 0.9, 102), plinth_mat)
-	_add_static_box(Vector3(-24.8, 7.2, -6), Vector3(0.35, 1.1, 102), rail_mat)
-	_add_static_box(Vector3(24.8, 7.2, -6), Vector3(0.35, 1.1, 102), rail_mat)
+	# Left & Right Mezzanine Balconies (75% narrower: 13.5m -> 3.4m sleek catwalks!)
+	_add_static_box(Vector3(-36.4, 6.2, -6), Vector3(3.4, 0.9, 102), plinth_mat)
+	_add_static_box(Vector3(36.4, 6.2, -6), Vector3(3.4, 0.9, 102), plinth_mat)
+	_add_static_box(Vector3(-34.75, 7.2, -6), Vector3(0.3, 1.1, 102), rail_mat)
+	_add_static_box(Vector3(34.75, 7.2, -6), Vector3(0.3, 1.1, 102), rail_mat)
 
 	# Grand Elevator Bank at North End
 	for ex in [-15.0, -6.0, 6.0, 15.0]:
@@ -390,7 +499,7 @@ func start_game() -> void:
 	is_paused = false
 	is_running = true
 
-	player.global_position = Vector3(0, 0.2, 51)
+	player.global_position = Vector3(0, 0.2, 42.0 if current_level == "warehouse" else 51.0)
 	player.velocity = Vector3.ZERO
 	player.cam_yaw = 0.0
 	player.cam_pitch = -0.1
@@ -465,8 +574,8 @@ func spawn_wave(w: int) -> void:
 		var e := Enemy.new()
 		add_child(e)
 		e.setup(etype, w, self, player)
-		var on_balcony := (w >= 2 and i % 4 == 2)
-		var lane_x := (-31.0 if i % 2 == 0 else 31.0) if on_balcony else (-10.0 if i % 2 == 0 else 10.0)
+		var on_balcony := (current_level == "lobby" and w >= 2 and i % 4 == 2)
+		var lane_x := (-36.4 if i % 2 == 0 else 36.4) if on_balcony else (-10.0 if i % 2 == 0 else 10.0)
 		var sz := -30.0 + float(i % 6) * 10.5
 		if on_balcony:
 			sz = -48.0 + float(i % 6) * 12.0

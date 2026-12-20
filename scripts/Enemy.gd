@@ -675,11 +675,12 @@ func _physics_process(delta: float) -> void:
 			for lk in severed_limbs.keys():
 				sskel.set_bone_pose_scale(int(severed_limbs[lk]), Vector3.ONE * 0.001)
 
-	# Leg-hit loss of balance: enemy leans sharply, wobbles, and drops movement speed!
+	# Leg-hit loss of balance: enemy leans sharply, wobbles (synced to Bullet-Time!), and drops movement speed!
+	anim_phase += delta
 	if stumble_timer > 0.0 and enemy_type != "drone" and rig_root != null:
 		stumble_timer = maxf(0.0, stumble_timer - delta)
 		var st_w := stumble_timer / 1.15
-		rig_root.rotation.x = 0.48 * st_w + sin(Time.get_ticks_msec() * 0.018) * 0.14 * st_w
+		rig_root.rotation.x = 0.48 * st_w + sin(anim_phase * 18.0) * 0.14 * st_w
 		rig_root.rotation.z = 0.42 * stumble_side * st_w
 		rig_root.position.y = -0.28 * st_w
 	elif rig_root != null and enemy_type != "drone":
@@ -712,7 +713,9 @@ func _physics_process(delta: float) -> void:
 		velocity.y = ((player_ref.global_position.y + 6.5) - global_position.y) * 1.4
 		move_and_slide()
 	else:
-		var spd := (3.3 if enemy_type == "heavy" else 4.9) * (0.32 if stumble_timer > 0.0 else 1.0)
+		# Extra sluggishness in deep Bullet Time so enemies can never out-walk slow-mo bullets!
+		var bt_enemy_scale: float = lerpf(1.0, 0.55, main_ref.bt_blend) if (main_ref != null and "bt_blend" in main_ref) else 1.0
+		var spd := (3.3 if enemy_type == "heavy" else 4.9) * (0.32 if stumble_timer > 0.0 else 1.0) * bt_enemy_scale
 		var sq: Node = main_ref.squad if main_ref != null else null
 		var my_id := get_instance_id()
 

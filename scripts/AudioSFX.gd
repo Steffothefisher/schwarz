@@ -13,7 +13,7 @@ var lowpass_fx: AudioEffectLowPassFilter = null
 var reverb_fx: AudioEffectReverb = null
 var music_player: AudioStreamPlayer = null
 var current_track_idx: int = 0
-var music_muted: bool = false
+var music_muted: bool = true
 var track_cache: Dictionary = {}
 
 const TRACKS := [
