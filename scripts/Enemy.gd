@@ -692,16 +692,8 @@ func _physics_process(delta: float) -> void:
 		else:
 			state_timer -= delta
 			if state_timer <= 0.0:
-				# Request a Squad Slot (Attack vs Flank vs Grenade vs Cover!)
-				if not cond_see_enemy and sq != null and sq.try_claim_grenade():
-					var last_p: Vector3 = sq.last_known_pos
-					var gdir := (last_p - gun_o).normalized()
-					main_ref.spawn_grenade(gun_o + gdir * 0.8, gdir * 19.0 + Vector3(0, 5.2, 0))
-					main_ref.play_sfx("radio")
-					main_ref.show_banner("GEGNER: GRANATE!", Color(1.0, 0.35, 0.25))
-					schedule = "SCHED_TAKE_COVER"
-					state_timer = 1.6
-				elif sq != null and sq.claim_attack(my_id):
+				# Request a Squad Slot (Attack vs Flank vs Cover — no enemy grenades!)
+				if sq != null and sq.claim_attack(my_id):
 					schedule = "SCHED_RANGE_ATTACK"
 					ai_state = "peek"
 					peek_side = 1.0 if randf() > 0.5 else -1.0

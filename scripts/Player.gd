@@ -428,7 +428,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-		var sens: float = main_ref.mouse_sensitivity if main_ref != null else 1.0
+		var fov_scale: float = clampf(camera.fov / 68.0, 0.15, 1.2) if camera != null else 1.0
+		var sens: float = (main_ref.mouse_sensitivity if main_ref != null else 1.0) * fov_scale
 		cam_yaw -= event.relative.x * 0.0024 * sens
 		cam_pitch = clampf(cam_pitch - event.relative.y * 0.0022 * sens, -1.05, 1.05)
 
@@ -696,14 +697,14 @@ func _handle_attack() -> void:
 		recoil = 0.35
 		shake = maxf(shake, 0.07)
 		gun_hand = -gun_hand
-		var hand_off := global_transform.basis.x * (gun_hand * 0.48)
+		var hand_off := global_transform.basis.x * (gun_hand * 0.096) # 80% tighter pistol convergence/spread
 		var gun_origin := origin + hand_off
 		var gun_dir := (aim - gun_origin).normalized()
 		muzzle_light.position = Vector3(gun_hand * 0.48, 1.48, -1.1)
 		muzzle_light.light_energy = 5.2
 		muzzle_timer = 0.05
 		main_ref.play_sfx("shoot")
-		main_ref.spawn_bullet(gun_origin, gun_dir, true, 32.0, 66.0, 4.9) # 9mm pistol drop (-50%)
+		main_ref.spawn_bullet(gun_origin, gun_dir, true, 32.0, 99.0, 4.9) # 9mm pistol (+50% speed, -50% drop)
 		main_ref.spawn_shell_casing(gun_origin, global_transform.basis.x * gun_hand)
 		if randf() < 0.3:
 			main_ref.spawn_smoke_puff(gun_origin + gun_dir * 0.6, 0.11, Color(0.85, 0.88, 0.9, 0.025)) # Ultra-subtle wisp or nothing
@@ -720,14 +721,14 @@ func _handle_attack() -> void:
 		fire_cooldown = 0.048 if infinite_fire else 0.068
 		recoil = 0.24
 		shake = maxf(shake, 0.055)
-		var spread := Vector3(randf_range(-0.025, 0.025), randf_range(-0.02, 0.02), randf_range(-0.025, 0.025))
+		var spread := Vector3(randf_range(-0.0125, 0.0125), randf_range(-0.01, 0.01), randf_range(-0.0125, 0.0125)) # -50% MG spread
 		var mg_dir := (dir + spread).normalized()
 		var mg_origin := origin + global_transform.basis.x * 0.35
 		muzzle_light.position = Vector3(0.35, 1.48, -1.1)
 		muzzle_light.light_energy = 4.6
 		muzzle_timer = 0.04
 		main_ref.play_sfx("shoot")
-		main_ref.spawn_bullet(mg_origin, mg_dir, true, 24.0, 74.0, 3.1) # Rifle/MG drop (-50%)
+		main_ref.spawn_bullet(mg_origin, mg_dir, true, 24.0, 111.0, 3.1) # MG (+50% speed, -50% drop)
 		main_ref.spawn_shell_casing(mg_origin, global_transform.basis.x)
 		if not infinite_fire and ammo == 0:
 			_start_reload()
