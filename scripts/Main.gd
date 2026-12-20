@@ -32,6 +32,7 @@ var pillars: Array[DestructiblePillar] = []
 var destructible_lights: Array[DestructibleLight] = []
 var rigid_debris: Array[RigidBody3D] = []
 var ragdolls: Array[RigidBody3D] = []
+var fire_pools: Array[Dictionary] = []
 var crater_tex: ImageTexture = null
 
 var player: Player = null
@@ -340,6 +341,11 @@ func start_game() -> void:
 		if is_instance_valid(rg):
 			rg.queue_free()
 	ragdolls.clear()
+	for fp in fire_pools:
+		var fn: Node = fp.get("node", null)
+		if is_instance_valid(fn):
+			fn.queue_free()
+	fire_pools.clear()
 
 	wave = 1
 	score = 0
@@ -460,6 +466,72 @@ func spawn_grenade(origin: Vector3, vel: Vector3) -> void:
 	var p := Projectile.new()
 	add_child(p)
 	p.setup("grenade", origin, vel, true, 195.0, self)
+
+func spawn_knife(origin: Vector3, vel: Vector3) -> void:
+	var p := Projectile.new()
+	add_child(p)
+	p.setup("knife", origin, vel, true, 62.0, self)
+
+func spawn_boomerang(origin: Vector3, vel: Vector3) -> void:
+	var p := Projectile.new()
+	add_child(p)
+	p.setup("boomerang", origin, vel, true, 54.0, self)
+
+func spawn_molotov(origin: Vector3, vel: Vector3) -> void:
+	var p := Projectile.new()
+	add_child(p)
+	p.setup("molotov", origin, vel, true, 0.0, self)
+
+func spawn_fire_pool(pos: Vector3) -> void:
+	var root_n := Node3D.new()
+	root_n.position = Vector3(pos.x, maxf(0.05, pos.y), pos.z)
+	add_child(root_n)
+
+	var fl := OmniLight3D.new()
+	fl.position = Vector3(0, 1.2, 0)
+	fl.light_color = Color(1.0, 0.45, 0.08)
+	fl.light_energy = 7.5
+	fl.omni_range = 10.5
+	root_n.add_child(fl)
+
+	var fp := GPUParticles3D.new()
+	fp.position = Vector3(0, 0.18, 0)
+	fp.amount = 42
+	fp.lifetime = 0.72
+	var proc := ParticleProcessMaterial.new()
+	proc.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_RING
+	proc.emission_ring_radius = 2.9
+	proc.emission_ring_inner_radius = 0.2
+	proc.emission_ring_height = 0.15
+	proc.direction = Vector3(0, 1, 0)
+	proc.spread = 22.0
+	proc.initial_velocity_min = 2.2
+	proc.initial_velocity_max = 5.4
+	proc.gravity = Vector3(0, 2.5, 0)
+	proc.scale_min = 0.85
+	proc.scale_max = 2.0
+	var grad := Gradient.new()
+	grad.offsets = PackedFloat32Array([0.0, 0.35, 0.75, 1.0])
+	grad.colors = PackedColorArray([Color(1.0, 0.94, 0.4, 0.95), Color(1.0, 0.42, 0.05, 0.88), Color(0.55, 0.08, 0.02, 0.45), Color(0.12, 0.08, 0.08, 0.0)])
+	var gt := GradientTexture1D.new()
+	gt.gradient = grad
+	proc.color_ramp = gt
+	fp.process_material = proc
+	var qm := QuadMesh.new()
+	qm.size = Vector2(1.4, 1.4)
+	var fmat := StandardMaterial3D.new()
+	fmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	fmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	fmat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	fmat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	fmat.vertex_color_use_as_albedo = true
+	fmat.albedo_texture = soft_puff_tex
+	qm.material = fmat
+	fp.draw_pass_1 = qm
+	root_n.add_child(fp)
+	fp.emitting = true
+
+	fire_pools.append({"node": root_n, "light": fl, "pos": root_n.position, "life": 5.5, "tick": 0.0, "radius": 3.8})
 
 func melee_damage(pos: Vector3, radius: float, dmg: float) -> void:
 	for e in enemies:
@@ -1067,14 +1139,41 @@ func _process(delta: float) -> void:
 		flicker_time += delta
 		flicker_light.light_energy = 2.6 if sin(flicker_time * 17.0) * sin(flicker_time * 3.7) > -0.78 else 1.45
 
-	# Clean up dead enemy refs & check next wave
+	# Clean up dead enemy refs & clear ragdolls when finishing a wave!
 	enemies = enemies.filter(func(e): return is_instance_valid(e) and not e.dying)
 	if enemies.is_empty():
+		if not ragdolls.is_empty():
+			for rg in ragdolls:
+				if is_instance_valid(rg):
+					rg.queue_free()
+			ragdolls.clear()
 		wave_cooldown += delta / maxf(0.05, Engine.time_scale)
 		if wave_cooldown > 2.0:
 			wave += 1
 			wave_cooldown = 0.0
 			spawn_wave(wave)
+
+	# Update Molotov burning fire pools (damage-over-time + flickering light!)
+	for i in range(fire_pools.size() - 1, -1, -1):
+		var pool: Dictionary = fire_pools[i]
+		pool["life"] = float(pool["life"]) - delta
+		pool["tick"] = float(pool["tick"]) - delta
+		var pn: Node3D = pool["node"]
+		var pl: OmniLight3D = pool["light"]
+		if float(pool["life"]) <= 0.0 or not is_instance_valid(pn):
+			if is_instance_valid(pn):
+				pn.queue_free()
+			fire_pools.remove_at(i)
+			continue
+		if is_instance_valid(pl):
+			pl.light_energy = 6.2 + sin(Time.get_ticks_msec() * 0.024) * 1.8
+		if float(pool["tick"]) <= 0.0:
+			pool["tick"] = 0.35
+			var ppos: Vector3 = pool["pos"]
+			var prad: float = pool["radius"]
+			for e in enemies:
+				if is_instance_valid(e) and not e.dying and e.global_position.distance_to(ppos) < prad:
+					e.take_damage(26.0, false, e.global_position + Vector3(0, 0.8, 0), Vector3.UP)
 
 	# Auto-collect Medkits
 	for i in range(medkits.size() - 1, -1, -1):

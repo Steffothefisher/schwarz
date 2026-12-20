@@ -64,6 +64,7 @@ var left_leg: Node3D = null
 var right_leg: Node3D = null
 var accent_mat: StandardMaterial3D = null
 var muzzle_light: OmniLight3D = null
+var muzzle_flash_mesh: MeshInstance3D = null
 var muzzle_timer: float = 0.0
 
 func setup(p_main: Node) -> void:
@@ -103,6 +104,8 @@ func _build_articulated_rig() -> void:
 		rig_root.add_child(model)
 		_tint_player_meshes(model)
 		skel = _find_skeleton(model)
+		if skel != null:
+			_attach_trenchcoat_and_shades(skel)
 		anim_player = _find_anim_player(model)
 		if anim_player != null and anim_player.has_animation("idle"):
 			var idle_a := anim_player.get_animation("idle")
@@ -161,28 +164,131 @@ func _build_articulated_rig() -> void:
 		right_weapon.add_child(rocket_model)
 
 	muzzle_light = OmniLight3D.new()
-	muzzle_light.light_color = Color(1.0, 0.9, 0.35)
+	muzzle_light.light_color = Color(1.0, 0.92, 0.42)
 	muzzle_light.light_energy = 0.0
-	muzzle_light.omni_range = 9.0
+	muzzle_light.omni_range = 11.0
 	muzzle_light.position = Vector3(0.4, 1.45, -1.2)
 	rig_root.add_child(muzzle_light)
 
+	# Additive muzzle-flash glow star visible on every shot
+	muzzle_flash_mesh = MeshInstance3D.new()
+	var mq := QuadMesh.new()
+	mq.size = Vector2(0.55, 0.55)
+	muzzle_flash_mesh.mesh = mq
+	var mmat := StandardMaterial3D.new()
+	mmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mmat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	mmat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	mmat.albedo_color = Color(1.0, 0.94, 0.58, 0.95)
+	muzzle_flash_mesh.material_override = mmat
+	muzzle_flash_mesh.position = muzzle_light.position
+	muzzle_flash_mesh.visible = false
+	rig_root.add_child(muzzle_flash_mesh)
+
+func _build_coat_fold_normal() -> ImageTexture:
+	# Procedural vertical fabric fold normal-map for trenchcoat depth & shadows
+	var img := Image.create(64, 64, false, Image.FORMAT_RGB8)
+	for y in 64:
+		for x in 64:
+			var wave := cos(float(x) * 0.42 + sin(float(y) * 0.14) * 1.4) * 0.45
+			var nx := clampf(0.5 + wave * 0.42, 0.0, 1.0)
+			var ny := clampf(0.5 + sin(float(y) * 0.2) * 0.08, 0.0, 1.0)
+			img.set_pixel(x, y, Color(nx, ny, 0.92))
+	return ImageTexture.create_from_image(img)
+
+func _attach_trenchcoat_and_shades(skel: Skeleton3D) -> void:
+	# Reflective black sunglasses on head bone with crisp green-white mirror gleam
+	if skel.find_bone("mixamorig_Head") >= 0:
+		var head_att := BoneAttachment3D.new()
+		head_att.bone_name = "mixamorig_Head"
+		skel.add_child(head_att)
+		var shades_mat := StandardMaterial3D.new()
+		shades_mat.albedo_color = Color(0.02, 0.05, 0.04)
+		shades_mat.metallic = 1.0
+		shades_mat.roughness = 0.04
+		shades_mat.emission_enabled = true
+		shades_mat.emission = Color(0.45, 0.92, 0.68)
+		shades_mat.emission_energy_multiplier = 0.48
+		shades_mat.rim_enabled = true
+		shades_mat.rim = 1.0
+		var shades := MeshInstance3D.new()
+		var sbm := BoxMesh.new()
+		sbm.size = Vector3(0.18, 0.042, 0.045)
+		shades.mesh = sbm
+		shades.position = Vector3(0.0, 0.09, 0.095)
+		shades.material_override = shades_mat
+		head_att.add_child(shades)
+
+	# Draped dark-green trenchcoat skirt with vertical folds attached to hips
+	var coat_mat := StandardMaterial3D.new()
+	coat_mat.albedo_color = Color(0.025, 0.09, 0.055)
+	coat_mat.metallic = 0.32
+	coat_mat.roughness = 0.38
+	coat_mat.normal_enabled = true
+	coat_mat.normal_texture = _build_coat_fold_normal()
+	coat_mat.normal_scale = 0.95
+	coat_mat.rim_enabled = true
+	coat_mat.rim = 1.0
+	coat_mat.rim_tint = 0.85
+	coat_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+
+	if skel.find_bone("mixamorig_Hips") >= 0:
+		var hip_att := BoneAttachment3D.new()
+		hip_att.bone_name = "mixamorig_Hips"
+		skel.add_child(hip_att)
+		for side in [-1.0, 1.0]:
+			var flap := MeshInstance3D.new()
+			var fbm := BoxMesh.new()
+			fbm.size = Vector3(0.24, 0.66, 0.045)
+			flap.mesh = fbm
+			flap.position = Vector3(side * 0.14, -0.32, -0.14)
+			flap.rotation_degrees = Vector3(-12.0, side * 14.0, side * -6.0)
+			flap.material_override = coat_mat
+			flap.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+			hip_att.add_child(flap)
+
+	# Sharp high trenchcoat collar on neck
+	if skel.find_bone("mixamorig_Neck") >= 0:
+		var neck_att := BoneAttachment3D.new()
+		neck_att.bone_name = "mixamorig_Neck"
+		skel.add_child(neck_att)
+		var col := MeshInstance3D.new()
+		var cmesh := CylinderMesh.new()
+		cmesh.top_radius = 0.13
+		cmesh.bottom_radius = 0.11
+		cmesh.height = 0.11
+		col.mesh = cmesh
+		col.position = Vector3(0.0, 0.04, 0.0)
+		col.material_override = coat_mat
+		neck_att.add_child(col)
+
 func _tint_player_meshes(n: Node) -> void:
+	var fold_norm := _build_coat_fold_normal()
+	_tint_player_meshes_rec(n, fold_norm)
+
+func _tint_player_meshes_rec(n: Node, fold_norm: ImageTexture) -> void:
 	if n is MeshInstance3D:
 		var mi: MeshInstance3D = n
 		var mat := StandardMaterial3D.new()
-		mat.albedo_color = Color(0.03, 0.16, 0.08) # Deep dark emerald green
-		mat.metallic = 0.62
-		mat.roughness = 0.24
+		mat.albedo_color = Color(0.025, 0.13, 0.07) # Deep dark emerald-charcoal coat
+		mat.metallic = 0.56
+		mat.roughness = 0.28
+		mat.clearcoat_enabled = true
+		mat.clearcoat = 0.35
+		mat.clearcoat_roughness = 0.22
+		mat.normal_enabled = true
+		mat.normal_texture = fold_norm
+		mat.normal_scale = 0.65
 		mat.emission_enabled = true
-		mat.emission = Color(0.05, 0.36, 0.18) # Subtle dark-green shimmer for clear silhouette contrast
-		mat.emission_energy_multiplier = 0.52
+		mat.emission = Color(0.06, 0.38, 0.2) # Crisp dark-green silhouette glow
+		mat.emission_energy_multiplier = 0.42
 		mat.rim_enabled = true
 		mat.rim = 1.0
-		mat.rim_tint = 0.88
+		mat.rim_tint = 0.92
 		mi.material_override = mat
 	for c in n.get_children():
-		_tint_player_meshes(c)
+		_tint_player_meshes_rec(c, fold_norm)
 
 func _find_anim_player(n: Node) -> AnimationPlayer:
 	if n is AnimationPlayer:
@@ -257,26 +363,32 @@ func select_weapon(w: String) -> void:
 	weapon = w
 	var col := Color(0.22, 0.74, 0.97)
 	var sc := Vector3.ONE
-	if w == "claws":
-		col = Color(0.95, 0.22, 0.22)
-		sc = Vector3(1.1, 0.7, 2.2)
-	elif w == "hammer":
-		col = Color(0.98, 0.45, 0.08)
-		sc = Vector3(2.8, 2.8, 1.4)
+	if w == "mg":
+		col = Color(0.95, 0.72, 0.16)
+		sc = Vector3(1.15, 1.15, 1.35)
+	elif w == "knife":
+		col = Color(0.82, 0.92, 1.0)
+		sc = Vector3(0.85, 0.85, 0.85)
+	elif w == "boomerang":
+		col = Color(0.98, 0.85, 0.12)
+		sc = Vector3(1.0, 1.0, 1.0)
+	elif w == "molotov":
+		col = Color(1.0, 0.42, 0.08)
+		sc = Vector3(1.0, 1.0, 1.0)
 	elif w == "rocket":
 		col = Color(0.18, 0.85, 0.42)
 		sc = Vector3(2.0, 2.0, 3.4)
 	accent_mat.albedo_color = col
 	accent_mat.emission = col
-	var w_is_rocket := (w == "rocket")
+	var w_is_heavy := (w == "rocket" or w == "mg")
 	if left_pistol_model != null:
-		left_pistol_model.visible = not w_is_rocket
+		left_pistol_model.visible = not w_is_heavy
 	if right_pistol_model != null:
-		right_pistol_model.visible = not w_is_rocket
+		right_pistol_model.visible = not w_is_heavy
 	if rocket_model != null:
-		rocket_model.visible = w_is_rocket
+		rocket_model.visible = w_is_heavy
 	left_weapon.scale = sc
-	right_weapon.scale = Vector3.ONE if w_is_rocket else sc
+	right_weapon.scale = Vector3.ONE if w_is_heavy else sc
 	if main_ref != null and main_ref.hud != null:
 		main_ref.hud.set_active_weapon(w)
 
@@ -302,10 +414,14 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_1:
 				select_weapon("pistols")
 			KEY_2:
-				select_weapon("claws")
+				select_weapon("mg")
 			KEY_3:
-				select_weapon("hammer")
+				select_weapon("knife")
 			KEY_4:
+				select_weapon("boomerang")
+			KEY_5:
+				select_weapon("molotov")
+			KEY_6:
 				select_weapon("rocket")
 			KEY_G:
 				_throw_grenade()
@@ -498,23 +614,49 @@ func _handle_attack() -> void:
 		main_ref.spawn_smoke_puff(gun_origin + gun_dir * 0.6, 0.14, Color(0.85, 0.88, 0.9, 0.09)) # 20% subtle muzzle smoke!
 		if not infinite_fire and ammo == 0:
 			_start_reload()
-	elif weapon == "claws":
-		fire_cooldown = 0.28
-		recoil = 0.55
-		shake = maxf(shake, 0.12)
-		var fwd := -global_transform.basis.z
-		velocity += fwd * 8.0
+	elif weapon == "mg":
+		if not infinite_fire:
+			if ammo <= 0:
+				_start_reload()
+				return
+			ammo -= 1
+		else:
+			ammo = max_ammo
+		fire_cooldown = 0.048 if infinite_fire else 0.068
+		recoil = 0.24
+		shake = maxf(shake, 0.055)
+		var spread := Vector3(randf_range(-0.025, 0.025), randf_range(-0.02, 0.02), randf_range(-0.025, 0.025))
+		var mg_dir := (dir + spread).normalized()
+		var mg_origin := origin + global_transform.basis.x * 0.35
+		muzzle_light.position = Vector3(0.35, 1.48, -1.1)
+		muzzle_light.light_energy = 4.6
+		muzzle_timer = 0.04
+		main_ref.play_sfx("shoot")
+		main_ref.spawn_bullet(mg_origin, mg_dir, true, 24.0, 74.0)
+		main_ref.spawn_shell_casing(mg_origin, global_transform.basis.x)
+		if not infinite_fire and ammo == 0:
+			_start_reload()
+	elif weapon == "knife":
+		fire_cooldown = 0.32 if infinite_fire else 0.42
+		recoil = 0.38
+		shake = maxf(shake, 0.06)
 		main_ref.play_sfx("claw")
-		main_ref.spawn_shockwave(origin + fwd * 1.8, Color(0.95, 0.22, 0.22), 3.4)
-		main_ref.melee_damage(global_position, 4.6, 65.0)
-	elif weapon == "hammer":
-		fire_cooldown = 0.55
-		shake = maxf(shake, 0.32)
-		if not is_on_floor():
-			velocity.y = -24.0
-		main_ref.play_sfx("slam")
-		main_ref.spawn_shockwave(global_position, Color(0.98, 0.45, 0.08), 7.8)
-		main_ref.melee_damage(global_position, 7.8, 84.0)
+		main_ref.spawn_knife(origin, dir * 52.0 + Vector3(0, 1.8, 0))
+		main_ref.show_banner("WURFMESSER!", Color(0.82, 0.92, 1.0))
+	elif weapon == "boomerang":
+		fire_cooldown = 0.55 if infinite_fire else 0.85
+		recoil = 0.42
+		shake = maxf(shake, 0.07)
+		main_ref.play_sfx("double_jump")
+		main_ref.spawn_boomerang(origin, dir * 34.0)
+		main_ref.show_banner("BOOMERANG!", Color(0.98, 0.84, 0.14))
+	elif weapon == "molotov":
+		fire_cooldown = 0.65 if infinite_fire else 1.05
+		recoil = 0.36
+		shake = maxf(shake, 0.09)
+		main_ref.play_sfx("jump")
+		main_ref.spawn_molotov(origin, dir * 24.0 + Vector3(0, 6.2, 0))
+		main_ref.show_banner("MOLOTOV COCKTAIL!", Color(1.0, 0.45, 0.1))
 	elif weapon == "rocket":
 		if not infinite_fire:
 			if rockets <= 0:
@@ -582,8 +724,14 @@ func _physics_process(delta: float) -> void:
 
 	if muzzle_timer > 0.0:
 		muzzle_timer -= raw_dt
+		if muzzle_flash_mesh != null:
+			muzzle_flash_mesh.position = muzzle_light.position
+			muzzle_flash_mesh.visible = true
+			muzzle_flash_mesh.rotation.z += raw_dt * 30.0
 		if muzzle_timer <= 0.0:
 			muzzle_light.light_energy = 0.0
+			if muzzle_flash_mesh != null:
+				muzzle_flash_mesh.visible = false
 
 	fire_cooldown = maxf(0.0, fire_cooldown - player_dt)
 	recoil = maxf(0.0, recoil - player_dt * 2.5)

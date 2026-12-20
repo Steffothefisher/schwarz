@@ -175,9 +175,11 @@ func _build_ui() -> void:
 	add_child(dock)
 	for entry in [
 		["pistols", "[1] Dual Pistols"],
-		["claws", "[2] Bio-Claws"],
-		["hammer", "[3] Hammerfists"],
-		["rocket", "[4] Rocket Launcher"]
+		["mg", "[2] MG"],
+		["knife", "[3] Messer"],
+		["boomerang", "[4] Boomerang"],
+		["molotov", "[5] Molotov"],
+		["rocket", "[6] Rocket"]
 	]:
 		var btn := Label.new()
 		btn.text = "  " + entry[1] + "  "
@@ -202,7 +204,7 @@ func _build_ui() -> void:
 
 	pause_overlay = _make_overlay(
 		"PAUSE — MENÜ",
-		"WASD Bewegen | Ctrl Slide | Space x2 Jump/Wallrun | E Shootdodge | F Gun-Fu | T Waffenwurf\nMMB/G Granate | Shift/RMB BT | P Unendlich BT | O Dauerfeuer | C Consume | X Devastator | H Heal",
+		"WASD Bewegen | Ctrl Slide | Space x2 Wallrun | E Shootdodge | F Gun-Fu | T Wurf | 1-6 Waffen\nMMB/G Granate | Shift/RMB BT | P Unendlich BT | O Dauerfeuer | C Consume | X Devastator | H Heal",
 		"WEITERSPIELEN",
 		func(): main_ref.set_paused(false),
 		true

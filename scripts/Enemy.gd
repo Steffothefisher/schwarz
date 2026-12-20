@@ -82,20 +82,35 @@ func setup(p_type: String, p_wave: int, p_main: Node, p_player: CharacterBody3D)
 
 	_build_hp_bar()
 
+func _build_coat_fold_normal() -> ImageTexture:
+	var img := Image.create(64, 64, false, Image.FORMAT_RGB8)
+	for y in 64:
+		for x in 64:
+			var wave := cos(float(x) * 0.45 + sin(float(y) * 0.16) * 1.2) * 0.42
+			img.set_pixel(x, y, Color(clampf(0.5 + wave * 0.4, 0.0, 1.0), 0.5, 0.92))
+	return ImageTexture.create_from_image(img)
+
 func _build_humanoid_rig(s: float) -> void:
 	rig_root.scale = Vector3.ONE * s
-	var coat_col := Color(0.98, 0.45, 0.08) if enemy_type == "heavy" else Color(0.88, 0.11, 0.28)
-	var emis_col := Color(0.92, 0.34, 0.05) if enemy_type == "heavy" else Color(0.75, 0.07, 0.24)
+	# Desaturated cool charcoal/slate-green palette with hard crimson/amber rim contrast!
+	var coat_col := Color(0.09, 0.11, 0.1) if enemy_type == "heavy" else Color(0.11, 0.13, 0.14)
+	var emis_col := Color(0.95, 0.48, 0.1) if enemy_type == "heavy" else Color(0.88, 0.14, 0.24)
 
 	body_mat = StandardMaterial3D.new()
 	body_mat.albedo_color = coat_col
 	body_mat.emission_enabled = true
-	body_mat.emission = emis_col
-	body_mat.emission_energy_multiplier = 0.58
-	body_mat.roughness = 0.38
-	body_mat.metallic = 0.28
+	body_mat.emission = emis_col * 0.35
+	body_mat.emission_energy_multiplier = 0.65
+	body_mat.roughness = 0.34
+	body_mat.metallic = 0.48
+	body_mat.clearcoat_enabled = true
+	body_mat.clearcoat = 0.28
+	body_mat.normal_enabled = true
+	body_mat.normal_texture = _build_coat_fold_normal()
+	body_mat.normal_scale = 0.72
 	body_mat.rim_enabled = true
-	body_mat.rim = 0.9
+	body_mat.rim = 1.0
+	body_mat.rim_tint = 0.85
 
 	# Real rigged & animated tactical soldier (Soldier.glb: Idle / Walk / Run!)
 	var sol_scene: PackedScene = load("res://assets/models/Soldier.glb")
@@ -105,6 +120,26 @@ func _build_humanoid_rig(s: float) -> void:
 		model.rotation_degrees.y = 0.0
 		rig_root.add_child(model)
 		_apply_enemy_mat(model)
+		# Attach reflective tactical visor / sunglasses directly to enemy head bone!
+		var eskel := _find_skeleton(model)
+		if eskel != null and eskel.find_bone("mixamorig_Head") >= 0:
+			var h_att := BoneAttachment3D.new()
+			h_att.bone_name = "mixamorig_Head"
+			eskel.add_child(h_att)
+			var visor := MeshInstance3D.new()
+			var vbm := BoxMesh.new()
+			vbm.size = Vector3(0.2, 0.055, 0.06)
+			visor.mesh = vbm
+			visor.position = Vector3(0.0, 0.095, 0.09)
+			var vmat := StandardMaterial3D.new()
+			vmat.albedo_color = Color(0.03, 0.03, 0.04)
+			vmat.metallic = 1.0
+			vmat.roughness = 0.05
+			vmat.emission_enabled = true
+			vmat.emission = emis_col
+			vmat.emission_energy_multiplier = 2.4
+			visor.material_override = vmat
+			h_att.add_child(visor)
 		anim_player = _find_anim_player(model)
 		if anim_player != null and anim_player.has_animation("Idle"):
 			for aname in ["Idle", "Walk", "Run"]:

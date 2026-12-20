@@ -7,6 +7,8 @@ var kind: String = "bullet" # "bullet", "rocket", "grenade"
 var from_player: bool = true
 var velocity: Vector3 = Vector3.ZERO
 var damage: float = 32.0
+var returning: bool = false
+var hit_ids: Dictionary = {}
 var dodge_awarded: bool = false
 var life: float = 2.2
 var fuse: float = 1.45
@@ -32,6 +34,15 @@ func setup(p_kind: String, p_origin: Vector3, p_vel: Vector3, p_from_player: boo
 		fuse = 1.45
 		life = 3.0
 		_build_grenade_visual()
+	elif kind == "knife":
+		life = 2.6
+		_build_knife_visual()
+	elif kind == "boomerang":
+		life = 2.8
+		_build_boomerang_visual()
+	elif kind == "molotov":
+		life = 4.0
+		_build_molotov_visual()
 
 	if velocity.length_squared() > 0.01 and kind != "grenade":
 		look_at(global_position + velocity.normalized(), Vector3.UP)
@@ -124,6 +135,64 @@ func _build_grenade_visual() -> void:
 	visual_mesh.material_override = mat
 	add_child(visual_mesh)
 
+func _build_knife_visual() -> void:
+	visual_mesh = MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(0.06, 0.09, 0.62)
+	visual_mesh.mesh = bm
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.88, 0.92, 0.98)
+	mat.metallic = 0.95
+	mat.roughness = 0.14
+	mat.emission_enabled = true
+	mat.emission = Color(0.65, 0.85, 1.0)
+	mat.emission_energy_multiplier = 0.65
+	visual_mesh.material_override = mat
+	add_child(visual_mesh)
+
+func _build_boomerang_visual() -> void:
+	visual_mesh = MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(0.95, 0.08, 0.22)
+	visual_mesh.mesh = bm
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.98, 0.78, 0.14)
+	mat.metallic = 0.45
+	mat.roughness = 0.28
+	mat.emission_enabled = true
+	mat.emission = Color(0.98, 0.72, 0.1)
+	mat.emission_energy_multiplier = 1.4
+	visual_mesh.material_override = mat
+	add_child(visual_mesh)
+	var wing := MeshInstance3D.new()
+	var wbm := BoxMesh.new()
+	wbm.size = Vector3(0.22, 0.08, 0.65)
+	wing.mesh = wbm
+	wing.position = Vector3(0.36, 0.0, 0.28)
+	wing.material_override = mat
+	visual_mesh.add_child(wing)
+
+func _build_molotov_visual() -> void:
+	visual_mesh = MeshInstance3D.new()
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = 0.08
+	cyl.bottom_radius = 0.13
+	cyl.height = 0.48
+	visual_mesh.mesh = cyl
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.92, 0.45, 0.08, 0.9)
+	mat.roughness = 0.15
+	mat.emission_enabled = true
+	mat.emission = Color(1.0, 0.42, 0.06)
+	mat.emission_energy_multiplier = 2.2
+	visual_mesh.material_override = mat
+	add_child(visual_mesh)
+	var fl := OmniLight3D.new()
+	fl.light_color = Color(1.0, 0.52, 0.12)
+	fl.light_energy = 2.8
+	fl.omni_range = 6.0
+	add_child(fl)
+
 func _physics_process(delta: float) -> void:
 	if main_ref == null or main_ref.is_paused or main_ref.is_game_over:
 		return
@@ -131,6 +200,25 @@ func _physics_process(delta: float) -> void:
 	life -= delta
 	if kind == "bullet":
 		velocity.y -= 1.8 * delta # Subtle realistic ballistic gravity drop!
+	elif kind == "knife":
+		velocity.y -= 6.5 * delta
+		rotate_x(18.0 * delta)
+	elif kind == "boomerang":
+		rotate_y(24.0 * delta)
+		if not returning and life < 2.15:
+			returning = true
+			hit_ids.clear()
+		if returning and main_ref.player != null:
+			var target: Vector3 = main_ref.player.global_position + Vector3(0, 1.35, 0)
+			var to_p: Vector3 = target - global_position
+			if to_p.length() < 1.6:
+				queue_free()
+				return
+			velocity = velocity.lerp(to_p.normalized() * 34.0, minf(1.0, delta * 7.5))
+	elif kind == "molotov":
+		velocity.y -= 24.0 * delta
+		rotate_x(9.0 * delta)
+		rotate_z(5.5 * delta)
 	elif kind == "grenade":
 		fuse -= delta
 		velocity.y -= 26.0 * delta
@@ -191,6 +279,41 @@ func _physics_process(delta: float) -> void:
 			# Bounce off walls/floor!
 			velocity = velocity.bounce(hit_norm) * 0.55
 			global_position = hit_pos + hit_norm * 0.24
+			return
+		elif kind == "molotov":
+			main_ref.spawn_fire_pool(Vector3(hit_pos.x, maxf(0.05, hit_pos.y), hit_pos.z))
+			main_ref.play_sfx("glass_break")
+			main_ref.show_banner("MOLOTOV!", Color(1.0, 0.45, 0.1))
+			queue_free()
+			return
+		elif kind == "boomerang":
+			if collider != null and collider.has_method("take_damage"):
+				var cid := collider.get_instance_id()
+				if not hit_ids.has(cid):
+					hit_ids[cid] = true
+					var is_hs := false
+					if collider.has_method("is_headshot_pos"):
+						is_hs = collider.is_headshot_pos(hit_pos)
+					collider.take_damage(damage * (2.0 if is_hs else 1.0), is_hs, hit_pos, velocity.normalized())
+				global_position = next_pos
+				return
+			else:
+				returning = true
+				hit_ids.clear()
+				velocity = velocity.bounce(hit_norm) * 0.85
+				global_position = hit_pos + hit_norm * 0.28
+				main_ref.play_sfx("ricochet")
+				return
+		elif kind == "knife":
+			if collider != null and collider.has_method("take_damage"):
+				var is_hs := false
+				if collider.has_method("is_headshot_pos"):
+					is_hs = collider.is_headshot_pos(hit_pos)
+				collider.take_damage(damage * (3.0 if is_hs else 1.0), is_hs, hit_pos, velocity.normalized())
+			else:
+				main_ref.spawn_wall_impact(hit_pos, hit_norm)
+				main_ref.play_sfx("ricochet")
+			queue_free()
 			return
 		elif kind == "rocket":
 			global_position = hit_pos + hit_norm * 0.2
