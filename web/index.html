@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>BLACKLIGHT NOIR 3D v2 — Prototype × Max Payne</title>
+  <title>SCHWARZ 3D — Three.js Web Edition</title>
   <link rel="stylesheet" href="style.css" />
   <script type="importmap">
     {
@@ -106,7 +106,7 @@
       <div class="overlay active" id="gameOverlay">
         <div class="overlay-card">
           <div class="overlay-eyebrow">3D THIRD-PERSON SHOOTER v2 · MATRIX LOBBY</div>
-          <h1 id="overlayTitle">BLACKLIGHT NOIR 3D</h1>
+          <h1 id="overlayTitle">SCHWARZ 3D</h1>
           <p id="overlayDesc">
             Vollständig animierte 3D-Körper, <strong>Gegner-Umgebungskollision &amp; Sichtlinien-KI</strong>, Matrix-Marmorhalle, Dual-Berettas mit Schlieren, <strong>Headshots (2,5×)</strong>, <strong>3D-Wallrunning</strong> &amp; Live-Radar.
           </p>
@@ -119,6 +119,11 @@
             <div><strong>Shift / Rechtsklick</strong> · Bullet Time (Zeitlupe)</div>
             <div><strong>E</strong> · Shootdodge (Hechtsprung)</div>
             <div><strong>1/2/3 · C · X · H · ESC</strong> · Morph / Consume / Devastator / Heal / Menü</div>
+          </div>
+          <div style="display:flex; gap:0.5rem; justify-content:center; flex-wrap:wrap; margin-bottom:0.85rem;">
+            <button class="morph-btn" type="button" onclick="window.applyMapTheme?.('lobby')" style="padding:0.45rem 0.9rem; font-size:0.78rem;">LOBBY</button>
+            <button class="morph-btn" type="button" onclick="window.applyMapTheme?.('warehouse')" style="padding:0.45rem 0.9rem; font-size:0.78rem;">LAGERRAUM</button>
+            <button class="morph-btn" type="button" onclick="window.applyMapTheme?.('castle')" style="padding:0.45rem 0.9rem; font-size:0.78rem;">SCHLOSS</button>
           </div>
           <button class="start-btn" id="startBtn">▶ 3D EINSATZ STARTEN (MAUS FOKUSSIEREN)</button>
         </div>
@@ -145,10 +150,14 @@
           </div>
           <div style="display:flex; gap:0.75rem; justify-content:center; flex-wrap:wrap;">
             <button class="start-btn" id="resumeBtn">▶ WEITERSPIELEN</button>
+            <button class="morph-btn" type="button" onclick="window.applyMapTheme?.('lobby')" style="padding:0.65rem 0.95rem; font-size:0.78rem;">LOBBY</button>
+            <button class="morph-btn" type="button" onclick="window.applyMapTheme?.('warehouse')" style="padding:0.65rem 0.95rem; font-size:0.78rem;">LAGER</button>
+            <button class="morph-btn" type="button" onclick="window.applyMapTheme?.('castle')" style="padding:0.65rem 0.95rem; font-size:0.78rem;">SCHLOSS</button>
             <button class="morph-btn" id="restartFromMenuBtn" style="padding:0.88rem 1.4rem; border-radius:999px; font-size:0.9rem;">🔄 NEUSTART</button>
           </div>
         </div>
       </div>
+      <div id="debugOverlay" style="display:none; position:fixed; top:14px; left:14px; z-index:9999; background:rgba(5,10,8,0.78); color:#86efac; border:1px solid rgba(74,222,128,0.4); border-radius:6px; padding:6px 10px; font:12px monospace; pointer-events:none;"></div>
     </main>
   </div>
 

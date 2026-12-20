@@ -678,10 +678,97 @@ document.addEventListener('pointerlockchange', () => {
   }
 });
 
+const hpColorForPct = (pct) => {
+  const c = new THREE.Color();
+  if (pct < 0.5) {
+    c.setHex(0xf22e2e).lerp(new THREE.Color(0xfacc15), Math.max(0, Math.min(1, pct * 2)));
+  } else {
+    c.setHex(0xfacc15).lerp(new THREE.Color(0x33e05c), Math.max(0, Math.min(1, (pct - 0.5) * 2)));
+  }
+  return c;
+};
+
+// TPS-Demo Red Robot mech rig (spawns at Wave 5, 10, 15, ...)
+function createRedRobotRig() {
+  const root = new THREE.Group();
+  const armorMat = new THREE.MeshStandardMaterial({ color: 0xc21f24, metalness: 0.55, roughness: 0.36 });
+  const frameMat = new THREE.MeshStandardMaterial({ color: 0x262b30, metalness: 0.72, roughness: 0.44 });
+  const eyeMat = new THREE.MeshBasicMaterial({ color: 0xff4418 });
+  const addBox = (w, h, d, x, y, z, mat) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+    m.position.set(x, y, z);
+    root.add(m);
+    return m;
+  };
+  addBox(0.32, 0.96, 0.36, -0.34, 0.48, 0, frameMat);
+  addBox(0.32, 0.96, 0.36, 0.34, 0.48, 0, frameMat);
+  addBox(1.12, 0.98, 0.74, 0, 1.56, 0, armorMat);
+  addBox(0.32, 0.86, 0.88, -0.78, 1.88, 0, armorMat);
+  addBox(0.32, 0.86, 0.88, 0.78, 1.88, 0, armorMat);
+  const head = addBox(0.56, 0.44, 0.56, 0, 2.28, 0.04, armorMat);
+  const eye = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.14, 0.12), eyeMat);
+  eye.position.set(0, 0.04, -0.26);
+  head.add(eye);
+  const leftArm = new THREE.Group(); leftArm.position.set(-0.78, 1.48, 0); root.add(leftArm);
+  const rightArm = new THREE.Group(); rightArm.position.set(0.78, 1.48, 0); root.add(rightArm);
+  const leftLeg = new THREE.Group(); leftLeg.position.set(-0.34, 0.96, 0); root.add(leftLeg);
+  const rightLeg = new THREE.Group(); rightLeg.position.set(0.34, 0.96, 0); root.add(rightLeg);
+  return { root, head, leftArm, rightArm, leftLeg, rightLeg, torso: head };
+}
+
+// ─── Map Atmosphere Switching (Lobby / Lagerraum / Schloss Neuschwanstein) ─
+let currentMap = 'lobby';
+let debugVisible = false;
+const debugEl = document.getElementById('debugOverlay');
+let castleGroup = null;
+
+function applyMapTheme(mapName) {
+  currentMap = mapName;
+  if (castleGroup) { scene.remove(castleGroup); castleGroup = null; }
+  if (mapName === 'warehouse') {
+    scene.background = new THREE.Color(0x6b7073);
+    if (scene.fog) { scene.fog.color.setHex(0x6b7073); scene.fog.density = 0.004; }
+    showBanner('MAP: LAGERRAUM', '#94a3b8');
+  } else if (mapName === 'castle') {
+    scene.background = new THREE.Color(0x80b3eb);
+    if (scene.fog) { scene.fog.color.setHex(0x80b3eb); scene.fog.density = 0.0025; }
+    // Iconic Schloss Neuschwanstein limestone keep & royal slate-blue spires silhouette!
+    castleGroup = new THREE.Group();
+    const limeMat = new THREE.MeshStandardMaterial({ color: 0xf0ebe0, roughness: 0.78 });
+    const slateMat = new THREE.MeshStandardMaterial({ color: 0x2e4a70, roughness: 0.48, metalness: 0.14 });
+    const goldMat = new THREE.MeshStandardMaterial({ color: 0xe0b848, metalness: 0.78, roughness: 0.28 });
+    const keep = new THREE.Mesh(new THREE.BoxGeometry(52, 26, 16), limeMat);
+    keep.position.set(0, 13, -52);
+    castleGroup.add(keep);
+    for (const [tx, tz, th, tr, sh] of [[-26, -46, 30, 3.6, 16], [26, -46, 30, 3.6, 16], [-24, -58, 38, 4.2, 20], [24, -58, 42, 4.4, 22], [0, -52, 34, 2.2, 16]]) {
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(tr, tr * 1.06, th, 14), limeMat);
+      shaft.position.set(tx, th * 0.5, tz);
+      castleGroup.add(shaft);
+      const spire = new THREE.Mesh(new THREE.ConeGeometry(tr * 1.38, sh, 14), slateMat);
+      spire.position.set(tx, th + sh * 0.5, tz);
+      castleGroup.add(spire);
+      const orb = new THREE.Mesh(new THREE.SphereGeometry(0.45, 8, 8), goldMat);
+      orb.position.set(tx, th + sh + 0.3, tz);
+      castleGroup.add(orb);
+    }
+    scene.add(castleGroup);
+    showBanner('MAP: SCHLOSS NEUSCHWANSTEIN', '#facc15');
+  } else {
+    scene.background = new THREE.Color(0x030605);
+    if (scene.fog) { scene.fog.color.setHex(0x030605); scene.fog.density = 0.0; }
+    showBanner('MAP: MATRIX LOBBY', '#4ade80');
+  }
+}
+
 // ─── ENEMY SPAWNING (Articulated Rigs + Safe Spawn Positions) ────────────
 function spawnWave(waveNum) {
   const count = 4 + waveNum * 2;
-  showBanner(`WELLE ${waveNum} — FEINDKONTAKT`, '#38bdf8');
+  const redRobotCount = Math.floor(waveNum / 5); // +1 Red Robot at Wave 5, 10, 15, ...
+  if (redRobotCount > 0) {
+    showBanner(`WELLE ${waveNum} — +${redRobotCount} RED ROBOT!`, '#ef4444');
+  } else {
+    showBanner(`WELLE ${waveNum} — FEINDKONTAKT`, '#38bdf8');
+  }
 
   for (let i = 0; i < count; i++) {
     const isHeavy = waveNum >= 2 && i % 4 === 3;
@@ -736,6 +823,32 @@ function spawnWave(waveNum) {
       animPhase: Math.random() * 6.28
     });
   }
+
+  // Spawn TPS-Demo Red Robot bosses from Wave 5 onward (+1 every 5 waves!)
+  for (let ri = 0; ri < redRobotCount; ri++) {
+    const rig = createRedRobotRig();
+    const hpBg = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 0.18), new THREE.MeshBasicMaterial({ color: 0x05070c, side: THREE.DoubleSide }));
+    hpBg.position.y = 3.25;
+    rig.root.add(hpBg);
+    const hpFillMat = new THREE.MeshBasicMaterial({ color: 0x33e05c, side: THREE.DoubleSide });
+    const hpFill = new THREE.Mesh(new THREE.PlaneGeometry(1.52, 0.12), hpFillMat);
+    hpFill.position.z = 0.01;
+    hpBg.add(hpFill);
+    const rx = -10 + (ri % 5) * 5;
+    const rz = -28 - Math.floor(ri / 5) * 6;
+    rig.root.position.set(rx, 0, rz);
+    scene.add(rig.root);
+    const maxHp = 260 + waveNum * 22;
+    enemies.push({
+      rig, hpBg, hpFill, hpFillMat,
+      type: 'red_robot',
+      hp: maxHp, maxHp,
+      vel: new THREE.Vector3(),
+      radius: 0.78, height: 2.65,
+      fireTimer: 1.1 + Math.random() * 1.2,
+      stunTimer: 0, hitFlash: 0, animPhase: Math.random() * 6.28
+    });
+  }
 }
 
 // ─── INPUTS ───────────────────────────────────────────────────────────────
@@ -776,6 +889,18 @@ window.addEventListener('keydown', (e) => {
   if (k === 'escape' && running && !gameOver) {
     e.preventDefault();
     setPaused(!paused);
+    return;
+  }
+  if (k === 'f3') {
+    e.preventDefault();
+    debugVisible = !debugVisible;
+    if (debugEl) debugEl.style.display = debugVisible ? 'block' : 'none';
+    return;
+  }
+  if (k === 'f11') {
+    e.preventDefault();
+    if (!document.fullscreenElement) document.documentElement.requestFullscreen?.();
+    else document.exitFullscreen?.();
     return;
   }
   if (!keys[k] && running && !gameOver && !paused) {
@@ -898,14 +1023,22 @@ function triggerExplosion(pos, radius, maxDmg, label = 'BOOM! 💥') {
   scene.add(fb);
   effects.push({ ripple: true, mesh: fb, maxScale: radius * 0.85, life: 0.42, maxLife: 0.42 });
 
+  let killsThisBlast = 0;
   for (let i = enemies.length - 1; i >= 0; i--) {
     const d = enemies[i].rig.root.position.distanceTo(pos);
     if (d < radius) {
       const dmg = Math.round(maxDmg * (1 - (d / radius) * 0.45));
       enemies[i].stunTimer = 1.1;
+      const beforeLen = enemies.length;
       damageEnemy(i, dmg, false);
+      if (enemies.length < beforeLen) killsThisBlast++;
     }
   }
+  if (killsThisBlast === 3) showBanner('MULTIKILL!', '#facc15');
+  else if (killsThisBlast === 4) showBanner('QUADRAKILL!', '#f97316');
+  else if (killsThisBlast === 5) showBanner('PENTAKILL!', '#ef4444');
+  else if (killsThisBlast === 6) showBanner('SEXTAKILL!', '#d946ef');
+  else if (killsThisBlast >= 7) showBanner(`SEXTAKILL ×${killsThisBlast}!`, '#ec4899');
 }
 
 function throwGrenade() {
@@ -1196,8 +1329,9 @@ function damageEnemy(idx, dmg, isHeadshot = false) {
   if (e.hpFill) {
     const pct = Math.max(0.01, e.hp / e.maxHp);
     e.hpFill.scale.x = pct;
-    e.hpFill.position.x = -(1 - pct) * 0.61;
-    e.hpFillMat.color.setHex(pct > 0.5 ? 0x4ade80 : pct > 0.25 ? 0xfacc15 : 0xef4444);
+    const hw = e.type === 'red_robot' ? 0.76 : 0.61;
+    e.hpFill.position.x = -(1 - pct) * hw;
+    e.hpFillMat.color.copy(hpColorForPct(pct));
   }
 
   const hitPos = e.rig.root.position.clone().add(new THREE.Vector3(0, isHeadshot ? 1.8 : 1.1, 0));
@@ -1221,7 +1355,8 @@ function damageEnemy(idx, dmg, isHeadshot = false) {
     combo++;
     comboTimer = 4.5;
     const rankMult = combo >= 10 ? 3 : combo >= 5 ? 2 : 1;
-    score += ((e.type === 'heavy' ? 200 : 100) + (isHeadshot ? 75 : 0)) * rankMult;
+    const basePts = e.type === 'red_robot' ? 350 : e.type === 'heavy' ? 200 : 100;
+    score += (basePts + (isHeadshot ? 75 : 0)) * rankMult;
     player.bulletTime = Math.min(player.maxBulletTime, player.bulletTime + 18);
     player.biomass = Math.min(100, player.biomass + 12);
     player.grenades += 5;
@@ -1627,7 +1762,7 @@ function update(rawDt) {
       const pos = r.mesh.position.clone();
       scene.remove(r.mesh);
       rockets.splice(i, 1);
-      triggerExplosion(pos, 10.5, 210, 'ROCKET BOOM! 🚀');
+      triggerExplosion(pos, 5.0, 210, 'ROCKET BOOM! 🚀');
     }
   }
 
@@ -1776,7 +1911,11 @@ function triggerGameOver() {
 }
 
 function updateHUD() {
-  document.getElementById('hpBar').style.width = `${(player.hp / player.maxHp) * 100}%`;
+  const hpPct = Math.max(0, Math.min(1, player.hp / player.maxHp));
+  const hpBarEl = document.getElementById('hpBar');
+  hpBarEl.style.width = `${hpPct * 100}%`;
+  const hc = hpColorForPct(hpPct);
+  hpBarEl.style.background = `rgb(${Math.round(hc.r * 255)}, ${Math.round(hc.g * 255)}, ${Math.round(hc.b * 255)})`;
   document.getElementById('hpText').textContent = `${Math.ceil(player.hp)} / ${player.maxHp}`;
   document.getElementById('btBar').style.width = `${(player.bulletTime / player.maxBulletTime) * 100}%`;
   document.getElementById('btText').textContent = `${Math.round(player.bulletTime)}%`;
@@ -1795,10 +1934,15 @@ function updateHUD() {
 }
 
 function animate(now) {
-  const dt = Math.min(0.05, (now - lastTime) / 1000) * GAME_SPEED;
+  const rawDt = Math.min(0.05, (now - lastTime) / 1000);
+  const dt = rawDt * GAME_SPEED;
   lastTime = now;
+  if (debugVisible && debugEl && rawDt > 0) {
+    debugEl.textContent = `DEBUG [F3] · FPS: ${Math.round(1 / rawDt)} · Map: ${currentMap.toUpperCase()} · Welle: ${wave} · Gegner: ${enemies.length}`;
+  }
   update(dt);
   renderer.render(scene, camera);
   requestAnimationFrame(animate);
 }
+window.applyMapTheme = applyMapTheme;
 requestAnimationFrame(animate);
