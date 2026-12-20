@@ -85,6 +85,7 @@ var cam_roll: float = 0.0
 var bt_active: bool = false
 var sniper_scoped: bool = false
 var gravity_held_body: RigidBody3D = null
+var gravity_grab_cooldown: float = 0.0
 var infinite_bt: bool = false
 var infinite_fire: bool = false
 
@@ -945,9 +946,10 @@ func _handle_attack() -> void:
 		recoil = 0.55
 		shake = maxf(shake, 0.22)
 		if gravity_held_body != null and is_instance_valid(gravity_held_body):
-			# Half-Life 2 Launch: fire held object at 48 m/s straight down crosshair!
+			# Half-Life 2 Launch: fire held object at 48 m/s & temporarily pause RMB re-grab!
 			var rb := gravity_held_body
 			gravity_held_body = null
+			gravity_grab_cooldown = 0.65
 			rb.freeze = false
 			rb.gravity_scale = 1.0
 			rb.linear_velocity = dir * 48.0
@@ -1312,7 +1314,9 @@ func _physics_process(delta: float) -> void:
 		right_weapon.position.y = 1.08 + sin(anim_time * 4.0) * 0.02 + recoil * 0.08
 
 	# Half-Life 2 Gravity Gun: Hold RMB to pull & levitate debris/ragdolls/shells right in front of you!
-	if weapon == "gravity" and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+	if gravity_grab_cooldown > 0.0:
+		gravity_grab_cooldown = maxf(0.0, gravity_grab_cooldown - raw_dt)
+	if weapon == "gravity" and gravity_grab_cooldown <= 0.0 and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		var g_orig := global_position + Vector3(0, 1.48, 0)
 		var g_dir := (_get_aim_point() - g_orig).normalized()
 		if gravity_held_body == null or not is_instance_valid(gravity_held_body):

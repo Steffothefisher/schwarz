@@ -323,29 +323,29 @@ func switch_level(lvl: String) -> void:
 	start_game()
 
 func _build_warehouse_level() -> void:
-	# Bright, sunlit industrial test warehouse (84 x 110 x 20)
+	# Balanced industrial test warehouse (84 x 110 x 20 — 50% darker so walls read clearly)
 	if world_env != null:
-		world_env.background_color = Color(0.84, 0.88, 0.9)
-		world_env.ambient_light_color = Color(0.96, 0.97, 0.95)
-		world_env.ambient_light_energy = 1.48
+		world_env.background_color = Color(0.42, 0.44, 0.45)
+		world_env.ambient_light_color = Color(0.92, 0.94, 0.93)
+		world_env.ambient_light_energy = 0.74
 	if sun_light != null:
 		sun_light.light_color = Color(1.0, 0.98, 0.94)
-		sun_light.light_energy = 2.15
+		sun_light.light_energy = 1.08
 
 	var w_w := 84.0
 	var w_l := 110.0
 	var w_h := 20.0
 
 	var floor_mat: StandardMaterial3D = concrete_mat_pbr.duplicate()
-	floor_mat.albedo_color = Color(0.72, 0.74, 0.75)
+	floor_mat.albedo_color = Color(0.42, 0.44, 0.45)
 	floor_mat.roughness = 0.42
 
 	var wall_mat: StandardMaterial3D = concrete_mat_pbr.duplicate()
-	wall_mat.albedo_color = Color(0.9, 0.92, 0.91)
+	wall_mat.albedo_color = Color(0.56, 0.59, 0.58)
 	wall_mat.roughness = 0.78
 
 	var crate_mat: StandardMaterial3D = concrete_mat_pbr.duplicate()
-	crate_mat.albedo_color = Color(0.62, 0.65, 0.64)
+	crate_mat.albedo_color = Color(0.40, 0.42, 0.41)
 	crate_mat.roughness = 0.72
 	crate_mat.metallic = 0.0
 	crate_mat.normal_scale = 0.6
@@ -362,7 +362,7 @@ func _build_warehouse_level() -> void:
 	sky_mat.albedo_color = Color(1.0, 1.0, 1.0)
 	sky_mat.emission_enabled = true
 	sky_mat.emission = Color(0.96, 0.98, 1.0)
-	sky_mat.emission_energy_multiplier = 3.2
+	sky_mat.emission_energy_multiplier = 1.6
 
 	# Bright concrete floor, walls & ceiling
 	_add_static_box(Vector3(0, -1, 0), Vector3(w_w, 2, w_l), floor_mat)
@@ -377,7 +377,7 @@ func _build_warehouse_level() -> void:
 		var l := OmniLight3D.new()
 		l.position = Vector3(0, w_h - 2.0, z)
 		l.light_color = Color(0.98, 0.99, 1.0)
-		l.light_energy = 5.2
+		l.light_energy = 2.6
 		l.omni_range = 52.0
 		level_root.add_child(l)
 		lobby_lights.append(l)

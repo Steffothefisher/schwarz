@@ -693,7 +693,8 @@ func _physics_process(delta: float) -> void:
 		var ov_w := pow(hit_overlay_timer / 0.34, 0.7)
 		rig_root.rotation.x = maxf(rig_root.rotation.x, 0.52 * ov_w)
 		rig_root.rotation.z = lerpf(rig_root.rotation.z, 0.24 * hit_overlay_side * ov_w, 0.45)
-		rig_root.position.y = lerpf(rig_root.position.y, -0.18 * ov_w, 0.45)
+		rig_root.position.y = maxf(0.0, rig_root.position.y) # Keep feet on floor!
+		squash_y = minf(squash_y, 1.0 - 0.14 * ov_w)
 		var ov_skel := _find_skeleton(rig_root)
 		if ov_skel != null:
 			for bn in ["mixamorig_Spine", "mixamorig_Spine2"]:
@@ -718,7 +719,7 @@ func _physics_process(delta: float) -> void:
 		recoil_follow_timer = maxf(0.0, recoil_follow_timer - delta)
 	var ease_w := 1.0 - pow(1.0 - clampf(delta * 10.0, 0.0, 1.0), 3.0) # Smooth TRANS_CUBIC EASE_OUT!
 	var move_spd_pre := Vector2(velocity.x, velocity.z).length()
-	var run_bob := sin(anim_phase * 11.5) * 0.045 if move_spd_pre > 1.0 else 0.0
+	var run_bob := maxf(0.0, sin(anim_phase * 11.5) * 0.045) if move_spd_pre > 1.0 else 0.0
 	var run_sway := sin(anim_phase * 5.75) * 0.032 if move_spd_pre > 1.0 else 0.0
 
 	if stumble_timer > 0.0 and enemy_type != "drone" and rig_root != null:
@@ -726,11 +727,13 @@ func _physics_process(delta: float) -> void:
 		var st_w := stumble_timer / 1.15
 		rig_root.rotation.x = lerpf(rig_root.rotation.x, 0.48 * st_w + sin(anim_phase * 18.0) * 0.14 * st_w, ease_w)
 		rig_root.rotation.z = lerpf(rig_root.rotation.z, 0.42 * stumble_side * st_w, ease_w)
-		rig_root.position.y = lerpf(rig_root.position.y, -0.28 * st_w, ease_w)
+		rig_root.position.y = lerpf(rig_root.position.y, 0.0, ease_w) # Keep feet planted!
+		squash_y = minf(squash_y, 1.0 - 0.18 * st_w)
 	elif rig_root != null and enemy_type != "drone":
 		var tgt_rx := 0.0
 		var tgt_rz := run_sway + clampf(turn_lag * 0.12, -0.14, 0.14)
 		var tgt_y := run_bob
+		var tgt_sy := 1.0
 		if telegraph_timer > 0.0:
 			# Anticipation: braced upright aim stance leaning slightly back before shot!
 			tgt_rx = -0.12
@@ -739,21 +742,28 @@ func _physics_process(delta: float) -> void:
 			# Follow-through: damped backward recoil kick after shot!
 			var rf := recoil_follow_timer / 0.28
 			tgt_rx = 0.26 * rf * rf
-			tgt_y = -0.05 * rf
+			tgt_sy = 1.0 - 0.06 * rf
 		elif schedule == "SCHED_RELOAD":
-			# Clear readability: deep crouch while reloading!
-			tgt_rx = 0.42
-			tgt_y = -0.34
+			# Clear readability: crouch by scaling around feet pivot (y=0), never sink into floor!
+			tgt_rx = 0.38
+			tgt_sy = 0.78
+			tgt_y = 0.0
 		elif ai_state == "suppressed" or schedule == "SCHED_EVADE_DANGER":
-			# Deep ducked cover silhouette under suppression!
-			tgt_rx = 0.34
-			tgt_y = -0.38
+			# Deep ducked cover silhouette via scale around feet pivot (y=0)!
+			tgt_rx = 0.32
+			tgt_sy = 0.74
+			tgt_y = 0.0
 		elif schedule == "SCHED_FLANK":
 			# Aggressive forward sprint lean!
 			tgt_rx = -0.2
 		rig_root.rotation.x = lerpf(rig_root.rotation.x, tgt_rx, ease_w)
 		rig_root.rotation.z = lerpf(rig_root.rotation.z, tgt_rz, ease_w)
-		rig_root.position.y = lerpf(rig_root.position.y, tgt_y, ease_w)
+		rig_root.position.y = maxf(0.0, lerpf(rig_root.position.y, tgt_y, ease_w))
+		if tgt_sy < 1.0:
+			squash_y = lerpf(squash_y, tgt_sy, ease_w)
+			var crouch_base: float = 1.18 if enemy_type == "heavy" else 1.0
+			var crouch_xz: float = crouch_base / sqrt(maxf(0.5, squash_y))
+			rig_root.scale = Vector3(crouch_xz, crouch_base * squash_y, crouch_xz)
 
 		# Secondary motion on upper body / right weapon arm during anticipation & recoil!
 		var pskel := _find_skeleton(rig_root)
