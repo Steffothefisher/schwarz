@@ -54,6 +54,8 @@ var left_arm: Node3D = null
 var right_arm: Node3D = null
 var rotors: Array[Node3D] = []
 var body_mat: StandardMaterial3D = null
+var enemy_mats: Array[StandardMaterial3D] = []
+var severed_limbs: Dictionary = {}
 var hp_fill: MeshInstance3D = null
 var hp_mat: StandardMaterial3D = null
 var hp_bar_root: Node3D = null
@@ -76,20 +78,20 @@ func setup(p_type: String, p_wave: int, p_main: Node, p_player: CharacterBody3D)
 		max_hp = 80.0 + p_wave * 8.0
 	hp = max_hp
 
-	# Capsule collider
+	# Tight form-fitting Capsule collider matching actual Soldier.glb silhouette
 	var col := CollisionShape3D.new()
 	var shape := CapsuleShape3D.new()
 	if enemy_type == "drone":
-		shape.radius = 0.72
-		shape.height = 1.44
+		shape.radius = 0.56
+		shape.height = 1.12
 	elif enemy_type == "heavy":
-		shape.radius = 0.62
-		shape.height = 2.55
-		col.position.y = 1.275
+		shape.radius = 0.42
+		shape.height = 2.32
+		col.position.y = 1.16
 	else:
-		shape.radius = 0.5
-		shape.height = 2.15
-		col.position.y = 1.075
+		shape.radius = 0.34
+		shape.height = 1.98
+		col.position.y = 0.99
 	col.shape = shape
 	add_child(col)
 
@@ -176,6 +178,7 @@ func _build_humanoid_rig(s: float) -> void:
 			vmat.emission_energy_multiplier = 2.4
 			visor.material_override = vmat
 			h_att.add_child(visor)
+			head_node = h_att # Track exact animated mixamorig_Head bone for precise headshots!
 		anim_player = _find_anim_player(model)
 		if anim_player != null and anim_player.has_animation("Idle"):
 			for aname in ["Idle", "Walk", "Run"]:
@@ -186,14 +189,39 @@ func _build_humanoid_rig(s: float) -> void:
 			anim_player.play("Idle")
 			current_anim = "Idle"
 
-	# Invisible/glowing head anchor marker for crisp 2.5x Headshot detection!
-	head_node = Node3D.new()
-	head_node.position = Vector3(0, 1.85, 0)
-	rig_root.add_child(head_node)
+	# Fallback head anchor if skeleton bone was missing
+	if head_node == null:
+		head_node = Node3D.new()
+		head_node.position = Vector3(0, 1.72, 0)
+		rig_root.add_child(head_node)
 
 func _apply_enemy_mat(n: Node) -> void:
 	if n is MeshInstance3D:
-		(n as MeshInstance3D).material_override = body_mat
+		var mi: MeshInstance3D = n
+		var mesh := mi.mesh
+		if mesh != null:
+			for s_idx in range(mesh.get_surface_count()):
+				var orig_m: Material = mesh.surface_get_material(s_idx)
+				if orig_m is StandardMaterial3D:
+					var m: StandardMaterial3D = orig_m.duplicate()
+					# Preserve Soldier.glb's real diffuse/armor/pouch textures while tinting for cool Schwarz contrast!
+					m.albedo_color = Color(0.76, 0.84, 0.82) if enemy_type == "trooper" else Color(0.88, 0.78, 0.62)
+					m.roughness = 0.38
+					m.metallic = 0.42
+					m.clearcoat_enabled = true
+					m.clearcoat = 0.25
+					m.rim_enabled = true
+					m.rim = 1.0
+					m.rim_tint = 0.88
+					m.emission_enabled = true
+					m.emission = Color(0.88, 0.14, 0.24) * 0.28 if enemy_type == "trooper" else Color(0.95, 0.48, 0.1) * 0.32
+					m.emission_energy_multiplier = 0.65
+					mi.set_surface_override_material(s_idx, m)
+					enemy_mats.append(m)
+				else:
+					mi.set_surface_override_material(s_idx, body_mat)
+		else:
+			mi.material_override = body_mat
 	for c in n.get_children():
 		_apply_enemy_mat(c)
 
@@ -296,7 +324,9 @@ func _make_box(sz: Vector3, pos: Vector3, mat: Material, parent: Node) -> MeshIn
 func is_headshot_pos(hit_pos: Vector3) -> bool:
 	if enemy_type == "drone" or head_node == null:
 		return false
-	return hit_pos.distance_to(head_node.global_position) < 0.62
+	var head_rad: float = 0.32 if enemy_type == "heavy" else 0.27
+	var head_center: Vector3 = head_node.global_position + Vector3(0, 0.08, 0)
+	return hit_pos.distance_to(head_center) < head_rad
 
 func take_damage(amount: float, is_headshot: bool = false, hit_pos: Vector3 = Vector3.ZERO, hit_dir: Vector3 = Vector3.ZERO) -> void:
 	if dying:
@@ -314,6 +344,37 @@ func take_damage(amount: float, is_headshot: bool = false, hit_pos: Vector3 = Ve
 	var is_leg_hit := false
 	if enemy_type != "drone" and hit_pos != Vector3.ZERO:
 		is_leg_hit = (hit_pos.y - global_position.y) < 0.85
+
+	# Bone-distance Limb Dismemberment (accurate at ANY angle, lean, stumble or animation frame!)
+	if enemy_type != "drone" and rig_root != null and (amount >= 24.0 or hp <= 0.0):
+		var dskel := _find_skeleton(rig_root)
+		if dskel != null:
+			if is_headshot and (hp <= 0.0 or amount >= 32.0):
+				_sever_limb("head", "mixamorig_Head", hit_pos, hit_dir, Vector3(0.28, 0.28, 0.28), "KOPF AB!")
+			else:
+				var candidates := [
+					["left_arm", "mixamorig_LeftArm", Vector3(0.16, 0.56, 0.16), "LINKER ARM AB!", 0.62],
+					["right_arm", "mixamorig_RightArm", Vector3(0.16, 0.56, 0.16), "RECHTER ARM AB!", 0.62],
+					["left_leg", "mixamorig_LeftUpLeg", Vector3(0.2, 0.65, 0.2), "LINKES BEIN AB!", 0.72],
+					["right_leg", "mixamorig_RightUpLeg", Vector3(0.2, 0.65, 0.2), "RECHTES BEIN AB!", 0.72],
+				]
+				var best_c: Array = []
+				var best_d := 1e9
+				for c in candidates:
+					if severed_limbs.has(c[0]):
+						continue
+					var bi := dskel.find_bone(c[1])
+					if bi < 0:
+						continue
+					var bworld: Vector3 = dskel.to_global(dskel.get_bone_global_pose(bi).origin)
+					var dist: float = hit_pos.distance_to(bworld)
+					if dist < float(c[4]) and dist < best_d:
+						best_d = dist
+						best_c = c
+				if not best_c.is_empty():
+					_sever_limb(best_c[0], best_c[1], hit_pos, hit_dir, best_c[2], best_c[3])
+					if String(best_c[0]).find("leg") >= 0:
+						is_leg_hit = true
 
 	if is_leg_hit and enemy_type != "drone":
 		stumble_timer = maxf(stumble_timer, 1.15)
@@ -354,6 +415,50 @@ func take_damage(amount: float, is_headshot: bool = false, hit_pos: Vector3 = Ve
 		_spawn_ragdoll(burst_pos, hit_dir, is_headshot)
 		if main_ref != null:
 			main_ref.on_enemy_killed(self, is_headshot)
+
+func _sever_limb(limb_key: String, bone_name: String, hit_pos: Vector3, hit_dir: Vector3, chunk_size: Vector3, label: String) -> void:
+	if severed_limbs.has(limb_key) or rig_root == null:
+		return
+	var skel := _find_skeleton(rig_root)
+	if skel == null:
+		return
+	var bidx := skel.find_bone(bone_name)
+	if bidx < 0:
+		return
+	# Store bone index in severed_limbs so AnimationPlayer can never regrow a shot-off limb!
+	severed_limbs[limb_key] = bidx
+	skel.set_bone_pose_scale(bidx, Vector3.ONE * 0.001)
+	if limb_key == "head" and head_node != null:
+		head_node.visible = false
+
+	# Spawn flying physics severed limb chunk (Jolt Physics!)
+	var rb := RigidBody3D.new()
+	rb.collision_layer = 0
+	rb.collision_mask = 1
+	rb.mass = 0.55
+	rb.position = hit_pos if hit_pos != Vector3.ZERO else global_position + Vector3(0, 1.3, 0)
+	var cs := CollisionShape3D.new()
+	var bs := BoxShape3D.new()
+	bs.size = chunk_size
+	cs.shape = bs
+	rb.add_child(cs)
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = chunk_size
+	mi.mesh = bm
+	var cmat := StandardMaterial3D.new()
+	cmat.albedo_color = Color(0.32, 0.06, 0.06)
+	cmat.roughness = 0.42
+	mi.material_override = cmat
+	rb.add_child(mi)
+	get_parent().add_child(rb)
+	var idir := hit_dir.normalized() if hit_dir.length_squared() > 0.01 else Vector3(randf_range(-1, 1), 0.5, randf_range(-1, 1)).normalized()
+	rb.apply_central_impulse((idir + Vector3(randf_range(-0.35, 0.35), 0.55, randf_range(-0.35, 0.35))).normalized() * 10.5)
+	rb.angular_velocity = Vector3(randf_range(-9, 9), randf_range(-9, 9), randf_range(-9, 9))
+	if main_ref != null:
+		main_ref.register_ragdoll(rb)
+		main_ref.spawn_blood_spray(rb.position, true)
+		main_ref.show_banner(label, Color(0.98, 0.28, 0.22))
 
 func _spawn_ragdoll(hit_pos: Vector3, hit_dir: Vector3 = Vector3.ZERO, is_headshot: bool = false) -> void:
 	if anim_player != null:
@@ -404,6 +509,14 @@ func _spawn_ragdoll(hit_pos: Vector3, hit_dir: Vector3 = Vector3.ZERO, is_headsh
 	# Articulated per-limb physics so individual arms, forearms, legs, shins, spine & head move independently!
 	var skel := _find_skeleton(rig_root)
 	if skel != null:
+		for lk in severed_limbs.keys():
+			skel.set_bone_pose_scale(int(severed_limbs[lk]), Vector3.ONE * 0.001)
+		if is_headshot and enemy_type != "drone":
+			var hidx := skel.find_bone("mixamorig_Head")
+			if hidx >= 0:
+				skel.set_bone_pose_scale(hidx, Vector3.ONE * 0.001)
+			if head_node != null:
+				head_node.visible = false
 		var limb_ctrl_script: GDScript = load("res://scripts/RagdollLimbController.gd")
 		var limb_ctrl: Node = limb_ctrl_script.new()
 		rb.add_child(limb_ctrl)
@@ -480,8 +593,12 @@ func _physics_process(delta: float) -> void:
 	if hit_flash > 0.0:
 		hit_flash -= delta
 		body_mat.emission_energy_multiplier = 2.6
+		for em in enemy_mats:
+			em.emission_energy_multiplier = 3.2
 	else:
 		body_mat.emission_energy_multiplier = 1.05 if enemy_type != "drone" else 1.25
+		for em in enemy_mats:
+			em.emission_energy_multiplier = 0.65
 
 	# Smooth spring-back active-ragdoll bone flinch while enemy is still alive
 	if hit_recoil_timer > 0.0 and hit_recoil_skel != null and is_instance_valid(hit_recoil_skel):
@@ -491,6 +608,13 @@ func _physics_process(delta: float) -> void:
 			var w := hit_recoil_timer / 0.28
 			var cur_q := hit_recoil_skel.get_bone_pose_rotation(bidx)
 			hit_recoil_skel.set_bone_pose_rotation(bidx, cur_q * Quaternion.from_euler(hit_recoil_euler * minf(1.2, w)))
+
+	# Keep any severed limbs hidden (scale 0.001) even while AnimationPlayer plays Idle/Run
+	if not severed_limbs.is_empty() and rig_root != null:
+		var sskel := _find_skeleton(rig_root)
+		if sskel != null:
+			for lk in severed_limbs.keys():
+				sskel.set_bone_pose_scale(int(severed_limbs[lk]), Vector3.ONE * 0.001)
 
 	# Leg-hit loss of balance: enemy leans sharply, wobbles, and drops movement speed!
 	if stumble_timer > 0.0 and enemy_type != "drone" and rig_root != null:

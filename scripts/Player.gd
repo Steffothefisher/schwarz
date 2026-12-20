@@ -27,6 +27,9 @@ var wall_normal: Vector3 = Vector3.ZERO
 var wall_kick_lock: float = 0.0
 var shootdodge_timer: float = 0.0
 var slide_timer: float = 0.0
+var zip_active: bool = false
+var zip_target: Vector3 = Vector3.ZERO
+var zip_cable_mesh: MeshInstance3D = null
 var roll_timer: float = 0.0
 var roll_duration: float = 0.68
 var roll_dir_x: float = 0.0 # +1 backward dive, -1 forward dive (Max Payne horizontal pose)
@@ -192,6 +195,23 @@ func _build_articulated_rig() -> void:
 	muzzle_flash_mesh.position = muzzle_light.position
 	muzzle_flash_mesh.visible = false
 	rig_root.add_child(muzzle_flash_mesh)
+
+	# Sleek tensioned Zipline / Grapple Cable mesh (shown while zipping with Strg/Ctrl!)
+	zip_cable_mesh = MeshInstance3D.new()
+	var zcyl := CylinderMesh.new()
+	zcyl.top_radius = 0.022
+	zcyl.bottom_radius = 0.022
+	zcyl.height = 1.0
+	zip_cable_mesh.mesh = zcyl
+	var zmat := StandardMaterial3D.new()
+	zmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	zmat.albedo_color = Color(0.28, 0.96, 0.72)
+	zmat.emission_enabled = true
+	zmat.emission = Color(0.22, 0.95, 0.68)
+	zmat.emission_energy_multiplier = 2.0
+	zip_cable_mesh.material_override = zmat
+	zip_cable_mesh.visible = false
+	get_parent().add_child.call_deferred(zip_cable_mesh)
 
 func _build_coat_fold_normal() -> ImageTexture:
 	# Procedural vertical fabric fold normal-map for trenchcoat depth & shadows
@@ -449,7 +469,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_O:
 				toggle_infinite_fire()
 			KEY_CTRL:
-				_trigger_slide()
+				_toggle_zipline()
 			KEY_F:
 				_trigger_gunfu()
 			KEY_T:
@@ -468,6 +488,15 @@ func _unhandled_input(event: InputEvent) -> void:
 					main_ref.show_banner("BODYCAM-LOOK: AN [B]" if on else "BODYCAM-LOOK: AUS [B]", Color(0.95, 0.35, 0.35) if on else Color(0.75, 0.85, 0.92))
 
 func _handle_jump() -> void:
+	if zip_active:
+		zip_active = false
+		if zip_cable_mesh != null:
+			zip_cable_mesh.visible = false
+		velocity.y = 14.2
+		jumps_left = 1
+		main_ref.play_sfx("double_jump")
+		main_ref.show_banner("ZIPLINE-VAULT!", Color(0.28, 0.96, 0.72))
+		return
 	if wall_running:
 		velocity.y = 13.8
 		velocity.x += wall_normal.x * 13.5
@@ -526,6 +555,28 @@ func toggle_infinite_fire() -> void:
 		main_ref.show_banner("DAUERFEUER OHNE NACHLADEN: AN [O]", Color(0.98, 0.78, 0.16))
 	else:
 		main_ref.show_banner("DAUERFEUER OHNE NACHLADEN: AUS [O]", Color(0.75, 0.82, 0.9))
+
+func _toggle_zipline() -> void:
+	if zip_active:
+		zip_active = false
+		if zip_cable_mesh != null:
+			zip_cable_mesh.visible = false
+		return
+	var vp := get_viewport().get_visible_rect().size * 0.5
+	var ray_from := camera.project_ray_origin(vp)
+	var ray_dir := camera.project_ray_normal(vp)
+	var q := PhysicsRayQueryParameters3D.create(ray_from, ray_from + ray_dir * 95.0)
+	q.collision_mask = 1 # World walls, pillars, balconies & ceiling
+	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	if hit.is_empty():
+		main_ref.show_banner("KEIN ZIPLINE-ANKER!", Color(0.75, 0.8, 0.88))
+		return
+	zip_target = hit["position"]
+	zip_active = true
+	wall_running = false
+	slide_timer = 0.0
+	main_ref.play_sfx("wall_kick")
+	main_ref.show_banner("ZIPLINE!", Color(0.28, 0.96, 0.72))
 
 func _trigger_slide() -> void:
 	if slide_timer > 0.0 or not is_on_floor():
@@ -651,7 +702,7 @@ func _handle_attack() -> void:
 		muzzle_light.light_energy = 5.2
 		muzzle_timer = 0.05
 		main_ref.play_sfx("shoot")
-		main_ref.spawn_bullet(gun_origin, gun_dir, true, 32.0, 66.0, 9.8) # 9mm pistol drop
+		main_ref.spawn_bullet(gun_origin, gun_dir, true, 32.0, 66.0, 4.9) # 9mm pistol drop (-50%)
 		main_ref.spawn_shell_casing(gun_origin, global_transform.basis.x * gun_hand)
 		if randf() < 0.3:
 			main_ref.spawn_smoke_puff(gun_origin + gun_dir * 0.6, 0.11, Color(0.85, 0.88, 0.9, 0.025)) # Ultra-subtle wisp or nothing
@@ -675,7 +726,7 @@ func _handle_attack() -> void:
 		muzzle_light.light_energy = 4.6
 		muzzle_timer = 0.04
 		main_ref.play_sfx("shoot")
-		main_ref.spawn_bullet(mg_origin, mg_dir, true, 24.0, 74.0, 6.2) # Rifle/MG flatter drop
+		main_ref.spawn_bullet(mg_origin, mg_dir, true, 24.0, 74.0, 3.1) # Rifle/MG drop (-50%)
 		main_ref.spawn_shell_casing(mg_origin, global_transform.basis.x)
 		if not infinite_fire and ammo == 0:
 			_start_reload()
@@ -684,21 +735,21 @@ func _handle_attack() -> void:
 		recoil = 0.38
 		shake = maxf(shake, 0.06)
 		main_ref.play_sfx("claw")
-		main_ref.spawn_knife(origin, dir * 52.0 + Vector3(0, 1.8, 0))
+		main_ref.spawn_knife(origin, dir * 78.0 + Vector3(0, 1.8, 0))
 		main_ref.show_banner("WURFMESSER!", Color(0.82, 0.92, 1.0))
 	elif weapon == "boomerang":
 		fire_cooldown = 0.55 if infinite_fire else 0.85
 		recoil = 0.42
 		shake = maxf(shake, 0.07)
 		main_ref.play_sfx("double_jump")
-		main_ref.spawn_boomerang(origin, dir * 34.0)
+		main_ref.spawn_boomerang(origin, dir * 51.0)
 		main_ref.show_banner("BOOMERANG!", Color(0.98, 0.84, 0.14))
 	elif weapon == "molotov":
 		fire_cooldown = 0.65 if infinite_fire else 1.05
 		recoil = 0.36
 		shake = maxf(shake, 0.09)
 		main_ref.play_sfx("jump")
-		main_ref.spawn_molotov(origin, dir * 24.0 + Vector3(0, 6.2, 0))
+		main_ref.spawn_molotov(origin, dir * 36.0 + Vector3(0, 6.2, 0))
 		main_ref.show_banner("MOLOTOV COCKTAIL!", Color(1.0, 0.45, 0.1))
 	elif weapon == "sniper":
 		fire_cooldown = 0.55 if infinite_fire else 0.95
@@ -717,7 +768,7 @@ func _handle_attack() -> void:
 		muzzle_light.light_energy = 7.0
 		muzzle_timer = 0.06
 		main_ref.play_sfx("shoot")
-		main_ref.spawn_bullet(origin + global_transform.basis.x * 0.3, dir, true, 95.0, 125.0, 2.6) # High-velocity flat sniper drop
+		main_ref.spawn_bullet(origin + global_transform.basis.x * 0.3, dir, true, 95.0, 125.0, 1.3) # Sniper drop (-50%)
 	elif weapon == "rocket":
 		if not infinite_fire:
 			if rockets <= 0:
@@ -827,22 +878,43 @@ func _physics_process(delta: float) -> void:
 
 	# Movement
 	var move_dir := _get_move_input_dir()
-	if shootdodge_timer > 0.0:
-		shootdodge_timer -= raw_dt
-	elif slide_timer > 0.0:
-		slide_timer -= raw_dt
-		velocity.x = lerpf(velocity.x, 0.0, minf(1.0, player_dt * 2.2))
-		velocity.z = lerpf(velocity.z, 0.0, minf(1.0, player_dt * 2.2))
-	elif wall_kick_lock <= 0.0:
-		var spd := 15.5 if wall_running else 11.5
-		velocity.x = lerpf(velocity.x, move_dir.x * spd, minf(1.0, player_dt * 12.0))
-		velocity.z = lerpf(velocity.z, move_dir.z * spd, minf(1.0, player_dt * 12.0))
-
 	var grav_mult: float = main_ref.gravity_scale if main_ref != null else 1.0
-	if wall_running:
-		velocity.y = maxf(-1.6, velocity.y - 8.0 * grav_mult * player_dt)
+	if zip_active:
+		var hand_p := global_position + Vector3(0, 1.35, 0)
+		var to_zip := zip_target - hand_p
+		var zdist := to_zip.length()
+		if zdist < 3.0:
+			zip_active = false
+			if zip_cable_mesh != null:
+				zip_cable_mesh.visible = false
+			velocity.y = maxf(velocity.y, 9.5) # Smooth upward vault onto balconies!
+			jumps_left = 1
+		else:
+			velocity = to_zip.normalized() * 38.0
+			if zip_cable_mesh != null:
+				zip_cable_mesh.visible = true
+				zip_cable_mesh.scale = Vector3(1.0, maxf(0.5, zdist), 1.0)
+				zip_cable_mesh.global_position = hand_p.lerp(zip_target, 0.5)
+				zip_cable_mesh.look_at(zip_target, Vector3.UP)
+				zip_cable_mesh.rotate_object_local(Vector3.RIGHT, PI * 0.5)
 	else:
-		velocity.y -= 32.0 * grav_mult * player_dt
+		if zip_cable_mesh != null and zip_cable_mesh.visible:
+			zip_cable_mesh.visible = false
+		if shootdodge_timer > 0.0:
+			shootdodge_timer -= raw_dt
+		elif slide_timer > 0.0:
+			slide_timer -= raw_dt
+			velocity.x = lerpf(velocity.x, 0.0, minf(1.0, player_dt * 2.2))
+			velocity.z = lerpf(velocity.z, 0.0, minf(1.0, player_dt * 2.2))
+		elif wall_kick_lock <= 0.0:
+			var spd := 15.5 if wall_running else 11.5
+			velocity.x = lerpf(velocity.x, move_dir.x * spd, minf(1.0, player_dt * 12.0))
+			velocity.z = lerpf(velocity.z, move_dir.z * spd, minf(1.0, player_dt * 12.0))
+
+		if wall_running:
+			velocity.y = maxf(-1.6, velocity.y - 8.0 * grav_mult * player_dt)
+		else:
+			velocity.y -= 32.0 * grav_mult * player_dt
 
 	move_and_slide()
 
@@ -866,7 +938,7 @@ func _physics_process(delta: float) -> void:
 	var aim_up := maxf(0.0, cam_pitch)
 	var target_len := maxf(1.75, (2.5 if want_bt else 3.7) - aim_up * 1.45)
 	spring_arm.spring_length = lerpf(spring_arm.spring_length, target_len, 0.16)
-	camera.fov = lerpf(camera.fov, 44.0 if weapon == "sniper" else (52.0 if want_bt else 68.0), 0.16)
+	camera.fov = lerpf(camera.fov, 76.0 if zip_active else (44.0 if weapon == "sniper" else (52.0 if want_bt else 68.0)), 0.16)
 
 	# Realistic head-bob + marble bootstep audio + wallrun boot dust!
 	var move_spd := Vector2(velocity.x, velocity.z).length()

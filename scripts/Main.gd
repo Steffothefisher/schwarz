@@ -4,9 +4,9 @@ extends Node3D
 ## Builds the Schwarz Lobby (SSR, SDFGI, Glow, Volumetric Fog, PBR Marble Textures),
 ## manages waves, explosions, marble wall debris, bullet holes, ripples, orbs & pause menu.
 
-const HALL_W := 52.0
-const HALL_L := 90.0
-const HALL_H := 20.0
+const HALL_W := 78.0
+const HALL_L := 135.0
+const HALL_H := 26.0
 
 var is_running: bool = false
 var is_paused: bool = false
@@ -81,7 +81,7 @@ func _ready() -> void:
 
 	player = Player.new()
 	add_child(player)
-	player.global_position = Vector3(0, 0.2, 34)
+	player.global_position = Vector3(0, 0.2, 51)
 	player.setup(self)
 
 	hud = HUD.new()
@@ -140,7 +140,7 @@ func _setup_environment() -> void:
 	dust.preprocess = 4.0
 	var dproc := ParticleProcessMaterial.new()
 	dproc.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
-	dproc.emission_box_extents = Vector3(24.0, 8.5, 42.0)
+	dproc.emission_box_extents = Vector3(36.0, 11.5, 63.0)
 	dproc.gravity = Vector3(0, -0.15, 0)
 	dproc.initial_velocity_min = 0.1
 	dproc.initial_velocity_max = 0.35
@@ -172,7 +172,7 @@ func _build_textures() -> void:
 	floor_mat_pbr.clearcoat_enabled = true
 	floor_mat_pbr.clearcoat = 0.65
 	floor_mat_pbr.clearcoat_roughness = 0.14
-	floor_mat_pbr.uv1_scale = Vector3(14, 24, 1)
+	floor_mat_pbr.uv1_scale = Vector3(21, 36, 1)
 
 	col_mat_pbr = StandardMaterial3D.new()
 	col_mat_pbr.albedo_texture = load("res://assets/textures/Marble006/Marble006_2K-JPG_Color.jpg")
@@ -278,59 +278,59 @@ func _build_schwarz_lobby() -> void:
 	_add_static_box(Vector3(0, HALL_H * 0.5, -HALL_L * 0.5), Vector3(HALL_W, HALL_H, 1.8), wall_mat)
 	_add_static_box(Vector3(0, HALL_H * 0.5, HALL_L * 0.5), Vector3(HALL_W, HALL_H, 1.8), wall_mat)
 
-	# Shootable Overhead Fluorescent Light Strips + Real OmniLights
-	for z in [-34.0, -20.4, -6.8, 6.8, 20.4, 34.0]:
+	# Shootable Overhead Fluorescent Light Strips + Real OmniLights (scaled 1.5x)
+	for z in [-51.0, -34.0, -17.0, 0.0, 17.0, 34.0, 51.0]:
 		var l := OmniLight3D.new()
-		l.position = Vector3(0, HALL_H - 2.0, z)
+		l.position = Vector3(0, HALL_H - 2.4, z)
 		l.light_color = Color(0.88, 1.0, 0.94)
-		l.light_energy = 4.2
-		l.omni_range = 36.0
+		l.light_energy = 4.6
+		l.omni_range = 48.0
 		add_child(l)
 		lobby_lights.append(l)
-		if is_equal_approx(z, -6.8):
+		if is_equal_approx(z, -17.0):
 			flicker_light = l
 
-		for lx in [-9.0, 9.0]:
+		for lx in [-14.0, 14.0]:
 			var dl := DestructibleLight.new()
 			add_child(dl)
-			dl.setup(Vector3(lx, HALL_H - 0.15, z), Vector3(0.7, 0.2, 8.5), neon_mat, l, self)
+			dl.setup(Vector3(lx, HALL_H - 0.15, z), Vector3(0.9, 0.2, 11.0), neon_mat, l, self)
 			destructible_lights.append(dl)
 
 		var mid_dl := DestructibleLight.new()
 		add_child(mid_dl)
-		mid_dl.setup(Vector3(0, HALL_H - 0.15, z), Vector3(10, 0.2, 0.7), neon_mat, l, self)
+		mid_dl.setup(Vector3(0, HALL_H - 0.15, z), Vector3(14, 0.2, 0.9), neon_mat, l, self)
 		destructible_lights.append(mid_dl)
 
-	# 12 Towering Destructible Veined Marble Columns (intact -> chipped -> exposed core!)
-	for cz in [-30.0, -18.0, -6.0, 6.0, 18.0, 30.0]:
-		for cx in [-9.5, 9.5]:
+	# 16 Towering Destructible Veined Marble Columns (20 x 5% chunks each!)
+	for cz in [-45.0, -31.5, -18.0, -4.5, 9.0, 22.5, 36.0, 49.5]:
+		for cx in [-14.2, 14.2]:
 			var dp := DestructiblePillar.new()
 			add_child(dp)
-			dp.setup(Vector3(cx, HALL_H * 0.5, cz), Vector3(2.8, HALL_H, 2.8), col_mat, self)
+			dp.setup(Vector3(cx, HALL_H * 0.5, cz), Vector3(3.2, HALL_H, 3.2), col_mat, self)
 			pillars.append(dp)
-			_add_static_box(Vector3(cx, 0.8, cz), Vector3(3.3, 1.6, 3.3), plinth_mat)
-			_add_static_box(Vector3(cx, HALL_H - 0.9, cz), Vector3(3.5, 1.4, 3.5), plinth_mat, false)
+			_add_static_box(Vector3(cx, 0.8, cz), Vector3(3.7, 1.6, 3.7), plinth_mat)
+			_add_static_box(Vector3(cx, HALL_H - 0.9, cz), Vector3(3.9, 1.4, 3.9), plinth_mat, false)
 
-	# Left & Right Mezzanine Balconies
-	_add_static_box(Vector3(-20.5, 6.2, -4), Vector3(9.2, 0.9, 68), plinth_mat)
-	_add_static_box(Vector3(20.5, 6.2, -4), Vector3(9.2, 0.9, 68), plinth_mat)
-	_add_static_box(Vector3(-16.1, 7.2, -4), Vector3(0.3, 1.1, 68), rail_mat)
-	_add_static_box(Vector3(16.1, 7.2, -4), Vector3(0.3, 1.1, 68), rail_mat)
+	# Left & Right Mezzanine Balconies (1.5x larger)
+	_add_static_box(Vector3(-31.5, 6.2, -6), Vector3(13.5, 0.9, 102), plinth_mat)
+	_add_static_box(Vector3(31.5, 6.2, -6), Vector3(13.5, 0.9, 102), plinth_mat)
+	_add_static_box(Vector3(-24.8, 7.2, -6), Vector3(0.35, 1.1, 102), rail_mat)
+	_add_static_box(Vector3(24.8, 7.2, -6), Vector3(0.35, 1.1, 102), rail_mat)
 
 	# Grand Elevator Bank at North End
-	for ex in [-10.0, -4.0, 4.0, 10.0]:
-		_add_static_box(Vector3(ex, 4.2, -HALL_L * 0.5 + 1.1), Vector3(4.2, 8.4, 0.5), plinth_mat, false)
-		_add_static_box(Vector3(ex, 8.7, -HALL_L * 0.5 + 1.2), Vector3(4.6, 0.5, 0.65), rail_mat, false)
+	for ex in [-15.0, -6.0, 6.0, 15.0]:
+		_add_static_box(Vector3(ex, 4.8, -HALL_L * 0.5 + 1.1), Vector3(5.6, 9.6, 0.55), plinth_mat, false)
+		_add_static_box(Vector3(ex, 9.9, -HALL_L * 0.5 + 1.2), Vector3(6.2, 0.55, 0.7), rail_mat, false)
 
 	# Security Reception Desk
-	_add_static_box(Vector3(0, 1.1, -24), Vector3(11.5, 2.2, 2.4), plinth_mat)
-	_add_static_box(Vector3(0, 2.25, -24), Vector3(11.8, 0.14, 2.6), rail_mat, false)
+	_add_static_box(Vector3(0, 1.1, -36), Vector3(14.5, 2.2, 2.6), plinth_mat)
+	_add_static_box(Vector3(0, 2.25, -36), Vector3(14.9, 0.14, 2.8), rail_mat, false)
 
 	# Security Metal Detector Arches near Spawn
-	for sx in [-4.2, 4.2]:
-		_add_static_box(Vector3(sx - 1.1, 2.4, 24), Vector3(0.35, 4.8, 1.2), plinth_mat)
-		_add_static_box(Vector3(sx + 1.1, 2.4, 24), Vector3(0.35, 4.8, 1.2), plinth_mat)
-		_add_static_box(Vector3(sx, 4.8, 24), Vector3(2.55, 0.38, 1.25), rail_mat)
+	for sx in [-6.0, 6.0]:
+		_add_static_box(Vector3(sx - 1.2, 2.4, 36), Vector3(0.38, 4.8, 1.3), plinth_mat)
+		_add_static_box(Vector3(sx + 1.2, 2.4, 36), Vector3(0.38, 4.8, 1.3), plinth_mat)
+		_add_static_box(Vector3(sx, 4.8, 36), Vector3(2.8, 0.4, 1.35), rail_mat)
 
 func start_game() -> void:
 	for e in enemies:
@@ -390,7 +390,7 @@ func start_game() -> void:
 	is_paused = false
 	is_running = true
 
-	player.global_position = Vector3(0, 0.2, 34)
+	player.global_position = Vector3(0, 0.2, 51)
 	player.velocity = Vector3.ZERO
 	player.cam_yaw = 0.0
 	player.cam_pitch = -0.1
@@ -400,6 +400,9 @@ func start_game() -> void:
 	player.wall_running = false
 	player.wall_kick_lock = 0.0
 	player.jumps_left = 2
+	player.zip_active = false
+	if player.zip_cable_mesh != null:
+		player.zip_cable_mesh.visible = false
 	player.hp = player.max_hp
 	player.ammo = player.max_ammo
 	player.reload_timer = 0.0
@@ -457,19 +460,17 @@ func spawn_wave(w: int) -> void:
 	show_banner("WELLE %d — FEINDKONTAKT" % w, Color(0.22, 0.74, 0.97))
 	for i in count:
 		var etype := "trooper"
-		if w >= 3 and i % 5 == 4:
-			etype = "drone"
-		elif w >= 2 and i % 4 == 3:
+		if w >= 2 and i % 4 == 3:
 			etype = "heavy"
 		var e := Enemy.new()
 		add_child(e)
 		e.setup(etype, w, self, player)
 		var on_balcony := (w >= 2 and i % 4 == 2)
-		var lane_x := (-20.0 if i % 2 == 0 else 20.0) if on_balcony else (-7.4 if i % 2 == 0 else 7.4)
-		var sz := -21.0 + float(i % 6) * 7.2
-		if on_balcony or etype == "drone":
-			sz = -34.0 + float(i % 6) * 8.0
-		e.global_position = Vector3(lane_x, 7.5 if etype == "drone" else (6.9 if on_balcony else 0.1), sz)
+		var lane_x := (-31.0 if i % 2 == 0 else 31.0) if on_balcony else (-10.0 if i % 2 == 0 else 10.0)
+		var sz := -30.0 + float(i % 6) * 10.5
+		if on_balcony:
+			sz = -48.0 + float(i % 6) * 12.0
+		e.global_position = Vector3(lane_x, 6.9 if on_balcony else 0.1, sz)
 		enemies.append(e)
 
 func set_gravity_scale(v: float) -> void:
@@ -1081,8 +1082,8 @@ func on_enemy_killed(e: Enemy, is_headshot: bool) -> void:
 	# Drop glowing Biomass Orb
 	var orb := MeshInstance3D.new()
 	var sph := SphereMesh.new()
-	sph.radius = 0.36
-	sph.height = 0.72
+	sph.radius = 0.072 # 20% of 0.36
+	sph.height = 0.144 # 20% of 0.72
 	orb.mesh = sph
 	var omat := StandardMaterial3D.new()
 	omat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED

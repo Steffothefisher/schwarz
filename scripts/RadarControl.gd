@@ -21,20 +21,20 @@ func _draw() -> void:
 	if main_ref == null or main_ref.player == null:
 		return
 
-	var hall_w: float = 52.0
-	var hall_l: float = 90.0
+	var hall_w: float = 78.0
+	var hall_l: float = 135.0
 	var sx: float = w / hall_w
 	var sz: float = h / hall_l
 
-	# Marble columns
-	for cz in [-30.0, -18.0, -6.0, 6.0, 18.0, 30.0]:
-		for cx in [-9.5, 9.5]:
+	# Marble columns (16 columns across 1.5x larger lobby)
+	for cz in [-45.0, -31.5, -18.0, -4.5, 9.0, 22.5, 36.0, 49.5]:
+		for cx in [-14.2, 14.2]:
 			var px: float = (float(cx) + hall_w * 0.5) * sx
 			var py: float = (float(cz) + hall_l * 0.5) * sz
 			draw_rect(Rect2(px - 2.0, py - 2.0, 4.0, 4.0), Color(0.65, 0.95, 0.82, 0.42), true)
 
 	# Reception desk
-	draw_rect(Rect2(((-5.75) + hall_w * 0.5) * sx, ((-24.0) + hall_l * 0.5) * sz - 1.5, 11.5 * sx, 3.0), Color(0.3, 0.9, 0.65, 0.55), true)
+	draw_rect(Rect2(((-7.25) + hall_w * 0.5) * sx, ((-36.0) + hall_l * 0.5) * sz - 1.5, 14.5 * sx, 3.0), Color(0.3, 0.9, 0.65, 0.55), true)
 
 	# Biomass Orbs
 	for o in main_ref.biomass_orbs:

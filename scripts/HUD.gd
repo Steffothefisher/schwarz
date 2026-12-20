@@ -256,7 +256,7 @@ void fragment() {
 		weapon_buttons[entry[0]] = btn
 
 	var hint := Label.new()
-	hint.text = "  |  Ctrl Slide  |  Space x2 Wallrun  |  F Gun-Fu  |  MMB Granate  |  P BT  |  O Auto  |  N Track  |  M Mute  |  ESC"
+	hint.text = "  |  Strg Zipline  |  Space x2 Wallrun  |  F Gun-Fu  |  MMB Granate  |  P BT  |  O Auto  |  N Track  |  B Bodycam  |  ESC"
 	hint.add_theme_color_override("font_color", Color(0.75, 0.8, 0.88))
 	hint.add_theme_font_size_override("font_size", 11)
 	dock.add_child(hint)

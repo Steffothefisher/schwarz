@@ -218,7 +218,7 @@ func _physics_process(delta: float) -> void:
 			if to_p.length() < 1.6:
 				queue_free()
 				return
-			velocity = velocity.lerp(to_p.normalized() * 34.0, minf(1.0, delta * 7.5))
+			velocity = velocity.lerp(to_p.normalized() * 51.0, minf(1.0, delta * 7.5))
 	elif kind == "molotov":
 		velocity.y -= 22.0 * gscale * delta
 		rotate_x(9.0 * delta)
