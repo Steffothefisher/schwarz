@@ -84,7 +84,7 @@ func _ready() -> void:
 	music_player.bus = "Master"
 	music_player.volume_db = -12.5
 	add_child(music_player)
-	play_track(0)
+	play_track(1) # Start with Emerald Sub (122 BPM Deep House)
 
 func play_track(idx: int) -> String:
 	current_track_idx = posmod(idx, TRACKS.size())

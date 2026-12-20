@@ -49,6 +49,7 @@ var cam_yaw: float = 0.0
 var cam_pitch: float = -0.1
 var cam_roll: float = 0.0
 var bt_active: bool = false
+var sniper_scoped: bool = false
 var infinite_bt: bool = false
 var infinite_fire: bool = false
 
@@ -934,11 +935,14 @@ func _physics_process(delta: float) -> void:
 	rotation.y = cam_yaw
 	cam_pivot.rotation.x = cam_pitch
 
-	# Dynamic TPS zoom-in (closer in Bullet Time & when aiming UP!)
+	# Sniper Scope Zoom (Right Mouse Button while Sniper [7] is equipped!)
+	sniper_scoped = (weapon == "sniper" and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and not main_ref.bullet_cam_active)
+
+	# Dynamic TPS zoom-in (ultra-tight 16 deg FOV when Sniper Scoped!)
 	var aim_up := maxf(0.0, cam_pitch)
-	var target_len := maxf(1.75, (2.5 if want_bt else 3.7) - aim_up * 1.45)
-	spring_arm.spring_length = lerpf(spring_arm.spring_length, target_len, 0.16)
-	camera.fov = lerpf(camera.fov, 76.0 if zip_active else (44.0 if weapon == "sniper" else (52.0 if want_bt else 68.0)), 0.16)
+	var target_len := 0.25 if sniper_scoped else maxf(1.75, (2.5 if want_bt else 3.7) - aim_up * 1.45)
+	spring_arm.spring_length = lerpf(spring_arm.spring_length, target_len, 0.26 if sniper_scoped else 0.16)
+	camera.fov = lerpf(camera.fov, 16.0 if sniper_scoped else (76.0 if zip_active else (44.0 if weapon == "sniper" else (52.0 if want_bt else 68.0))), 0.26 if sniper_scoped else 0.16)
 
 	# Realistic head-bob + marble bootstep audio + wallrun boot dust!
 	var move_spd := Vector2(velocity.x, velocity.z).length()

@@ -834,7 +834,14 @@ func _physics_process(delta: float) -> void:
 			var dmg := 14.0 if enemy_type == "heavy" else 9.0
 			if enemy_type != "drone":
 				mag_ammo -= 1
-			main_ref.spawn_bullet(gun_pos, (telegraph_target - gun_pos).normalized(), false, dmg, 24.0)
+			# Compensate ballistic bullet drop so enemy shots accurately hit the target across the 135m hall!
+			var e_speed := 32.0
+			var e_drop := 4.5
+			var gscale: float = main_ref.gravity_scale if main_ref != null else 1.0
+			var dist_t := gun_pos.distance_to(telegraph_target)
+			var flight_t := dist_t / e_speed
+			var comp_target := telegraph_target + Vector3(0, 0.5 * e_drop * gscale * flight_t * flight_t, 0)
+			main_ref.spawn_bullet(gun_pos, (comp_target - gun_pos).normalized(), false, dmg, e_speed, e_drop)
 			fire_timer = 1.2 if enemy_type == "heavy" else 1.7
 	else:
 		if laser_mesh != null:

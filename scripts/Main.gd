@@ -113,8 +113,8 @@ func _setup_environment() -> void:
 	env.ssil_intensity = 1.2
 	env.sdfgi_enabled = true
 	env.sdfgi_use_occlusion = true
-	env.volumetric_fog_enabled = true
-	env.volumetric_fog_density = 0.007
+	env.volumetric_fog_enabled = false
+	env.volumetric_fog_density = 0.0
 	env.volumetric_fog_albedo = Color(0.75, 0.95, 0.85)
 	env.adjustment_enabled = true
 	env.adjustment_contrast = 1.08
@@ -985,9 +985,6 @@ func on_enemy_hit(e: Enemy, dmg: float, is_headshot: bool, pos: Vector3) -> void
 
 func register_destruction(pts: float) -> void:
 	destruction_points = minf(100.0, destruction_points + pts * destruction_mult)
-	# Dynamic lobby dust haze thickens with battle destruction (Feature #7)!
-	if world_env != null:
-		world_env.volumetric_fog_density = lerpf(0.011, 0.032, destruction_points / 100.0)
 
 func on_bullet_dodged(_pos: Vector3) -> void:
 	if player != null:

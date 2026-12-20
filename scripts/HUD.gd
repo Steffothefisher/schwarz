@@ -30,6 +30,7 @@ var hitmarker_timer: float = 0.0
 var hitmarker_crit: bool = false
 var crosshair_ticks: Array[ColorRect] = []
 var crosshair_dot: ColorRect
+var sniper_scope_ctrl: Control = null
 var radar_ctrl: RadarControl
 var pause_stats_lbl: Label
 var weapon_buttons: Dictionary = {}
@@ -120,6 +121,47 @@ void fragment() {
 	bodycam_lbl.add_theme_font_size_override("font_size", 14)
 	bodycam_lbl.visible = false
 	add_child(bodycam_lbl)
+
+	# Fullscreen Sniper Scope Overlay (visible when Sniper [7] + Right Mouse Button!)
+	var scope_script := GDScript.new()
+	scope_script.source_code = """
+extends Control
+func _draw() -> void:
+	var sz := get_viewport_rect().size
+	var c := sz * 0.5
+	var r := minf(sz.x, sz.y) * 0.42
+	# Solid black mask outside the circular scope lens
+	var ring_steps := 72
+	for i in range(ring_steps):
+		var a0 := (float(i) / float(ring_steps)) * TAU
+		var a1 := (float(i + 1) / float(ring_steps)) * TAU
+		var p0 := c + Vector2(cos(a0), sin(a0)) * r
+		var p1 := c + Vector2(cos(a1), sin(a1)) * r
+		var far0 := c + Vector2(cos(a0), sin(a0)) * (maxf(sz.x, sz.y) * 1.2)
+		var far1 := c + Vector2(cos(a1), sin(a1)) * (maxf(sz.x, sz.y) * 1.2)
+		draw_colored_polygon(PackedVector2Array([p0, p1, far1, far0]), Color(0.0, 0.0, 0.0, 0.98))
+	# Crisp metallic glass scope bezel ring
+	draw_arc(c, r, 0.0, TAU, 72, Color(0.25, 0.34, 0.3, 0.9), 4.0)
+	draw_arc(c, r - 3.0, 0.0, TAU, 72, Color(0.55, 0.95, 0.78, 0.35), 1.5)
+	# Ultra-fine Mil-Dot crosshair lines
+	draw_line(Vector2(c.x - r, c.y), Vector2(c.x + r, c.y), Color(0.1, 0.14, 0.12, 0.85), 1.2)
+	draw_line(Vector2(c.x, c.y - r), Vector2(c.x, c.y + r), Color(0.1, 0.14, 0.12, 0.85), 1.2)
+	# Rangefinder mil-dot ticks
+	for t in [-5, -4, -3, -2, -1, 1, 2, 3, 4, 5]:
+		var off := float(t) * (r * 0.13)
+		var tlen := 8.0 if abs(t) % 2 == 0 else 4.5
+		draw_line(Vector2(c.x + off, c.y - tlen), Vector2(c.x + off, c.y + tlen), Color(0.15, 0.2, 0.18, 0.9), 1.3)
+		draw_line(Vector2(c.x - tlen, c.y + off), Vector2(c.x + tlen, c.y + off), Color(0.15, 0.2, 0.18, 0.9), 1.3)
+	# Glowing red precision center dot
+	draw_circle(c, 3.0, Color(1.0, 0.18, 0.18, 0.95))
+"""
+	scope_script.reload()
+	sniper_scope_ctrl = Control.new()
+	sniper_scope_ctrl.set_script(scope_script)
+	sniper_scope_ctrl.set_anchors_preset(Control.PRESET_FULL_RECT)
+	sniper_scope_ctrl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	sniper_scope_ctrl.visible = false
+	add_child(sniper_scope_ctrl)
 
 	# Exact Center Crosshair
 	var ch_outer := ColorRect.new()
@@ -541,6 +583,15 @@ func _process(delta: float) -> void:
 	if main_ref == null or main_ref.player == null:
 		return
 	var p: Player = main_ref.player
+	if sniper_scope_ctrl != null:
+		var show_scope: bool = p.sniper_scoped
+		sniper_scope_ctrl.visible = show_scope
+		if show_scope:
+			sniper_scope_ctrl.queue_redraw()
+		for tk in crosshair_ticks:
+			tk.visible = not show_scope
+		if crosshair_dot != null:
+			crosshair_dot.visible = not show_scope
 	bt_vig.color.a = lerpf(bt_vig.color.a, 0.24 if p.bt_active else 0.0, 0.14)
 	hp_bar.value = (p.hp / p.max_hp) * 100.0
 	bt_bar.value = (p.bullet_time / p.max_bullet_time) * 100.0
