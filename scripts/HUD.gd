@@ -289,7 +289,8 @@ func _draw() -> void:
 		["boomerang", "[4] Boomerang"],
 		["molotov", "[5] Molotov"],
 		["rocket", "[6] Rocket"],
-		["sniper", "[7] Sniper"]
+		["sniper", "[7] Sniper"],
+		["nailgun", "[8] Nailgun"]
 	]:
 		var btn := Label.new()
 		btn.text = "  " + entry[1] + "  "
@@ -314,7 +315,7 @@ func _draw() -> void:
 
 	pause_overlay = _make_overlay(
 		"PAUSE — MENÜ",
-		"WASD Bewegen | Ctrl Slide | Space x2 Wallrun | E Shootdodge | F Gun-Fu | T Wurf | 1-7 Waffen\nMMB/G Granate | Shift/RMB BT | P Unendlich BT | O Dauerfeuer | C Consume | X Devastator | H Heal",
+		"WASD Bewegen | Strg Zipline | Space x2 Wallrun | E Shootdodge | F Gun-Fu | T Wurf | 1-8 Waffen\nMMB/G Granate | Shift/RMB BT | P Unendlich BT | O Dauerfeuer | N Track | B Bodycam | H Heal",
 		"WEITERSPIELEN",
 		func(): main_ref.set_paused(false),
 		true

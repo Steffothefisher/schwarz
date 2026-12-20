@@ -479,10 +479,11 @@ func set_gravity_scale(v: float) -> void:
 	var space_rid := get_world_3d().space
 	PhysicsServer3D.area_set_param(space_rid, PhysicsServer3D.AREA_PARAM_GRAVITY, 9.8 * v)
 
-func spawn_bullet(origin: Vector3, dir: Vector3, from_player: bool, dmg: float, speed: float, drop: float = 9.8) -> void:
+func spawn_bullet(origin: Vector3, dir: Vector3, from_player: bool, dmg: float, speed: float, drop: float = 9.8, pierce_walls: bool = false) -> void:
 	var p := Projectile.new()
 	add_child(p)
 	p.gravity_drop = drop
+	p.pierce_walls = pierce_walls
 	p.setup("bullet", origin, dir * speed, from_player, dmg, self)
 
 func spawn_rocket(origin: Vector3, vel: Vector3) -> void:
@@ -509,6 +510,11 @@ func spawn_molotov(origin: Vector3, vel: Vector3) -> void:
 	var p := Projectile.new()
 	add_child(p)
 	p.setup("molotov", origin, vel, true, 0.0, self)
+
+func spawn_nail(origin: Vector3, vel: Vector3) -> void:
+	var p := Projectile.new()
+	add_child(p)
+	p.setup("nail", origin, vel, true, 68.0, self)
 
 func start_sniper_bullet_cam(start_pos: Vector3, head_pos: Vector3, dir: Vector3, enemy: Enemy) -> void:
 	if bullet_cam_active:

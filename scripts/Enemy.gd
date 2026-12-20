@@ -56,6 +56,8 @@ var rotors: Array[Node3D] = []
 var body_mat: StandardMaterial3D = null
 var enemy_mats: Array[StandardMaterial3D] = []
 var severed_limbs: Dictionary = {}
+var last_hit_kind: String = "bullet"
+var pinned_ragdolls: Array[Dictionary] = []
 var hp_fill: MeshInstance3D = null
 var hp_mat: StandardMaterial3D = null
 var hp_bar_root: Node3D = null
@@ -335,10 +337,11 @@ func take_damage(amount: float, is_headshot: bool = false, hit_pos: Vector3 = Ve
 	hit_flash = 0.14
 	cond_heavy_damage = true
 	stun_timer = max(stun_timer, 0.28 if is_headshot else 0.15)
-	# Realistic hit stagger flinch backward
+	# Realistic hit stagger flinch backward (extra strong knockback for Nailgun!)
 	if player_ref != null and enemy_type != "drone":
-		var back := (global_position - player_ref.global_position).normalized()
-		velocity += Vector3(back.x, 0, back.z) * (4.5 if is_headshot else 2.2)
+		var back := hit_dir.normalized() if (last_hit_kind == "nail" and hit_dir.length_squared() > 0.01) else (global_position - player_ref.global_position).normalized()
+		var kb := 16.0 if last_hit_kind == "nail" else (4.5 if is_headshot else 2.2)
+		velocity += Vector3(back.x, 0, back.z) * kb
 
 	# Active-Ragdoll Partial Hit Reaction (spring-back flinch on struck bone while still alive!)
 	var is_leg_hit := false
@@ -491,10 +494,12 @@ func _spawn_ragdoll(hit_pos: Vector3, hit_dir: Vector3 = Vector3.ZERO, is_headsh
 			impulse_dir = (global_position - player_ref.global_position).normalized()
 		else:
 			impulse_dir = Vector3(randf_range(-1, 1), 0.25, randf_range(-1, 1)).normalized()
-	impulse_dir.y = clampf(impulse_dir.y + (0.28 if is_headshot else 0.16), -0.4, 0.75)
+	var is_nail := (last_hit_kind == "nail")
+	last_hit_kind = "bullet"
+	impulse_dir.y = clampf(impulse_dir.y + (0.08 if is_nail else (0.28 if is_headshot else 0.16)), -0.4, 0.75)
 	impulse_dir = impulse_dir.normalized()
 
-	var force := (14.5 if is_headshot else 9.5) * (1.15 if enemy_type == "heavy" else 1.0)
+	var force := (34.0 if is_nail else (14.5 if is_headshot else 9.5)) * (1.15 if enemy_type == "heavy" else 1.0)
 	# Local offset from ragdoll center (e.g. high offset for headshot -> sharp backward snap; side hit -> spin!)
 	var offset := (hit_pos - rb.position) if hit_pos != Vector3.ZERO else Vector3(0, 0.85 if is_headshot else 0.15, 0)
 	offset = offset.limit_length(1.1)
@@ -503,8 +508,62 @@ func _spawn_ragdoll(hit_pos: Vector3, hit_dir: Vector3 = Vector3.ZERO, is_headsh
 	# (also assign angular_velocity directly because freshly added RigidBody3D may not have computed inertia yet)
 	var torque_axis := offset.cross(impulse_dir)
 	if torque_axis.length_squared() > 0.001:
-		var spin_strength := 7.5 if is_headshot else 4.2
+		var spin_strength := 7.5 if is_headshot else (2.8 if is_nail else 4.2)
 		rb.angular_velocity = torque_axis.normalized() * clampf(torque_axis.length() * spin_strength, 2.0, 12.0)
+
+	# Nailgun Wall-Pinning helper: watches flying ragdoll & staples it to the first wall/pillar it hits!
+	if is_nail:
+		var pin_script := GDScript.new()
+		pin_script.source_code = """
+extends Node
+var rb: RigidBody3D = null
+var dir: Vector3 = Vector3(0, 0, -1)
+var main_ref: Node = null
+var life: float = 2.4
+var pinned: bool = false
+func _physics_process(delta: float) -> void:
+	if pinned or rb == null or not is_instance_valid(rb):
+		return
+	life -= delta
+	if life <= 0.0:
+		queue_free()
+		return
+	var sp := rb.get_world_3d().direct_space_state
+	var q := PhysicsRayQueryParameters3D.create(rb.global_position, rb.global_position + dir * 1.45)
+	q.collision_mask = 1 # Walls & pillars
+	var hit := sp.intersect_ray(q)
+	if not hit.is_empty():
+		var hnorm: Vector3 = hit[\"normal\"]
+		if absf(hnorm.y) < 0.72: # Vertical wall or marble pillar!
+			pinned = true
+			rb.global_position = (hit[\"position\"] as Vector3) + hnorm * 0.38
+			rb.linear_velocity = Vector3.ZERO
+			rb.angular_velocity = Vector3.ZERO
+			rb.freeze = true
+			# Visual steel nail sticking into the wall
+			var nail := MeshInstance3D.new()
+			var cyl := CylinderMesh.new()
+			cyl.top_radius = 0.018
+			cyl.bottom_radius = 0.028
+			cyl.height = 0.9
+			nail.mesh = cyl
+			nail.position = Vector3(0, 0.25, 0)
+			var nmat := StandardMaterial3D.new()
+			nmat.albedo_color = Color(0.86, 0.92, 0.98)
+			nmat.metallic = 0.95
+			nmat.roughness = 0.15
+			nail.material_override = nmat
+			rb.add_child(nail)
+			if main_ref != null:
+				main_ref.play_sfx(\"ricochet\")
+				main_ref.show_banner(\"AN DIE WAND GETACKERT!\", Color(0.32, 0.94, 1.0))
+"""
+		pin_script.reload()
+		var pin_node: Node = pin_script.new()
+		pin_node.rb = rb
+		pin_node.dir = impulse_dir
+		pin_node.main_ref = main_ref
+		rb.add_child(pin_node)
 
 	# Articulated per-limb physics so individual arms, forearms, legs, shins, spine & head move independently!
 	var skel := _find_skeleton(rig_root)

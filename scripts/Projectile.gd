@@ -3,8 +3,9 @@ class_name Projectile
 
 ## Handles Schwarz Bullets (tracer + expanding air-ripple rings), Rockets, and Bouncing Grenades.
 
-var kind: String = "bullet" # "bullet", "rocket", "grenade", "knife", "boomerang", "molotov"
+var kind: String = "bullet" # "bullet", "rocket", "grenade", "knife", "boomerang", "molotov", "nail"
 var gravity_drop: float = 9.8
+var pierce_walls: bool = false
 var from_player: bool = true
 var velocity: Vector3 = Vector3.ZERO
 var damage: float = 32.0
@@ -44,6 +45,9 @@ func setup(p_kind: String, p_origin: Vector3, p_vel: Vector3, p_from_player: boo
 	elif kind == "molotov":
 		life = 4.0
 		_build_molotov_visual()
+	elif kind == "nail":
+		life = 2.8
+		_build_nail_visual()
 
 	if velocity.length_squared() > 0.01 and kind != "grenade":
 		look_at(global_position + velocity.normalized(), Vector3.UP)
@@ -194,6 +198,24 @@ func _build_molotov_visual() -> void:
 	fl.omni_range = 6.0
 	add_child(fl)
 
+func _build_nail_visual() -> void:
+	visual_mesh = MeshInstance3D.new()
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = 0.014
+	cyl.bottom_radius = 0.022
+	cyl.height = 0.72
+	visual_mesh.mesh = cyl
+	visual_mesh.rotation_degrees = Vector3(90, 0, 0)
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.82, 0.88, 0.94)
+	mat.metallic = 0.96
+	mat.roughness = 0.16
+	mat.emission_enabled = true
+	mat.emission = Color(0.45, 0.9, 1.0)
+	mat.emission_energy_multiplier = 0.85
+	visual_mesh.material_override = mat
+	add_child(visual_mesh)
+
 func _physics_process(delta: float) -> void:
 	if main_ref == null or main_ref.is_paused or main_ref.is_game_over:
 		return
@@ -202,6 +224,8 @@ func _physics_process(delta: float) -> void:
 	var gscale: float = main_ref.gravity_scale if (main_ref != null and "gravity_scale" in main_ref) else 1.0
 	if kind == "bullet":
 		velocity.y -= gravity_drop * gscale * delta # Per-weapon ballistic bullet drop!
+	elif kind == "nail":
+		velocity.y -= 2.8 * gscale * delta # Flat heavy steel nail arc!
 	elif kind == "rocket":
 		velocity.y -= 1.4 * gscale * delta # Subtle heavy rocket sag
 	elif kind == "knife":
@@ -329,6 +353,19 @@ func _physics_process(delta: float) -> void:
 				main_ref.play_sfx("ricochet")
 			queue_free()
 			return
+		elif kind == "nail":
+			if collider != null and collider.has_method("take_damage"):
+				var is_hs := false
+				if collider.has_method("is_headshot_pos"):
+					is_hs = collider.is_headshot_pos(hit_pos)
+				if "last_hit_kind" in collider:
+					collider.last_hit_kind = "nail"
+				collider.take_damage(damage * (2.5 if is_hs else 1.0), is_hs, hit_pos, velocity.normalized())
+			else:
+				main_ref.spawn_wall_impact(hit_pos, hit_norm)
+				main_ref.play_sfx("ricochet")
+			queue_free()
+			return
 		elif kind == "rocket":
 			global_position = hit_pos + hit_norm * 0.2
 			_explode(10.5, 220.0, "ROCKET BOOM!")
@@ -346,6 +383,11 @@ func _physics_process(delta: float) -> void:
 				if collider != null and collider.has_method("take_wall_damage"):
 					collider.take_wall_damage(damage, hit_pos, hit_norm)
 				main_ref.spawn_wall_impact(hit_pos, hit_norm)
+
+				if pierce_walls:
+					# Sniper wallbang: punches straight through every wall & pillar!
+					global_position = hit_pos + velocity.normalized() * 0.45
+					return
 
 				# Glancing bullet ricochet off marble/walls (< ~21 deg angle)!
 				var dir_n := velocity.normalized()

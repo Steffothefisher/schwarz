@@ -406,12 +406,15 @@ func select_weapon(w: String) -> void:
 	elif w == "sniper":
 		col = Color(0.95, 0.95, 0.45)
 		sc = Vector3(1.2, 1.2, 2.2)
+	elif w == "nailgun":
+		col = Color(0.35, 0.94, 1.0)
+		sc = Vector3(1.3, 1.3, 1.6)
 	elif w == "rocket":
 		col = Color(0.18, 0.85, 0.42)
 		sc = Vector3(2.0, 2.0, 3.4)
 	accent_mat.albedo_color = col
 	accent_mat.emission = col
-	var w_is_heavy := (w == "rocket" or w == "mg" or w == "sniper")
+	var w_is_heavy := (w == "rocket" or w == "mg" or w == "sniper" or w == "nailgun")
 	if left_pistol_model != null:
 		left_pistol_model.visible = not w_is_heavy
 	if right_pistol_model != null:
@@ -458,6 +461,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				select_weapon("rocket")
 			KEY_7:
 				select_weapon("sniper")
+			KEY_8:
+				select_weapon("nailgun")
 			KEY_G:
 				_throw_grenade()
 			KEY_C:
@@ -757,8 +762,8 @@ func _handle_attack() -> void:
 		fire_cooldown = 0.55 if infinite_fire else 0.95
 		recoil = 0.7
 		shake = maxf(shake, 0.22)
-		var q_sn := PhysicsRayQueryParameters3D.create(origin, origin + dir * 120.0)
-		q_sn.collision_mask = 1 | 4
+		var q_sn := PhysicsRayQueryParameters3D.create(origin, origin + dir * 160.0)
+		q_sn.collision_mask = 4 # Wallbang: penetrates every wall, desk & pillar!
 		var hit_sn := get_world_3d().direct_space_state.intersect_ray(q_sn)
 		if not hit_sn.is_empty():
 			var hpos: Vector3 = hit_sn["position"]
@@ -770,7 +775,16 @@ func _handle_attack() -> void:
 		muzzle_light.light_energy = 7.0
 		muzzle_timer = 0.06
 		main_ref.play_sfx("shoot")
-		main_ref.spawn_bullet(origin + global_transform.basis.x * 0.3, dir, true, 95.0, 125.0, 1.3) # Sniper drop (-50%)
+		main_ref.spawn_bullet(origin + global_transform.basis.x * 0.3, dir, true, 95.0, 125.0, 1.3, true) # Wall-piercing sniper slug!
+	elif weapon == "nailgun":
+		fire_cooldown = 0.16 if infinite_fire else 0.24
+		recoil = 0.42
+		shake = maxf(shake, 0.12)
+		muzzle_light.position = Vector3(0.35, 1.48, -1.1)
+		muzzle_light.light_energy = 4.2
+		muzzle_timer = 0.04
+		main_ref.play_sfx("ricochet")
+		main_ref.spawn_nail(origin + global_transform.basis.x * 0.25, dir * 88.0)
 	elif weapon == "rocket":
 		if not infinite_fire:
 			if rockets <= 0:
