@@ -9,6 +9,27 @@ var hp: float = 80.0
 var max_hp: float = 80.0
 var fire_timer: float = 1.2
 var stun_timer: float = 0.0
+var stumble_timer: float = 0.0
+var stumble_side: float = 1.0
+var flank_timer: float = 0.0
+var flank_sign: float = 1.0
+var ai_state: String = "seek_cover" # Half-Life Schedules: "SCHED_TAKE_COVER", "SCHED_RANGE_ATTACK", "SCHED_FLANK", "SCHED_RELOAD", "SCHED_EVADE_DANGER"
+var schedule: String = "SCHED_TAKE_COVER"
+var cond_see_enemy: bool = false
+var cond_hear_danger: bool = false
+var cond_heavy_damage: bool = false
+var mag_ammo: int = 6
+var max_mag_ammo: int = 6
+var reload_timer: float = 0.0
+var suppression: float = 0.0
+var telegraph_timer: float = 0.0
+var telegraph_target: Vector3 = Vector3.ZERO
+var laser_mesh: MeshInstance3D = null
+var radio_cooldown: float = 0.0
+var danger_pos: Vector3 = Vector3.INF
+var state_timer: float = 0.0
+var cover_pillar: Node3D = null
+var peek_side: float = 1.0
 var hit_flash: float = 0.0
 var hit_recoil_timer: float = 0.0
 var hit_recoil_bone: String = ""
@@ -80,6 +101,21 @@ func setup(p_type: String, p_wave: int, p_main: Node, p_player: CharacterBody3D)
 	else:
 		_build_humanoid_rig(1.18 if enemy_type == "heavy" else 1.0)
 
+	# Crisp thin red laser telegraph beam (Half-Life: Alyx style aim warning!)
+	laser_mesh = MeshInstance3D.new()
+	var lcyl := CylinderMesh.new()
+	lcyl.top_radius = 0.012
+	lcyl.bottom_radius = 0.012
+	lcyl.height = 1.0
+	laser_mesh.mesh = lcyl
+	var lmat := StandardMaterial3D.new()
+	lmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	lmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	lmat.albedo_color = Color(1.0, 0.14, 0.18, 0.72)
+	laser_mesh.material_override = lmat
+	laser_mesh.visible = false
+	add_child(laser_mesh)
+
 	_build_hp_bar()
 
 func _build_coat_fold_normal() -> ImageTexture:
@@ -93,14 +129,14 @@ func _build_coat_fold_normal() -> ImageTexture:
 func _build_humanoid_rig(s: float) -> void:
 	rig_root.scale = Vector3.ONE * s
 	# Desaturated cool charcoal/slate-green palette with hard crimson/amber rim contrast!
-	var coat_col := Color(0.09, 0.11, 0.1) if enemy_type == "heavy" else Color(0.11, 0.13, 0.14)
+	var coat_col := Color(0.19, 0.21, 0.2) if enemy_type == "heavy" else Color(0.22, 0.25, 0.26)
 	var emis_col := Color(0.95, 0.48, 0.1) if enemy_type == "heavy" else Color(0.88, 0.14, 0.24)
 
 	body_mat = StandardMaterial3D.new()
 	body_mat.albedo_color = coat_col
 	body_mat.emission_enabled = true
-	body_mat.emission = emis_col * 0.35
-	body_mat.emission_energy_multiplier = 0.65
+	body_mat.emission = emis_col * 0.45
+	body_mat.emission_energy_multiplier = 1.05
 	body_mat.roughness = 0.34
 	body_mat.metallic = 0.48
 	body_mat.clearcoat_enabled = true
@@ -267,6 +303,7 @@ func take_damage(amount: float, is_headshot: bool = false, hit_pos: Vector3 = Ve
 		return
 	hp -= amount
 	hit_flash = 0.14
+	cond_heavy_damage = true
 	stun_timer = max(stun_timer, 0.28 if is_headshot else 0.15)
 	# Realistic hit stagger flinch backward
 	if player_ref != null and enemy_type != "drone":
@@ -274,18 +311,29 @@ func take_damage(amount: float, is_headshot: bool = false, hit_pos: Vector3 = Ve
 		velocity += Vector3(back.x, 0, back.z) * (4.5 if is_headshot else 2.2)
 
 	# Active-Ragdoll Partial Hit Reaction (spring-back flinch on struck bone while still alive!)
+	var is_leg_hit := false
+	if enemy_type != "drone" and hit_pos != Vector3.ZERO:
+		is_leg_hit = (hit_pos.y - global_position.y) < 0.85
+
+	if is_leg_hit and enemy_type != "drone":
+		stumble_timer = maxf(stumble_timer, 1.15)
+		stumble_side = 1.0 if randf() > 0.5 else -1.0
+		stun_timer = maxf(stun_timer, 0.42)
+		if main_ref != null and hp > 0.0:
+			main_ref.show_banner("BEINTREFFER — STOLPERT!", Color(0.98, 0.72, 0.18))
+
 	if hp > 0.0 and enemy_type != "drone" and rig_root != null:
 		var hskel := _find_skeleton(rig_root)
 		if hskel != null:
 			var lhit := to_local(hit_pos) if hit_pos != Vector3.ZERO else Vector3(0, 1.3, 0)
-			var bname := "mixamorig_Head" if is_headshot else ("mixamorig_LeftArm" if lhit.x < -0.25 else ("mixamorig_RightArm" if lhit.x > 0.25 else "mixamorig_Spine2"))
+			var bname := "mixamorig_Head" if is_headshot else (("mixamorig_LeftUpLeg" if lhit.x < 0.0 else "mixamorig_RightUpLeg") if is_leg_hit else ("mixamorig_LeftArm" if lhit.x < -0.25 else ("mixamorig_RightArm" if lhit.x > 0.25 else "mixamorig_Spine2")))
 			var bidx := hskel.find_bone(bname)
 			if bidx >= 0:
 				hit_recoil_skel = hskel
 				hit_recoil_bone = bname
 				hit_recoil_base = hskel.get_bone_pose_rotation(bidx)
-				hit_recoil_euler = Vector3(-0.78 if is_headshot else -0.45, randf_range(-0.32, 0.32), 0.55 if lhit.x > 0.25 else (-0.55 if lhit.x < -0.25 else randf_range(-0.22, 0.22)))
-				hit_recoil_timer = 0.28
+				hit_recoil_euler = Vector3(-0.78 if is_headshot else (0.95 if is_leg_hit else -0.45), randf_range(-0.32, 0.32), 0.55 if lhit.x > 0.25 else (-0.55 if lhit.x < -0.25 else randf_range(-0.22, 0.22)))
+				hit_recoil_timer = 0.42 if is_leg_hit else 0.28
 
 	if hp_fill != null:
 		var pct: float = clampf(hp / max_hp, 0.01, 1.0)
@@ -301,6 +349,8 @@ func take_damage(amount: float, is_headshot: bool = false, hit_pos: Vector3 = Ve
 		collision_layer = 0
 		collision_mask = 0
 		hp_bar_root.visible = false
+		if main_ref != null and main_ref.squad != null:
+			main_ref.squad.release_all(get_instance_id())
 		_spawn_ragdoll(burst_pos, hit_dir, is_headshot)
 		if main_ref != null:
 			main_ref.on_enemy_killed(self, is_headshot)
@@ -372,21 +422,66 @@ func _find_skeleton(n: Node) -> Skeleton3D:
 			return r
 	return null
 
+func apply_suppression(_bullet_pos: Vector3) -> void:
+	suppression = minf(2.0, suppression + 0.55)
+	if suppression >= 1.0 and schedule != "SCHED_EVADE_DANGER" and schedule != "SCHED_RELOAD":
+		schedule = "SCHED_TAKE_COVER"
+		ai_state = "suppressed"
+		telegraph_timer = 0.0
+		if laser_mesh != null:
+			laser_mesh.visible = false
+		if main_ref != null and radio_cooldown <= 0.0:
+			radio_cooldown = 3.2
+			main_ref.play_sfx("radio")
+
+func _pick_cover_pillar() -> Node3D:
+	if main_ref == null or not ("pillars" in main_ref) or player_ref == null:
+		return null
+	var best: Node3D = null
+	var best_score := 1e9
+	for p in main_ref.pillars:
+		if not is_instance_valid(p) or p.stage >= 3:
+			continue
+		var d_self: float = global_position.distance_to(p.global_position)
+		var d_player: float = p.global_position.distance_to(player_ref.global_position)
+		if d_player < 7.5 or d_player > 42.0:
+			continue
+		var score := d_self + absf(d_player - 18.0) * 0.45
+		if score < best_score:
+			best_score = score
+			best = p
+	return best
+
+func _compute_cover_spot(pillar: Node3D, peeking: bool) -> Vector3:
+	var ppos := Vector3(pillar.global_position.x, 0.0, pillar.global_position.z)
+	var away := (ppos - Vector3(player_ref.global_position.x, 0.0, player_ref.global_position.z)).normalized()
+	if away.length_squared() < 0.01:
+		away = Vector3(0, 0, -1)
+	if peeking:
+		var side := away.cross(Vector3.UP).normalized() * peek_side
+		return ppos + away * 1.1 + side * 2.85
+	return ppos + away * 2.75
+
 func _physics_process(delta: float) -> void:
 	if main_ref == null or main_ref.is_paused or main_ref.is_game_over:
 		return
 
 	if dying:
+		if laser_mesh != null:
+			laser_mesh.visible = false
 		death_timer -= delta
 		if death_timer <= 0.0:
 			queue_free()
 		return
 
+	radio_cooldown = maxf(0.0, radio_cooldown - delta)
+	suppression = maxf(0.0, suppression - delta * 0.42)
+
 	if hit_flash > 0.0:
 		hit_flash -= delta
 		body_mat.emission_energy_multiplier = 2.6
 	else:
-		body_mat.emission_energy_multiplier = 0.85 if enemy_type == "drone" else 0.65
+		body_mat.emission_energy_multiplier = 1.05 if enemy_type != "drone" else 1.25
 
 	# Smooth spring-back active-ragdoll bone flinch while enemy is still alive
 	if hit_recoil_timer > 0.0 and hit_recoil_skel != null and is_instance_valid(hit_recoil_skel):
@@ -395,7 +490,19 @@ func _physics_process(delta: float) -> void:
 		if bidx >= 0:
 			var w := hit_recoil_timer / 0.28
 			var cur_q := hit_recoil_skel.get_bone_pose_rotation(bidx)
-			hit_recoil_skel.set_bone_pose_rotation(bidx, cur_q * Quaternion.from_euler(hit_recoil_euler * w))
+			hit_recoil_skel.set_bone_pose_rotation(bidx, cur_q * Quaternion.from_euler(hit_recoil_euler * minf(1.2, w)))
+
+	# Leg-hit loss of balance: enemy leans sharply, wobbles, and drops movement speed!
+	if stumble_timer > 0.0 and enemy_type != "drone" and rig_root != null:
+		stumble_timer = maxf(0.0, stumble_timer - delta)
+		var st_w := stumble_timer / 1.15
+		rig_root.rotation.x = 0.48 * st_w + sin(Time.get_ticks_msec() * 0.018) * 0.14 * st_w
+		rig_root.rotation.z = 0.42 * stumble_side * st_w
+		rig_root.position.y = -0.28 * st_w
+	elif rig_root != null and enemy_type != "drone":
+		rig_root.rotation.x = lerpf(rig_root.rotation.x, 0.0, 0.2)
+		rig_root.rotation.z = lerpf(rig_root.rotation.z, 0.0, 0.2)
+		rig_root.position.y = lerpf(rig_root.position.y, 0.0, 0.2)
 
 	if stun_timer > 0.0:
 		stun_timer -= delta
@@ -422,25 +529,140 @@ func _physics_process(delta: float) -> void:
 		velocity.y = ((player_ref.global_position.y + 6.5) - global_position.y) * 1.4
 		move_and_slide()
 	else:
-		var spd := 3.3 if enemy_type == "heavy" else 4.9
-		var steer_dir := move_dir
-		if flat_dist > 7.5 and move_dir.length_squared() > 0.01:
-			# Obstacle avoidance whisker raycasts around marble columns & reception desk
+		var spd := (3.3 if enemy_type == "heavy" else 4.9) * (0.32 if stumble_timer > 0.0 else 1.0)
+		var sq: Node = main_ref.squad if main_ref != null else null
+		var my_id := get_instance_id()
+
+		# 1. Evaluate Half-Life / Source Engine CONDITIONS
+		var gun_o := global_position + Vector3(0, 1.45, 0)
+		var p_eye := player_ref.global_position + Vector3(0, 1.25, 0)
+		var los_sp := get_world_3d().direct_space_state
+		var los_q := PhysicsRayQueryParameters3D.create(gun_o, p_eye)
+		los_q.collision_mask = 1
+		cond_see_enemy = los_sp.intersect_ray(los_q).is_empty()
+		if cond_see_enemy and sq != null:
+			sq.report_player_seen(player_ref.global_position)
+
+		cond_hear_danger = false
+		if sq != null:
+			danger_pos = sq.is_danger_near(global_position, 9.5)
+			cond_hear_danger = (danger_pos != Vector3.INF)
+
+		# 2. Pick / Interrupt SCHEDULE based on Conditions + Squad Slots
+		if cond_hear_danger:
+			schedule = "SCHED_EVADE_DANGER"
+			ai_state = "evade"
+		elif mag_ammo <= 0:
+			if schedule != "SCHED_RELOAD":
+				schedule = "SCHED_RELOAD"
+				reload_timer = 1.65
+				if sq != null:
+					sq.release_all(my_id)
+				ai_state = "reload"
+		elif cond_heavy_damage:
+			cond_heavy_damage = false
+			cover_pillar = _pick_cover_pillar()
+			schedule = "SCHED_TAKE_COVER"
+			ai_state = "seek_cover"
+			state_timer = randf_range(1.1, 1.8)
+		else:
+			state_timer -= delta
+			if state_timer <= 0.0:
+				# Request a Squad Slot (Attack vs Flank vs Grenade vs Cover!)
+				if not cond_see_enemy and sq != null and sq.try_claim_grenade():
+					var last_p: Vector3 = sq.last_known_pos
+					var gdir := (last_p - gun_o).normalized()
+					main_ref.spawn_grenade(gun_o + gdir * 0.8, gdir * 19.0 + Vector3(0, 5.2, 0))
+					main_ref.play_sfx("radio")
+					main_ref.show_banner("GEGNER: GRANATE!", Color(1.0, 0.35, 0.25))
+					schedule = "SCHED_TAKE_COVER"
+					state_timer = 1.6
+				elif sq != null and sq.claim_attack(my_id):
+					schedule = "SCHED_RANGE_ATTACK"
+					ai_state = "peek"
+					peek_side = 1.0 if randf() > 0.5 else -1.0
+					state_timer = randf_range(1.8, 2.8)
+				elif sq != null and sq.claim_flank(my_id):
+					schedule = "SCHED_FLANK"
+					ai_state = "flank"
+					if radio_cooldown <= 0.0:
+						radio_cooldown = 4.0
+						main_ref.play_sfx("radio")
+					peek_side = 1.0 if randf() > 0.5 else -1.0
+					state_timer = randf_range(2.2, 3.4)
+				else:
+					schedule = "SCHED_TAKE_COVER"
+					ai_state = "in_cover"
+					state_timer = randf_range(1.2, 2.0)
+
+		if cover_pillar == null or not is_instance_valid(cover_pillar) or ("stage" in cover_pillar and cover_pillar.stage >= 3):
+			cover_pillar = _pick_cover_pillar()
+
+		# 3. Execute current SCHEDULE target position
+		var target_pt: Vector3 = sq.last_known_pos if (sq != null and not cond_see_enemy) else player_ref.global_position
+		var wants_move := (flat_dist > 7.5)
+		match schedule:
+			"SCHED_EVADE_DANGER":
+				if danger_pos.is_finite():
+					var away_d := (global_position - danger_pos)
+					away_d.y = 0.0
+					if away_d.length_squared() > 0.01:
+						target_pt = global_position + away_d.normalized() * 10.0
+				wants_move = true
+				spd *= 1.35
+			"SCHED_RELOAD":
+				reload_timer -= delta
+				if cover_pillar != null:
+					target_pt = _compute_cover_spot(cover_pillar, false)
+					wants_move = global_position.distance_to(Vector3(target_pt.x, global_position.y, target_pt.z)) > 1.2
+				if reload_timer <= 0.0:
+					mag_ammo = max_mag_ammo
+					schedule = "SCHED_TAKE_COVER"
+					state_timer = 0.2
+			"SCHED_RANGE_ATTACK":
+				if cover_pillar != null and flat_dist > 8.5:
+					target_pt = _compute_cover_spot(cover_pillar, true)
+					wants_move = global_position.distance_to(Vector3(target_pt.x, global_position.y, target_pt.z)) > 0.9
+			"SCHED_FLANK":
+				var side_f := move_dir.rotated(Vector3.UP, deg_to_rad(72.0 * peek_side))
+				target_pt = global_position + side_f * 8.0
+				wants_move = (flat_dist > 7.0)
+			"SCHED_TAKE_COVER":
+				if cover_pillar != null and flat_dist > 8.5:
+					target_pt = _compute_cover_spot(cover_pillar, false)
+					wants_move = global_position.distance_to(Vector3(target_pt.x, global_position.y, target_pt.z)) > 1.15
+
+		var to_tgt := Vector3(target_pt.x - global_position.x, 0.0, target_pt.z - global_position.z)
+		var move_dir_ai := to_tgt.normalized() if to_tgt.length() > 0.05 else move_dir
+		var steer_dir := move_dir_ai
+		if flank_timer > 0.0:
+			flank_timer = maxf(0.0, flank_timer - delta)
+			steer_dir = move_dir_ai.rotated(Vector3.UP, deg_to_rad(88.0 * flank_sign))
+		elif wants_move and move_dir_ai.length_squared() > 0.01:
+			# Smart obstacle avoidance & flank steering around reception desk & marble columns
 			var sp := get_world_3d().direct_space_state
-			var ray_o := global_position + Vector3(0, 1.1, 0)
-			var fwd_q := PhysicsRayQueryParameters3D.create(ray_o, ray_o + move_dir * 2.8)
+			var ray_o := global_position + Vector3(0, 1.0, 0)
+			var fwd_q := PhysicsRayQueryParameters3D.create(ray_o, ray_o + move_dir_ai * 3.0)
 			fwd_q.collision_mask = 1
-			if not sp.intersect_ray(fwd_q).is_empty():
-				var left_dir := move_dir.rotated(Vector3.UP, deg_to_rad(55))
-				var right_dir := move_dir.rotated(Vector3.UP, deg_to_rad(-55))
-				var lq := PhysicsRayQueryParameters3D.create(ray_o, ray_o + left_dir * 3.2)
+			if not sp.intersect_ray(fwd_q).is_empty() or is_on_wall():
+				var left_dir := move_dir_ai.rotated(Vector3.UP, deg_to_rad(60))
+				var right_dir := move_dir_ai.rotated(Vector3.UP, deg_to_rad(-60))
+				var lq := PhysicsRayQueryParameters3D.create(ray_o, ray_o + left_dir * 3.8)
 				lq.collision_mask = 1
-				var rq := PhysicsRayQueryParameters3D.create(ray_o, ray_o + right_dir * 3.2)
+				var rq := PhysicsRayQueryParameters3D.create(ray_o, ray_o + right_dir * 3.8)
 				rq.collision_mask = 1
-				if sp.intersect_ray(lq).is_empty():
+				var left_clear := sp.intersect_ray(lq).is_empty()
+				var right_clear := sp.intersect_ray(rq).is_empty()
+				if left_clear and not right_clear:
+					flank_sign = 1.0
 					steer_dir = left_dir
-				elif sp.intersect_ray(rq).is_empty():
+				elif right_clear and not left_clear:
+					flank_sign = -1.0
 					steer_dir = right_dir
+				else:
+					flank_sign = -1.0 if global_position.x >= 0.0 else 1.0
+					flank_timer = 0.75
+					steer_dir = move_dir_ai.rotated(Vector3.UP, deg_to_rad(88.0 * flank_sign))
 
 		# Soft enemy-to-enemy separation so squads don't clump
 		var sep := Vector3.ZERO
@@ -453,10 +675,11 @@ func _physics_process(delta: float) -> void:
 			if dist > 0.01 and dist < 2.2:
 				sep += diff.normalized() * ((2.2 - dist) * 2.8)
 
-		velocity.x = (steer_dir.x * spd if flat_dist > 7.5 else 0.0) + sep.x
-		velocity.z = (steer_dir.z * spd if flat_dist > 7.5 else 0.0) + sep.z
+		velocity.x = (steer_dir.x * spd if wants_move else 0.0) + sep.x
+		velocity.z = (steer_dir.z * spd if wants_move else 0.0) + sep.z
 		if not is_on_floor():
-			velocity.y -= 28.0 * delta
+			var eg: float = main_ref.gravity_scale if main_ref != null else 1.0
+			velocity.y -= 28.0 * eg * delta
 		else:
 			velocity.y = 0.0
 		move_and_slide()
@@ -469,18 +692,40 @@ func _physics_process(delta: float) -> void:
 				anim_player.play(target_a, 0.2)
 				current_anim = target_a
 
-	# Line-of-Sight check (no shooting blind through marble columns!)
-	fire_timer -= delta
-	if fire_timer <= 0.0:
-		var gun_pos := global_position + Vector3(0, 0.0 if enemy_type == "drone" else 1.45, 0)
-		var target_pos := player_ref.global_position + Vector3(0, 1.25, 0)
-		var space := get_world_3d().direct_space_state
-		var q := PhysicsRayQueryParameters3D.create(gun_pos, target_pos)
-		q.collision_mask = 1 # World walls/pillars only
-		var blocked := space.intersect_ray(q)
-		if blocked.is_empty():
-			fire_timer = 1.25 if enemy_type == "heavy" else 1.85
+	# Half-Life: Alyx red laser telegraph (0.38s aim warning) before firing!
+	var gun_pos := global_position + Vector3(0, 0.0 if enemy_type == "drone" else 1.45, 0)
+	if telegraph_timer > 0.0:
+		telegraph_timer -= delta
+		if laser_mesh != null:
+			var aim_len := gun_pos.distance_to(telegraph_target)
+			laser_mesh.visible = true
+			laser_mesh.scale = Vector3(1.0, maxf(0.5, aim_len), 1.0)
+			laser_mesh.global_position = gun_pos.lerp(telegraph_target, 0.5)
+			if aim_len > 0.1:
+				laser_mesh.look_at(telegraph_target, Vector3.UP)
+				laser_mesh.rotate_object_local(Vector3.RIGHT, PI * 0.5)
+		if telegraph_timer <= 0.0:
+			if laser_mesh != null:
+				laser_mesh.visible = false
 			var dmg := 14.0 if enemy_type == "heavy" else 9.0
-			main_ref.spawn_bullet(gun_pos, (target_pos - gun_pos).normalized(), false, dmg, 24.0)
-		else:
-			fire_timer = 0.45
+			if enemy_type != "drone":
+				mag_ammo -= 1
+			main_ref.spawn_bullet(gun_pos, (telegraph_target - gun_pos).normalized(), false, dmg, 24.0)
+			fire_timer = 1.2 if enemy_type == "heavy" else 1.7
+	else:
+		if laser_mesh != null:
+			laser_mesh.visible = false
+		fire_timer -= delta
+		if fire_timer <= 0.0 and (enemy_type == "drone" or (mag_ammo > 0 and schedule != "SCHED_RELOAD" and schedule != "SCHED_EVADE_DANGER" and suppression < 1.0)):
+			var aim_pos := player_ref.global_position + Vector3(0, 1.25, 0)
+			if main_ref != null and main_ref.squad != null and not cond_see_enemy and enemy_type != "drone":
+				aim_pos = main_ref.squad.last_known_pos + Vector3(0, 1.25, 0)
+			var space := get_world_3d().direct_space_state
+			var q := PhysicsRayQueryParameters3D.create(gun_pos, aim_pos)
+			q.collision_mask = 1 # World walls/pillars only
+			var blocked := space.intersect_ray(q)
+			if blocked.is_empty():
+				telegraph_target = aim_pos
+				telegraph_timer = 0.25 if enemy_type == "drone" else 0.38
+			else:
+				fire_timer = 0.45

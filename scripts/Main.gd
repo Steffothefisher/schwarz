@@ -20,9 +20,20 @@ var combo_timer: float = 0.0
 var wave_cooldown: float = 0.0
 var bt_blend: float = 0.0 # Smooth 0.0..1.0 Bullet Time transition
 var kill_cam_timer: float = 0.0
+var bullet_cam_active: bool = false
+var bullet_cam_phase: int = 0 # 0 = flying to head, 1 = impact hold
+var bullet_cam_t: float = 0.0
+var bullet_cam_hold: float = 0.0
+var bullet_cam_start: Vector3 = Vector3.ZERO
+var bullet_cam_target: Vector3 = Vector3.ZERO
+var bullet_cam_dir: Vector3 = Vector3.ZERO
+var bullet_cam_enemy: Enemy = null
+var bullet_cam_node: Camera3D = null
+var bullet_cam_slug: MeshInstance3D = null
 var gravity_scale: float = 1.0
 var base_time_scale: float = 0.8
 var destruction_mult: float = 1.0
+var mouse_sensitivity: float = 0.5
 var world_env: Environment = null
 var destruction_points: float = 0.0
 var lights_broken: int = 0
@@ -38,6 +49,7 @@ var crater_tex: ImageTexture = null
 var player: Player = null
 var hud: HUD = null
 var sfx: AudioSFX = null
+var squad: Node = null
 var enemies: Array[Enemy] = []
 var biomass_orbs: Array[Node3D] = []
 var medkits: Array[Node3D] = []
@@ -63,6 +75,10 @@ func _ready() -> void:
 	sfx = AudioSFX.new()
 	add_child(sfx)
 
+	var sq_script: GDScript = load("res://scripts/SquadCoordinator.gd")
+	squad = sq_script.new()
+	add_child(squad)
+
 	player = Player.new()
 	add_child(player)
 	player.global_position = Vector3(0, 0.2, 34)
@@ -80,8 +96,8 @@ func _setup_environment() -> void:
 	env.background_mode = Environment.BG_COLOR
 	env.background_color = Color(0.024, 0.043, 0.035)
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.68, 0.92, 0.82)
-	env.ambient_light_energy = 0.52
+	env.ambient_light_color = Color(0.76, 0.94, 0.86)
+	env.ambient_light_energy = 0.98
 
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
 	env.glow_enabled = true
@@ -98,7 +114,7 @@ func _setup_environment() -> void:
 	env.sdfgi_enabled = true
 	env.sdfgi_use_occlusion = true
 	env.volumetric_fog_enabled = true
-	env.volumetric_fog_density = 0.011
+	env.volumetric_fog_density = 0.007
 	env.volumetric_fog_albedo = Color(0.75, 0.95, 0.85)
 	env.adjustment_enabled = true
 	env.adjustment_contrast = 1.08
@@ -109,7 +125,7 @@ func _setup_environment() -> void:
 
 	var sun := DirectionalLight3D.new()
 	sun.light_color = Color(0.88, 1.0, 0.94)
-	sun.light_energy = 1.25
+	sun.light_energy = 1.95
 	sun.shadow_enabled = true
 	sun.shadow_blur = 1.6
 	sun.directional_shadow_blend_splits = true
@@ -266,9 +282,9 @@ func _build_schwarz_lobby() -> void:
 	for z in [-34.0, -20.4, -6.8, 6.8, 20.4, 34.0]:
 		var l := OmniLight3D.new()
 		l.position = Vector3(0, HALL_H - 2.0, z)
-		l.light_color = Color(0.84, 1.0, 0.92)
-		l.light_energy = 2.6
-		l.omni_range = 28.0
+		l.light_color = Color(0.88, 1.0, 0.94)
+		l.light_energy = 4.2
+		l.omni_range = 36.0
 		add_child(l)
 		lobby_lights.append(l)
 		if is_equal_approx(z, -6.8):
@@ -346,6 +362,8 @@ func start_game() -> void:
 		if is_instance_valid(fn):
 			fn.queue_free()
 	fire_pools.clear()
+	if squad != null:
+		squad.reset()
 
 	wave = 1
 	score = 0
@@ -360,8 +378,8 @@ func start_game() -> void:
 	emergency_mode = false
 	for l in lobby_lights:
 		if is_instance_valid(l):
-			l.light_color = Color(0.84, 1.0, 0.92)
-			l.light_energy = 2.6
+			l.light_color = Color(0.88, 1.0, 0.94)
+			l.light_energy = 4.2
 	for p in pillars:
 		if is_instance_valid(p):
 			p.reset()
@@ -447,14 +465,23 @@ func spawn_wave(w: int) -> void:
 		add_child(e)
 		e.setup(etype, w, self, player)
 		var on_balcony := (w >= 2 and i % 4 == 2)
-		var lane_x := (-20.0 if i % 2 == 0 else 20.0) if on_balcony else (-4.5 if i % 2 == 0 else 4.5)
-		var sz := -36.0 + float(i % 6) * 7.5
+		var lane_x := (-20.0 if i % 2 == 0 else 20.0) if on_balcony else (-7.4 if i % 2 == 0 else 7.4)
+		var sz := -21.0 + float(i % 6) * 7.2
+		if on_balcony or etype == "drone":
+			sz = -34.0 + float(i % 6) * 8.0
 		e.global_position = Vector3(lane_x, 7.5 if etype == "drone" else (6.9 if on_balcony else 0.1), sz)
 		enemies.append(e)
 
-func spawn_bullet(origin: Vector3, dir: Vector3, from_player: bool, dmg: float, speed: float) -> void:
+func set_gravity_scale(v: float) -> void:
+	gravity_scale = v
+	# Sync Jolt Physics world gravity so ragdolls, marble debris & projectiles match the slider!
+	var space_rid := get_world_3d().space
+	PhysicsServer3D.area_set_param(space_rid, PhysicsServer3D.AREA_PARAM_GRAVITY, 9.8 * v)
+
+func spawn_bullet(origin: Vector3, dir: Vector3, from_player: bool, dmg: float, speed: float, drop: float = 9.8) -> void:
 	var p := Projectile.new()
 	add_child(p)
+	p.gravity_drop = drop
 	p.setup("bullet", origin, dir * speed, from_player, dmg, self)
 
 func spawn_rocket(origin: Vector3, vel: Vector3) -> void:
@@ -481,6 +508,58 @@ func spawn_molotov(origin: Vector3, vel: Vector3) -> void:
 	var p := Projectile.new()
 	add_child(p)
 	p.setup("molotov", origin, vel, true, 0.0, self)
+
+func start_sniper_bullet_cam(start_pos: Vector3, head_pos: Vector3, dir: Vector3, enemy: Enemy) -> void:
+	if bullet_cam_active:
+		return
+	bullet_cam_active = true
+	bullet_cam_phase = 0
+	bullet_cam_t = 0.0
+	bullet_cam_hold = 0.0
+	bullet_cam_start = start_pos
+	bullet_cam_target = head_pos
+	bullet_cam_dir = dir.normalized()
+	bullet_cam_enemy = enemy
+
+	# Create bullet-POV camera + gleaming brass sniper slug
+	bullet_cam_node = Camera3D.new()
+	bullet_cam_node.fov = 58.0
+	add_child(bullet_cam_node)
+	bullet_cam_node.current = true
+
+	bullet_cam_slug = MeshInstance3D.new()
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = 0.012
+	cyl.bottom_radius = 0.022
+	cyl.height = 0.22
+	bullet_cam_slug.mesh = cyl
+	var smat := StandardMaterial3D.new()
+	smat.albedo_color = Color(0.98, 0.82, 0.28)
+	smat.metallic = 0.95
+	smat.roughness = 0.14
+	smat.emission_enabled = true
+	smat.emission = Color(1.0, 0.85, 0.35)
+	smat.emission_energy_multiplier = 2.6
+	bullet_cam_slug.material_override = smat
+	bullet_cam_slug.position = start_pos
+	add_child(bullet_cam_slug)
+	bullet_cam_slug.look_at(start_pos + bullet_cam_dir, Vector3.UP)
+	bullet_cam_slug.rotate_object_local(Vector3.RIGHT, PI * 0.5)
+
+	play_sfx("shoot")
+	show_banner("HEADSHOT BULLET-CAM!", Color(0.98, 0.84, 0.16))
+
+func _end_sniper_bullet_cam() -> void:
+	bullet_cam_active = false
+	if is_instance_valid(bullet_cam_slug):
+		bullet_cam_slug.queue_free()
+	bullet_cam_slug = null
+	if is_instance_valid(bullet_cam_node):
+		bullet_cam_node.queue_free()
+	bullet_cam_node = null
+	if player != null and player.camera != null:
+		player.camera.current = true
+	Engine.time_scale = base_time_scale
 
 func spawn_fire_pool(pos: Vector3) -> void:
 	var root_n := Node3D.new()
@@ -1119,8 +1198,41 @@ func _process(delta: float) -> void:
 	if not is_running or is_paused or is_game_over:
 		return
 
-	# Centralized Smooth BulletTimeManager (0.15s smooth blend + Audio LowPass/Reverb + Kill-Cam!)
-	var real_dt := delta / maxf(0.05, Engine.time_scale)
+	# Centralized Smooth BulletTimeManager (0.15s smooth blend + Sniper Headshot Bullet-Cam!)
+	var real_dt := delta / maxf(0.01, Engine.time_scale)
+	if bullet_cam_active:
+		Engine.time_scale = 0.04 if bullet_cam_phase == 0 else 0.16
+		if sfx != null:
+			sfx.set_bullet_time_filter(1.0)
+		var side := bullet_cam_dir.cross(Vector3.UP).normalized()
+		if side.length_squared() < 0.01:
+			side = Vector3.RIGHT
+		if bullet_cam_phase == 0:
+			bullet_cam_t = minf(1.0, bullet_cam_t + real_dt / 1.45)
+			var pos_now := bullet_cam_start.lerp(bullet_cam_target, bullet_cam_t)
+			if is_instance_valid(bullet_cam_slug):
+				bullet_cam_slug.position = pos_now
+				bullet_cam_slug.rotate_object_local(Vector3.UP, real_dt * 24.0)
+			if is_instance_valid(bullet_cam_node):
+				var cam_off := -bullet_cam_dir * 1.15 + side * (0.24 * (1.0 - bullet_cam_t * 0.4)) + Vector3(0, 0.14, 0)
+				bullet_cam_node.global_position = pos_now + cam_off
+				bullet_cam_node.look_at(bullet_cam_target, Vector3.UP)
+			if bullet_cam_t >= 1.0:
+				bullet_cam_phase = 1
+				bullet_cam_hold = 0.52
+				if is_instance_valid(bullet_cam_slug):
+					bullet_cam_slug.visible = false
+				if is_instance_valid(bullet_cam_enemy) and not bullet_cam_enemy.dying:
+					bullet_cam_enemy.take_damage(999.0, true, bullet_cam_target, bullet_cam_dir)
+		else:
+			bullet_cam_hold -= real_dt
+			if is_instance_valid(bullet_cam_node):
+				bullet_cam_node.global_position = bullet_cam_target - bullet_cam_dir * 2.1 + side * 0.9 + Vector3(0, 0.45, 0)
+				bullet_cam_node.look_at(bullet_cam_target, Vector3.UP)
+			if bullet_cam_hold <= 0.0:
+				_end_sniper_bullet_cam()
+		return
+
 	if kill_cam_timer > 0.0:
 		kill_cam_timer -= real_dt
 	var target_bt := 1.0 if ((player != null and player.bt_active) or kill_cam_timer > 0.0) else 0.0

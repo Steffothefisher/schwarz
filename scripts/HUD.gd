@@ -21,6 +21,9 @@ var banner_lbl: Label
 var combo_lbl: Label
 var bt_vig: ColorRect
 var hit_vig: ColorRect
+var bodycam_rect: ColorRect
+var bodycam_lbl: Label
+var bodycam_enabled: bool = false
 var hit_timer: float = 0.0
 var banner_timer: float = 0.0
 var hitmarker_timer: float = 0.0
@@ -53,6 +56,70 @@ func _build_ui() -> void:
 	hit_vig.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hit_vig.color = Color(0.88, 0.12, 0.15, 0.0)
 	add_child(hit_vig)
+
+	# Optional Bodycam Fullscreen Post-Processing Shader (toggle with [B])
+	bodycam_rect = ColorRect.new()
+	bodycam_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bodycam_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bodycam_rect.visible = false
+	var bc_shader := Shader.new()
+	bc_shader.code = """
+shader_type canvas_item;
+uniform sampler2D SCREEN_TEXTURE : hint_screen_texture, filter_linear_mipmap;
+uniform float distortion : hint_range(0.0, 0.25) = 0.075;
+uniform float aberration : hint_range(0.0, 0.01) = 0.0026;
+uniform float grain_strength : hint_range(0.0, 0.15) = 0.045;
+uniform float vignette_strength : hint_range(0.0, 1.5) = 0.58;
+
+float rand(vec2 co) {
+	return fract(sin(dot(co, vec2(12.9898, 78.233))) * 43758.5453);
+}
+
+void fragment() {
+	vec2 uv = SCREEN_UV;
+	vec2 centered = uv - 0.5;
+	float r2 = dot(centered, centered);
+	// Subtle fisheye barrel distortion
+	vec2 dist_uv = centered * (1.0 + distortion * r2 * 3.2) + 0.5;
+	if (dist_uv.x < 0.0 || dist_uv.x > 1.0 || dist_uv.y < 0.0 || dist_uv.y > 1.0) {
+		COLOR = vec4(0.0, 0.0, 0.0, 1.0);
+	} else {
+		// Edge chromatic aberration
+		vec2 ca_off = centered * aberration * (1.0 + r2 * 5.0);
+		float r = texture(SCREEN_TEXTURE, dist_uv + ca_off).r;
+		float g = texture(SCREEN_TEXTURE, dist_uv).g;
+		float b = texture(SCREEN_TEXTURE, dist_uv - ca_off).b;
+		vec3 col = vec3(r, g, b);
+		// Desaturated gritty bodycam contrast + cool tint
+		float lum = dot(col, vec3(0.299, 0.587, 0.114));
+		col = mix(vec3(lum), col, 0.78);
+		col = (col - 0.5) * 1.12 + 0.5;
+		// Animated sensor film grain
+		float n = (rand(dist_uv * vec2(1280.0, 720.0) + vec2(TIME * 17.0, TIME * 29.0)) - 0.5) * grain_strength;
+		col += vec3(n);
+		// Lens vignette
+		float vig = clamp(1.0 - r2 * vignette_strength * 2.2, 0.0, 1.0);
+		col *= vig;
+		COLOR = vec4(clamp(col, 0.0, 1.0), 1.0);
+	}
+}
+"""
+	var bc_mat := ShaderMaterial.new()
+	bc_mat.shader = bc_shader
+	bodycam_rect.material = bc_mat
+	add_child(bodycam_rect)
+
+	bodycam_lbl = Label.new()
+	bodycam_lbl.text = "● REC  BODYCAM-04"
+	bodycam_lbl.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	bodycam_lbl.offset_left = -220
+	bodycam_lbl.offset_right = -20
+	bodycam_lbl.offset_top = 128
+	bodycam_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	bodycam_lbl.add_theme_color_override("font_color", Color(1.0, 0.22, 0.22, 0.92))
+	bodycam_lbl.add_theme_font_size_override("font_size", 14)
+	bodycam_lbl.visible = false
+	add_child(bodycam_lbl)
 
 	# Exact Center Crosshair
 	var ch_outer := ColorRect.new()
@@ -179,7 +246,8 @@ func _build_ui() -> void:
 		["knife", "[3] Messer"],
 		["boomerang", "[4] Boomerang"],
 		["molotov", "[5] Molotov"],
-		["rocket", "[6] Rocket"]
+		["rocket", "[6] Rocket"],
+		["sniper", "[7] Sniper"]
 	]:
 		var btn := Label.new()
 		btn.text = "  " + entry[1] + "  "
@@ -188,7 +256,7 @@ func _build_ui() -> void:
 		weapon_buttons[entry[0]] = btn
 
 	var hint := Label.new()
-	hint.text = "  |  WASD  |  Ctrl Slide  |  Space x2 Wallrun  |  F Gun-Fu  |  T Wurf  |  MMB/G Grenade  |  P Inf-BT  |  O Dauerfeuer  |  ESC"
+	hint.text = "  |  Ctrl Slide  |  Space x2 Wallrun  |  F Gun-Fu  |  MMB Granate  |  P BT  |  O Auto  |  N Track  |  M Mute  |  ESC"
 	hint.add_theme_color_override("font_color", Color(0.75, 0.8, 0.88))
 	hint.add_theme_font_size_override("font_size", 11)
 	dock.add_child(hint)
@@ -204,7 +272,7 @@ func _build_ui() -> void:
 
 	pause_overlay = _make_overlay(
 		"PAUSE — MENÜ",
-		"WASD Bewegen | Ctrl Slide | Space x2 Wallrun | E Shootdodge | F Gun-Fu | T Wurf | 1-6 Waffen\nMMB/G Granate | Shift/RMB BT | P Unendlich BT | O Dauerfeuer | C Consume | X Devastator | H Heal",
+		"WASD Bewegen | Ctrl Slide | Space x2 Wallrun | E Shootdodge | F Gun-Fu | T Wurf | 1-7 Waffen\nMMB/G Granate | Shift/RMB BT | P Unendlich BT | O Dauerfeuer | C Consume | X Devastator | H Heal",
 		"WEITERSPIELEN",
 		func(): main_ref.set_paused(false),
 		true
@@ -307,7 +375,9 @@ func _make_overlay(title: String, desc: String, btn_text: String, cb: Callable, 
 		g_sl.value = 1.0
 		g_sl.custom_minimum_size = Vector2(180, 16)
 		g_sl.value_changed.connect(func(v: float):
-			if main_ref != null:
+			if main_ref != null and main_ref.has_method("set_gravity_scale"):
+				main_ref.set_gravity_scale(v)
+			elif main_ref != null:
 				main_ref.gravity_scale = v
 			g_lbl.text = "Schwerkraft: %.1fx" % v
 		)
@@ -347,6 +417,23 @@ func _make_overlay(title: String, desc: String, btn_text: String, cb: Callable, 
 		)
 		mut_grid.add_child(d_sl)
 
+		var m_lbl := Label.new()
+		m_lbl.text = "Maus-Sens: 0.5x"
+		m_lbl.add_theme_font_size_override("font_size", 12)
+		mut_grid.add_child(m_lbl)
+		var m_sl := HSlider.new()
+		m_sl.min_value = 0.2
+		m_sl.max_value = 3.0
+		m_sl.step = 0.1
+		m_sl.value = 0.5
+		m_sl.custom_minimum_size = Vector2(180, 16)
+		m_sl.value_changed.connect(func(v: float):
+			if main_ref != null:
+				main_ref.mouse_sensitivity = v
+			m_lbl.text = "Maus-Sens: %.1fx" % v
+		)
+		mut_grid.add_child(m_sl)
+
 	var d := Label.new()
 	d.text = desc
 	d.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -385,6 +472,14 @@ func set_active_weapon(w: String) -> void:
 	for k in weapon_buttons.keys():
 		var lbl: Label = weapon_buttons[k]
 		lbl.add_theme_color_override("font_color", Color(0.98, 0.32, 0.32) if k == w else Color(0.75, 0.8, 0.86))
+
+func toggle_bodycam() -> bool:
+	bodycam_enabled = not bodycam_enabled
+	if bodycam_rect != null:
+		bodycam_rect.visible = bodycam_enabled
+	if bodycam_lbl != null:
+		bodycam_lbl.visible = bodycam_enabled
+	return bodycam_enabled
 
 func show_banner(text: String, col: Color) -> void:
 	banner_lbl.text = text

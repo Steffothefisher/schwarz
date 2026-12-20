@@ -13,8 +13,8 @@ var max_hp: float = 100.0
 var ammo: int = 24
 var max_ammo: int = 24
 var reload_timer: float = 0.0
-var bullet_time: float = 100.0
-var max_bullet_time: float = 100.0
+var bullet_time: float = 250.0
+var max_bullet_time: float = 250.0
 var biomass: float = 0.0
 var grenades: int = 5
 var rockets: int = 5
@@ -27,6 +27,12 @@ var wall_normal: Vector3 = Vector3.ZERO
 var wall_kick_lock: float = 0.0
 var shootdodge_timer: float = 0.0
 var slide_timer: float = 0.0
+var roll_timer: float = 0.0
+var roll_duration: float = 0.68
+var roll_dir_x: float = 0.0 # +1 backward dive, -1 forward dive (Max Payne horizontal pose)
+var roll_dir_z: float = 0.0 # +1 left side dive, -1 right side dive
+var player_skel: Skeleton3D = null
+var player_ragdoll: RigidBody3D = null
 var gunfu_cooldown: float = 0.0
 var throw_cooldown: float = 0.0
 var fire_cooldown: float = 0.0
@@ -104,6 +110,7 @@ func _build_articulated_rig() -> void:
 		rig_root.add_child(model)
 		_tint_player_meshes(model)
 		skel = _find_skeleton(model)
+		player_skel = skel
 		if skel != null:
 			_attach_trenchcoat_and_shades(skel)
 		anim_player = _find_anim_player(model)
@@ -173,14 +180,14 @@ func _build_articulated_rig() -> void:
 	# Additive muzzle-flash glow star visible on every shot
 	muzzle_flash_mesh = MeshInstance3D.new()
 	var mq := QuadMesh.new()
-	mq.size = Vector2(0.55, 0.55)
+	mq.size = Vector2(0.28, 0.28)
 	muzzle_flash_mesh.mesh = mq
 	var mmat := StandardMaterial3D.new()
 	mmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mmat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
 	mmat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-	mmat.albedo_color = Color(1.0, 0.94, 0.58, 0.95)
+	mmat.albedo_color = Color(1.0, 0.94, 0.58, 0.45)
 	muzzle_flash_mesh.material_override = mmat
 	muzzle_flash_mesh.position = muzzle_light.position
 	muzzle_flash_mesh.visible = false
@@ -375,12 +382,15 @@ func select_weapon(w: String) -> void:
 	elif w == "molotov":
 		col = Color(1.0, 0.42, 0.08)
 		sc = Vector3(1.0, 1.0, 1.0)
+	elif w == "sniper":
+		col = Color(0.95, 0.95, 0.45)
+		sc = Vector3(1.2, 1.2, 2.2)
 	elif w == "rocket":
 		col = Color(0.18, 0.85, 0.42)
 		sc = Vector3(2.0, 2.0, 3.4)
 	accent_mat.albedo_color = col
 	accent_mat.emission = col
-	var w_is_heavy := (w == "rocket" or w == "mg")
+	var w_is_heavy := (w == "rocket" or w == "mg" or w == "sniper")
 	if left_pistol_model != null:
 		left_pistol_model.visible = not w_is_heavy
 	if right_pistol_model != null:
@@ -397,8 +407,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-		cam_yaw -= event.relative.x * 0.0024
-		cam_pitch = clampf(cam_pitch - event.relative.y * 0.0022, -1.05, 1.05)
+		var sens: float = main_ref.mouse_sensitivity if main_ref != null else 1.0
+		cam_yaw -= event.relative.x * 0.0024 * sens
+		cam_pitch = clampf(cam_pitch - event.relative.y * 0.0022 * sens, -1.05, 1.05)
 
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_MIDDLE:
 		_throw_grenade()
@@ -423,6 +434,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				select_weapon("molotov")
 			KEY_6:
 				select_weapon("rocket")
+			KEY_7:
+				select_weapon("sniper")
 			KEY_G:
 				_throw_grenade()
 			KEY_C:
@@ -441,6 +454,18 @@ func _unhandled_input(event: InputEvent) -> void:
 				_trigger_gunfu()
 			KEY_T:
 				_throw_weapon()
+			KEY_N:
+				if main_ref != null and main_ref.sfx != null:
+					var tname: String = main_ref.sfx.next_track()
+					main_ref.show_banner("TRACK: " + tname, Color(0.32, 0.92, 0.72))
+			KEY_M:
+				if main_ref != null and main_ref.sfx != null:
+					var muted: bool = main_ref.sfx.toggle_music_mute()
+					main_ref.show_banner("MUSIK: AUS [M]" if muted else "MUSIK: AN [M]", Color(0.75, 0.85, 0.92))
+			KEY_B:
+				if main_ref != null and main_ref.hud != null:
+					var on: bool = main_ref.hud.toggle_bodycam()
+					main_ref.show_banner("BODYCAM-LOOK: AN [B]" if on else "BODYCAM-LOOK: AUS [B]", Color(0.95, 0.35, 0.35) if on else Color(0.75, 0.85, 0.92))
 
 func _handle_jump() -> void:
 	if wall_running:
@@ -457,14 +482,31 @@ func _handle_jump() -> void:
 	if is_on_floor():
 		velocity.y = 13.5
 		jumps_left = 1
+		_start_jump_roll()
 		main_ref.play_sfx("jump")
 		return
 	if jumps_left > 0:
 		velocity.y = 12.6
 		jumps_left -= 1
+		_start_jump_roll()
 		main_ref.play_sfx("double_jump")
 		main_ref.show_banner("DOUBLE JUMP!", Color(0.22, 0.74, 0.97))
 		main_ref.spawn_shockwave(global_position, Color(0.22, 0.74, 0.97), 2.6)
+
+func _start_jump_roll() -> void:
+	roll_dir_x = 0.0
+	roll_dir_z = 0.0
+	if Input.is_key_pressed(KEY_W):
+		roll_dir_x = -1.0 # Forward horizontal dive!
+	elif Input.is_key_pressed(KEY_S):
+		roll_dir_x = 1.0 # Iconic backward dive!
+	if Input.is_key_pressed(KEY_A):
+		roll_dir_z = 1.0 # Side dive left!
+	elif Input.is_key_pressed(KEY_D):
+		roll_dir_z = -1.0 # Side dive right!
+	if roll_dir_x != 0.0 or roll_dir_z != 0.0:
+		roll_timer = roll_duration
+		main_ref.spawn_smoke_puff(global_position + Vector3(0, 0.25, 0), 0.32, Color(0.85, 0.9, 0.88, 0.12))
 
 func toggle_infinite_bt() -> void:
 	infinite_bt = not infinite_bt
@@ -609,9 +651,10 @@ func _handle_attack() -> void:
 		muzzle_light.light_energy = 5.2
 		muzzle_timer = 0.05
 		main_ref.play_sfx("shoot")
-		main_ref.spawn_bullet(gun_origin, gun_dir, true, 32.0, 66.0)
+		main_ref.spawn_bullet(gun_origin, gun_dir, true, 32.0, 66.0, 9.8) # 9mm pistol drop
 		main_ref.spawn_shell_casing(gun_origin, global_transform.basis.x * gun_hand)
-		main_ref.spawn_smoke_puff(gun_origin + gun_dir * 0.6, 0.14, Color(0.85, 0.88, 0.9, 0.09)) # 20% subtle muzzle smoke!
+		if randf() < 0.3:
+			main_ref.spawn_smoke_puff(gun_origin + gun_dir * 0.6, 0.11, Color(0.85, 0.88, 0.9, 0.025)) # Ultra-subtle wisp or nothing
 		if not infinite_fire and ammo == 0:
 			_start_reload()
 	elif weapon == "mg":
@@ -632,7 +675,7 @@ func _handle_attack() -> void:
 		muzzle_light.light_energy = 4.6
 		muzzle_timer = 0.04
 		main_ref.play_sfx("shoot")
-		main_ref.spawn_bullet(mg_origin, mg_dir, true, 24.0, 74.0)
+		main_ref.spawn_bullet(mg_origin, mg_dir, true, 24.0, 74.0, 6.2) # Rifle/MG flatter drop
 		main_ref.spawn_shell_casing(mg_origin, global_transform.basis.x)
 		if not infinite_fire and ammo == 0:
 			_start_reload()
@@ -657,6 +700,24 @@ func _handle_attack() -> void:
 		main_ref.play_sfx("jump")
 		main_ref.spawn_molotov(origin, dir * 24.0 + Vector3(0, 6.2, 0))
 		main_ref.show_banner("MOLOTOV COCKTAIL!", Color(1.0, 0.45, 0.1))
+	elif weapon == "sniper":
+		fire_cooldown = 0.55 if infinite_fire else 0.95
+		recoil = 0.7
+		shake = maxf(shake, 0.22)
+		var q_sn := PhysicsRayQueryParameters3D.create(origin, origin + dir * 120.0)
+		q_sn.collision_mask = 1 | 4
+		var hit_sn := get_world_3d().direct_space_state.intersect_ray(q_sn)
+		if not hit_sn.is_empty():
+			var hpos: Vector3 = hit_sn["position"]
+			var hcol: Object = hit_sn["collider"]
+			if hcol != null and hcol.has_method("is_headshot_pos") and hcol.is_headshot_pos(hpos) and hcol is Enemy:
+				main_ref.start_sniper_bullet_cam(origin + global_transform.basis.x * 0.3, hpos, dir, hcol as Enemy)
+				return
+		muzzle_light.position = Vector3(0.35, 1.48, -1.2)
+		muzzle_light.light_energy = 7.0
+		muzzle_timer = 0.06
+		main_ref.play_sfx("shoot")
+		main_ref.spawn_bullet(origin + global_transform.basis.x * 0.3, dir, true, 95.0, 125.0, 2.6) # High-velocity flat sniper drop
 	elif weapon == "rocket":
 		if not infinite_fire:
 			if rockets <= 0:
@@ -668,7 +729,7 @@ func _handle_attack() -> void:
 		shake = maxf(shake, 0.28)
 		main_ref.play_sfx("rocket")
 		main_ref.spawn_rocket(origin, dir * 38.0)
-		main_ref.spawn_smoke_puff(origin - dir * 0.9, 1.35, Color(0.65, 0.65, 0.68, 0.62)) # Rear backblast plume!
+		main_ref.spawn_smoke_puff(origin - dir * 0.9, 0.85, Color(0.65, 0.65, 0.68, 0.14)) # Very transparent rear backblast wisp
 		main_ref.show_banner("ROCKET ∞!" if infinite_fire else ("ROCKET! (%d übrig)" % rockets), Color(0.98, 0.5, 0.12))
 
 func _get_move_input_dir() -> Vector3:
@@ -694,7 +755,31 @@ func take_damage(amount: float, _is_headshot: bool = false, _hit_pos: Vector3 = 
 	main_ref.hud.flash_hit()
 	if hp <= 0.0:
 		hp = 0.0
+		_spawn_death_ragdoll(_hit_dir)
 		main_ref.trigger_game_over()
+
+func _spawn_death_ragdoll(hit_dir: Vector3) -> void:
+	if player_ragdoll != null and is_instance_valid(player_ragdoll):
+		return
+	var rb := RigidBody3D.new()
+	rb.collision_layer = 0
+	rb.collision_mask = 1
+	rb.mass = 1.3
+	rb.position = global_position + Vector3(0, 1.0, 0)
+	var cs := CollisionShape3D.new()
+	var cap := CapsuleShape3D.new()
+	cap.radius = 0.45
+	cap.height = 1.85
+	cs.shape = cap
+	rb.add_child(cs)
+	get_parent().add_child(rb)
+	var idir := hit_dir.normalized() if hit_dir.length_squared() > 0.01 else Vector3(0, 0.3, 1)
+	idir.y = clampf(idir.y + 0.25, 0.0, 0.7)
+	rb.apply_central_impulse(idir.normalized() * 8.5)
+	rb.angular_velocity = Vector3(-4.5, randf_range(-2.0, 2.0), randf_range(-3.0, 3.0))
+	player_ragdoll = rb
+	if main_ref != null:
+		main_ref.register_ragdoll(rb)
 
 func _physics_process(delta: float) -> void:
 	if main_ref == null or not main_ref.is_running or main_ref.is_paused or main_ref.is_game_over:
@@ -712,9 +797,9 @@ func _physics_process(delta: float) -> void:
 	if infinite_bt:
 		bullet_time = max_bullet_time
 	elif want_bt:
-		bullet_time = maxf(0.0, bullet_time - raw_dt * 24.0)
+		bullet_time = maxf(0.0, bullet_time - raw_dt * 7.0)
 	else:
-		bullet_time = minf(max_bullet_time, bullet_time + raw_dt * 8.0)
+		bullet_time = minf(max_bullet_time, bullet_time + raw_dt * 16.0)
 
 	if reload_timer > 0.0:
 		reload_timer -= player_dt
@@ -781,7 +866,7 @@ func _physics_process(delta: float) -> void:
 	var aim_up := maxf(0.0, cam_pitch)
 	var target_len := maxf(1.75, (2.5 if want_bt else 3.7) - aim_up * 1.45)
 	spring_arm.spring_length = lerpf(spring_arm.spring_length, target_len, 0.16)
-	camera.fov = lerpf(camera.fov, 52.0 if want_bt else 68.0, 0.16)
+	camera.fov = lerpf(camera.fov, 44.0 if weapon == "sniper" else (52.0 if want_bt else 68.0), 0.16)
 
 	# Realistic head-bob + marble bootstep audio + wallrun boot dust!
 	var move_spd := Vector2(velocity.x, velocity.z).length()
@@ -803,6 +888,8 @@ func _physics_process(delta: float) -> void:
 			main_ref.spawn_smoke_puff(global_position + Vector3(0, 0.25, 0), 0.45, Color(0.88, 0.9, 0.88, 0.42))
 
 	var target_roll := (wall_normal.dot(Vector3(cos(cam_yaw), 0, -sin(cam_yaw))) * 0.16) if wall_running else 0.0
+	if main_ref != null and main_ref.hud != null and main_ref.hud.bodycam_enabled:
+		target_roll += sin(Time.get_ticks_msec() * 0.0042) * 0.022 # Subtle handheld bodycam sway
 	cam_roll = lerpf(cam_roll, target_roll, 0.14)
 	camera.rotation.z = cam_roll
 	if shake > 0.0:
@@ -820,7 +907,27 @@ func _physics_process(delta: float) -> void:
 			anim_player.play(target_anim, 0.18)
 			current_anim = target_anim
 		anim_player.speed_scale = 1.0 if want_bt else 1.2
-	rig_root.rotation.x = deg_to_rad(65) if shootdodge_timer > 0.0 else (deg_to_rad(-42) if slide_timer > 0.0 else (deg_to_rad(-12) if wall_running else 0.0))
+	if roll_timer > 0.0:
+		roll_timer = maxf(0.0, roll_timer - player_dt)
+		# Smooth Max-Payne-style horizontal directional dive (ease in -> hold outstretched mid-air -> smooth recovery!)
+		var u := 1.0 - (roll_timer / roll_duration)
+		var env := sin(clampf(u, 0.0, 1.0) * PI)
+		env = pow(env, 0.62) # Crisp fast launch, longer outstretched mid-air hang
+		var target_x := deg_to_rad(-68.0 if roll_dir_x < 0.0 else (62.0 if roll_dir_x > 0.0 else 0.0)) * env
+		var target_z := deg_to_rad(62.0 * roll_dir_z) * env
+		rig_root.position.y = lerpf(rig_root.position.y, 0.42 * env, 0.24)
+		rig_root.rotation.x = lerpf(rig_root.rotation.x, target_x, 0.26)
+		rig_root.rotation.z = lerpf(rig_root.rotation.z, target_z, 0.26)
+		# Keep head tilted slightly upward so the player reads as aiming smoothly through the dive
+		if player_skel != null and is_instance_valid(player_skel):
+			var hidx := player_skel.find_bone("mixamorig_Head")
+			if hidx >= 0:
+				player_skel.set_bone_pose_rotation(hidx, Quaternion.from_euler(Vector3(-target_x * 0.45, 0.0, -target_z * 0.35)))
+	else:
+		rig_root.position.y = lerpf(rig_root.position.y, 0.0, 0.22)
+		rig_root.rotation.z = lerpf(rig_root.rotation.z, 0.0, 0.22)
+		var base_rx := deg_to_rad(-66) if shootdodge_timer > 0.0 else (deg_to_rad(-42) if slide_timer > 0.0 else (deg_to_rad(-12) if wall_running else 0.0))
+		rig_root.rotation.x = lerpf(rig_root.rotation.x, base_rx, 0.22)
 	if left_hand_attach != null and right_hand_attach != null:
 		left_weapon.position = weapon_base_offset + Vector3(0.0, recoil * 0.04, 0.0)
 		right_weapon.position = weapon_base_offset + Vector3(0.0, recoil * 0.04, 0.0)

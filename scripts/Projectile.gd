@@ -3,7 +3,8 @@ class_name Projectile
 
 ## Handles Schwarz Bullets (tracer + expanding air-ripple rings), Rockets, and Bouncing Grenades.
 
-var kind: String = "bullet" # "bullet", "rocket", "grenade"
+var kind: String = "bullet" # "bullet", "rocket", "grenade", "knife", "boomerang", "molotov"
+var gravity_drop: float = 9.8
 var from_player: bool = true
 var velocity: Vector3 = Vector3.ZERO
 var damage: float = 32.0
@@ -198,10 +199,13 @@ func _physics_process(delta: float) -> void:
 		return
 
 	life -= delta
+	var gscale: float = main_ref.gravity_scale if (main_ref != null and "gravity_scale" in main_ref) else 1.0
 	if kind == "bullet":
-		velocity.y -= 1.8 * delta # Subtle realistic ballistic gravity drop!
+		velocity.y -= gravity_drop * gscale * delta # Per-weapon ballistic bullet drop!
+	elif kind == "rocket":
+		velocity.y -= 1.4 * gscale * delta # Subtle heavy rocket sag
 	elif kind == "knife":
-		velocity.y -= 6.5 * delta
+		velocity.y -= 13.5 * gscale * delta
 		rotate_x(18.0 * delta)
 	elif kind == "boomerang":
 		rotate_y(24.0 * delta)
@@ -216,14 +220,16 @@ func _physics_process(delta: float) -> void:
 				return
 			velocity = velocity.lerp(to_p.normalized() * 34.0, minf(1.0, delta * 7.5))
 	elif kind == "molotov":
-		velocity.y -= 24.0 * delta
+		velocity.y -= 22.0 * gscale * delta
 		rotate_x(9.0 * delta)
 		rotate_z(5.5 * delta)
 	elif kind == "grenade":
 		fuse -= delta
-		velocity.y -= 26.0 * delta
+		velocity.y -= 24.0 * gscale * delta
 		rotate_x(7.5 * delta)
 		rotate_z(5.0 * delta)
+		if main_ref.squad != null:
+			main_ref.squad.report_danger(global_position)
 		if fuse <= 0.0:
 			_explode(9.5, 195.0, "GRANATE BOOM!")
 			return
@@ -256,6 +262,14 @@ func _physics_process(delta: float) -> void:
 		if pd < 2.2:
 			dodge_awarded = true
 			main_ref.on_bullet_dodged(global_position)
+
+	# Half-Life: Alyx Suppression — player bullets whizzing close force enemies to duck into cover!
+	if kind == "bullet" and from_player and not dodge_awarded and main_ref != null:
+		for e in main_ref.enemies:
+			if is_instance_valid(e) and not e.dying and e.global_position.distance_to(global_position) < 2.9:
+				dodge_awarded = true
+				e.apply_suppression(global_position)
+				break
 
 	# Raycast segment check to prevent tunneling at high speed
 	var space := get_world_3d().direct_space_state

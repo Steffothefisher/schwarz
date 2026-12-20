@@ -12,6 +12,22 @@ var next_idx: int = 0
 var lowpass_fx: AudioEffectLowPassFilter = null
 var reverb_fx: AudioEffectReverb = null
 var music_player: AudioStreamPlayer = null
+var current_track_idx: int = 0
+var music_muted: bool = false
+var track_cache: Dictionary = {}
+
+const TRACKS := [
+	{"name": "Berlin Bunker", "bpm": 130.0, "root": 55.0, "style": "techno", "notes": [1.0, 1.0, 1.189, 1.0, 1.335, 1.0, 0.891, 1.0]},
+	{"name": "Emerald Sub", "bpm": 122.0, "root": 43.65, "style": "deephouse", "notes": [1.0, 1.189, 1.335, 1.498, 1.0, 1.189, 1.0, 0.891]},
+	{"name": "Schwarz Afterhour", "bpm": 126.0, "root": 36.71, "style": "dub", "notes": [1.0, 1.0, 1.0, 1.189, 1.0, 1.335, 1.189, 1.0]},
+	{"name": "Concrete Pulse", "bpm": 134.0, "root": 41.2, "style": "techno", "notes": [1.0, 1.0, 1.059, 1.0, 1.189, 1.0, 1.059, 0.891]},
+	{"name": "Velvet Lowpass", "bpm": 120.0, "root": 32.7, "style": "deephouse", "notes": [1.0, 1.189, 1.498, 1.335, 1.189, 1.0, 1.335, 1.498]},
+	{"name": "Neon Corridor", "bpm": 128.0, "root": 49.0, "style": "melodic", "notes": [1.0, 1.189, 1.335, 1.498, 1.782, 1.498, 1.335, 1.189]},
+	{"name": "Subway Acid", "bpm": 132.0, "root": 55.0, "style": "acid", "notes": [1.0, 1.189, 1.0, 1.498, 1.0, 1.059, 1.335, 0.891]},
+	{"name": "Glass Atrium", "bpm": 124.0, "root": 61.74, "style": "dub", "notes": [1.0, 1.335, 1.189, 1.0, 1.498, 1.189, 1.0, 0.891]},
+	{"name": "Lobby Riot", "bpm": 136.0, "root": 46.25, "style": "techno", "notes": [1.0, 1.0, 1.498, 1.0, 1.0, 1.189, 1.059, 1.0]},
+	{"name": "Dawn Over Steel", "bpm": 123.0, "root": 36.71, "style": "deephouse", "notes": [1.0, 1.189, 1.335, 1.189, 1.498, 1.335, 1.189, 0.891]},
+]
 
 func _ready() -> void:
 	# Add Schwarz Marble Hall Reverb + Bullet-Time LowPass Filter to Master bus!
@@ -50,6 +66,7 @@ func _ready() -> void:
 	clips["footstep"] = _make_synth(0.055, 145.0, 72.0, 0.1, "noise_mix")
 	clips["ricochet"] = _make_synth(0.09, 1650.0, 720.0, 0.14, "sine")
 	clips["glass_break"] = _make_synth(0.26, 2200.0, 480.0, 0.22, "noise_mix")
+	clips["radio"] = _make_synth(0.09, 1320.0, 1760.0, 0.12, "square")
 
 	# Real MIT-licensed recorded WAV weapon sounds (JohnnyRouddro/Godot_Third_Person_Shooter)
 	var pf := load("res://assets/audio/Pistol_fire.wav")
@@ -62,13 +79,35 @@ func _ready() -> void:
 	if pr != null:
 		clips["reload"] = pr
 
-	# Reactive procedural Breakbeat/Industrial loop (filtered by Master LowPass in Bullet Time!)
+	# Reactive 10-track Deep House & Techno deck (filtered by Master LowPass in Bullet Time!)
 	music_player = AudioStreamPlayer.new()
 	music_player.bus = "Master"
-	music_player.stream = _make_breakbeat_loop()
-	music_player.volume_db = -14.0
+	music_player.volume_db = -12.5
 	add_child(music_player)
-	music_player.play()
+	play_track(0)
+
+func play_track(idx: int) -> String:
+	current_track_idx = posmod(idx, TRACKS.size())
+	var tinfo: Dictionary = TRACKS[current_track_idx]
+	if not track_cache.has(current_track_idx):
+		track_cache[current_track_idx] = _make_club_track(tinfo)
+	if music_player != null:
+		music_player.stream = track_cache[current_track_idx]
+		if not music_muted:
+			music_player.play()
+	return "[%d/%d] %s (%d BPM)" % [current_track_idx + 1, TRACKS.size(), str(tinfo["name"]), int(tinfo["bpm"])]
+
+func next_track() -> String:
+	return play_track(current_track_idx + 1)
+
+func toggle_music_mute() -> bool:
+	music_muted = not music_muted
+	if music_player != null:
+		if music_muted:
+			music_player.stop()
+		else:
+			music_player.play()
+	return music_muted
 
 func set_bullet_time_filter(bt_blend: float) -> void:
 	# bt_blend: 0.0 = normal, 1.0 = full Schwarz Bullet Time!
@@ -78,7 +117,7 @@ func set_bullet_time_filter(bt_blend: float) -> void:
 		reverb_fx.wet = lerpf(0.22, 0.52, bt_blend)
 	if music_player != null:
 		music_player.pitch_scale = lerpf(1.0, 0.62, bt_blend)
-		music_player.volume_db = lerpf(-14.0, -17.5, bt_blend)
+		music_player.volume_db = lerpf(-12.5, -16.5, bt_blend)
 
 func play(clip_name: String, vol_db: float = -4.0, pitch_scale_override: float = -1.0) -> void:
 	if not clips.has(clip_name) or players.is_empty():
@@ -124,39 +163,89 @@ func _make_synth(dur: float, f_start: float, f_end: float, amp: float, mode: Str
 	wav.data = data
 	return wav
 
-func _make_breakbeat_loop() -> AudioStreamWAV:
-	# 130 BPM 2-bar industrial breakbeat synthesized at startup (zero external assets)
-	var dur := 1.846 # 4 beats @ 130 BPM
+func _make_club_track(info: Dictionary) -> AudioStreamWAV:
+	# 2-bar (8-beat) seamless Deep House / Techno loop with sidechained kick, offbeat hats, claps & synth stabs
+	var bpm: float = info["bpm"]
+	var root_f: float = info["root"]
+	var style: String = info["style"]
+	var notes: Array = info["notes"]
+	var beats_total := 8.0
+	var beat_dur := 60.0 / bpm
+	var dur := beats_total * beat_dur
 	var count := int(dur * SAMPLE_RATE)
 	var data := PackedByteArray()
 	data.resize(count * 2)
-	var bass_phase := 0.0
+
 	var kick_phase := 0.0
+	var bass_phase := 0.0
+	var pad1_p := 0.0
+	var pad2_p := 0.0
+	var pad3_p := 0.0
+	var acid_p := 0.0
+
 	for i in count:
 		var t := float(i) / float(SAMPLE_RATE)
-		var beat := fmod(t * 2.1667, 4.0) # 0..4
-		var step := fmod(beat, 1.0)
-		var sub := fmod(beat, 0.5)
-		# Kick on 0, 1.5, 2.0, 3.25
-		var kick_env := 0.0
-		for kb in [0.0, 1.5, 2.0, 3.25]:
-			var dt_k: float = beat - float(kb)
-			if dt_k >= 0.0 and dt_k < 0.22:
-				kick_env = maxf(kick_env, exp(-dt_k * 20.0))
-		kick_phase += (TAU * (48.0 + kick_env * 85.0)) / float(SAMPLE_RATE)
-		var kick := sin(kick_phase) * kick_env * 0.55
-		# Snare/hat noise on 1, 3 + offbeat hats
-		var snare_env := 0.0
-		if (beat >= 1.0 and beat < 1.2) or (beat >= 3.0 and beat < 3.2):
-			snare_env = exp(-step * 24.0) * 0.28
-		var hat_env := exp(-sub * 42.0) * 0.08
-		var perc := randf_range(-1.0, 1.0) * (snare_env + hat_env)
-		# Dark Schwarz industrial bassline
-		var bass_freq := 55.0 if beat < 2.0 else (61.7 if beat < 3.0 else 49.0)
-		bass_phase += (TAU * bass_freq) / float(SAMPLE_RATE)
-		var bass := (1.0 if sin(bass_phase) > 0.0 else -1.0) * 0.14 * (0.65 + 0.35 * sin(t * 14.0))
-		var s := clampf(kick + perc + bass, -1.0, 1.0)
-		data.encode_s16(i * 2, int(s * 32767.0))
+		var beat := t / beat_dur
+		var bpos := fmod(beat, 1.0)
+		var half := fmod(beat + 0.5, 1.0)
+		var bar_beat := fmod(beat, 4.0)
+		var step_idx := int(floor(beat)) % notes.size()
+		var nmult: float = float(notes[step_idx])
+
+		# 1. Punchy 4-on-the-floor kick with pitch envelope
+		var kick_env := exp(-bpos * (14.0 if style == "deephouse" else 17.0))
+		var kfreq := 46.0 + exp(-bpos * 34.0) * (125.0 if style == "techno" else 98.0)
+		kick_phase += (TAU * kfreq) / float(SAMPLE_RATE)
+		var kick := sin(kick_phase) * kick_env * (0.62 if style == "techno" else 0.54)
+
+		# 2. Sidechain ducking curve (pumps bass & chords cleanly around every kick!)
+		var duck := clampf(bpos * 3.2, 0.14, 1.0)
+
+		# 3. Crisp offbeat open hi-hat & clap on 2 and 4
+		var hat_env := exp(-half * (18.0 if style == "deephouse" else 24.0))
+		var hat := randf_range(-1.0, 1.0) * hat_env * (0.14 if style == "techno" else 0.1)
+		var clap := 0.0
+		if (bar_beat >= 1.0 and bar_beat < 1.25) or (bar_beat >= 3.0 and bar_beat < 3.25):
+			clap = randf_range(-1.0, 1.0) * exp(-bpos * 22.0) * 0.2
+
+		# 4. Warm deep sub-bassline / rolling bass
+		var bfreq := root_f * nmult
+		bass_phase += (TAU * bfreq) / float(SAMPLE_RATE)
+		var bass := (sin(bass_phase) * 0.72 + (0.28 if sin(bass_phase * 2.0) > 0.0 else -0.28)) * 0.26 * duck
+
+		# 5. Style-specific synth layer (Deep House minor chord stabs / Dub echo / 303 Acid / Melodic arp)
+		var synth := 0.0
+		if style == "deephouse" or style == "dub":
+			var stab_t := fmod(beat, 2.0)
+			var stab_env := exp(-stab_t * (5.5 if style == "dub" else 4.0))
+			var cf := root_f * 4.0 * nmult
+			pad1_p += (TAU * cf) / float(SAMPLE_RATE)
+			pad2_p += (TAU * cf * 1.189) / float(SAMPLE_RATE) # minor 3rd
+			pad3_p += (TAU * cf * 1.498) / float(SAMPLE_RATE) # 5th
+			synth = (sin(pad1_p) + sin(pad2_p) + sin(pad3_p)) * 0.075 * stab_env * duck
+		elif style == "acid":
+			var s16 := fmod(beat * 4.0, 1.0)
+			var aenv := exp(-s16 * 8.5)
+			var af := root_f * 2.0 * nmult
+			acid_p += (TAU * af) / float(SAMPLE_RATE)
+			synth = clampf(sin(acid_p) * (1.8 + aenv * 2.6), -1.0, 1.0) * 0.14 * aenv * duck
+		elif style == "melodic":
+			var s8 := fmod(beat * 2.0, 1.0)
+			var menv := exp(-s8 * 5.2)
+			var mf := root_f * 4.0 * nmult
+			pad1_p += (TAU * mf) / float(SAMPLE_RATE)
+			pad2_p += (TAU * mf * 1.498) / float(SAMPLE_RATE)
+			synth = (sin(pad1_p) * 0.7 + sin(pad2_p) * 0.3) * 0.16 * menv * duck
+		else:
+			# Driving dark techno rumble + rhythmic metallic stab
+			var s4 := fmod(beat * 2.0, 1.0)
+			var tenv := exp(-s4 * 12.0)
+			pad1_p += (TAU * root_f * 3.0 * nmult) / float(SAMPLE_RATE)
+			synth = sin(pad1_p) * 0.1 * tenv * duck
+
+		var mix := clampf(kick + bass + synth + hat + clap, -1.0, 1.0)
+		data.encode_s16(i * 2, int(mix * 32767.0))
+
 	var wav := AudioStreamWAV.new()
 	wav.format = AudioStreamWAV.FORMAT_16_BITS
 	wav.mix_rate = SAMPLE_RATE
