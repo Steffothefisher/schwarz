@@ -1,0 +1,444 @@
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  user-select: none;
+}
+
+body {
+  background: #05070c;
+  color: #f3f4f6;
+  font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+  height: 100vh;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  overflow: hidden;
+}
+
+.game-shell {
+  width: min(1320px, 98vw);
+  height: min(840px, 97vh);
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+/* ─── HUD TOP ────────────────────────────────────────────────────────── */
+.hud-top {
+  background: rgba(13, 16, 23, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 14px;
+  padding: 0.58rem 0.95rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.9rem;
+  flex-wrap: wrap;
+}
+
+.hud-brand {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-weight: 900;
+  letter-spacing: 0.05em;
+  font-size: 0.8rem;
+}
+
+.badge-proto {
+  background: linear-gradient(135deg, #dc2626, #7f1d1d);
+  color: #fff;
+  padding: 0.22rem 0.5rem;
+  border-radius: 6px;
+}
+
+.brand-x {
+  color: #9ca3af;
+}
+
+.badge-payne {
+  background: linear-gradient(135deg, #38bdf8, #1d4ed8);
+  color: #fff;
+  padding: 0.22rem 0.5rem;
+  border-radius: 6px;
+}
+
+.badge-3d {
+  background: rgba(255, 255, 255, 0.12);
+  color: #facc15;
+  padding: 0.22rem 0.45rem;
+  border-radius: 6px;
+}
+
+.hud-bars {
+  display: flex;
+  gap: 0.9rem;
+  flex: 1;
+  min-width: 300px;
+}
+
+.bar-group {
+  flex: 1;
+}
+
+.bar-label {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: #cbd5e1;
+  margin-bottom: 0.2rem;
+}
+
+.bar-track {
+  height: 9px;
+  background: rgba(255, 255, 255, 0.09);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.bar-fill {
+  height: 100%;
+  width: 100%;
+  transition: width 0.1s linear;
+}
+
+.hp-fill {
+  background: linear-gradient(90deg, #ef4444, #22c55e);
+}
+
+.bt-fill {
+  background: linear-gradient(90deg, #0284c7, #38bdf8);
+  box-shadow: 0 0 10px rgba(56, 189, 248, 0.6);
+}
+
+.bio-fill {
+  width: 0%;
+  background: linear-gradient(90deg, #991b1b, #f43f5e);
+  box-shadow: 0 0 10px rgba(244, 63, 94, 0.6);
+}
+
+.hud-stats {
+  display: flex;
+  gap: 0.45rem;
+}
+
+.stat-pill {
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  padding: 0.3rem 0.62rem;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+/* ─── 3D STAGE ───────────────────────────────────────────────────────── */
+.canvas-stage {
+  position: relative;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  border-radius: 16px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.75);
+  background: #080a0f;
+}
+
+#threeRoot {
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  position: relative;
+}
+
+#threeRoot canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* Crosshair (exact center of 3D viewport) */
+.crosshair {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 24px;
+  height: 24px;
+  transform: translate(-50%, -50%);
+  border: 2px solid rgba(255, 255, 255, 0.92);
+  border-radius: 50%;
+  pointer-events: none;
+  z-index: 15;
+  display: grid;
+  place-items: center;
+  box-shadow: 0 0 8px rgba(0, 0, 0, 0.85);
+  transition: transform 0.07s ease, border-color 0.12s ease;
+}
+
+.crosshair.hit {
+  transform: translate(-50%, -50%) scale(1.38);
+  border-color: #ef4444;
+}
+
+.crosshair.crit {
+  transform: translate(-50%, -50%) scale(1.55);
+  border-color: #facc15;
+}
+
+.ch-dot {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: #38bdf8;
+}
+
+/* Radar / Minimap */
+.radar-box {
+  position: absolute;
+  top: 0.85rem;
+  left: 0.85rem;
+  background: rgba(6, 12, 10, 0.78);
+  border: 1px solid rgba(52, 211, 153, 0.45);
+  border-radius: 12px;
+  padding: 5px;
+  pointer-events: none;
+  z-index: 16;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+}
+
+#radarCanvas {
+  width: 120px;
+  height: 120px;
+  border-radius: 8px;
+}
+
+.radar-label {
+  font-size: 0.58rem;
+  letter-spacing: 0.14em;
+  color: #6ee7b7;
+  font-weight: 800;
+  margin-top: 2px;
+}
+
+/* Combo / Style Rating Badge */
+.combo-box {
+  position: absolute;
+  top: 0.85rem;
+  right: 0.85rem;
+  background: rgba(10, 12, 18, 0.78);
+  border: 1px solid rgba(250, 204, 21, 0.4);
+  border-radius: 12px;
+  padding: 0.45rem 0.85rem;
+  text-align: center;
+  pointer-events: none;
+  z-index: 16;
+  opacity: 0;
+  transform: scale(0.9);
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+.combo-box.active {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.combo-rank {
+  font-size: 1.9rem;
+  font-weight: 900;
+  line-height: 1;
+  color: #facc15;
+  text-shadow: 0 0 14px rgba(250, 204, 21, 0.6);
+}
+
+.combo-meta {
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #e2e8f0;
+}
+
+/* Vignettes & Action Banner */
+.bt-vignette {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 10;
+  opacity: 0;
+  transition: opacity 0.18s ease;
+  background: radial-gradient(circle, transparent 42%, rgba(2, 132, 199, 0.36) 100%);
+}
+
+.bt-vignette.active {
+  opacity: 1;
+}
+
+.hit-vignette {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 11;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+  background: radial-gradient(circle, transparent 46%, rgba(220, 38, 38, 0.48) 100%);
+}
+
+.hit-vignette.active {
+  opacity: 1;
+}
+
+.action-banner {
+  position: absolute;
+  top: 1.1rem;
+  left: 50%;
+  transform: translateX(-50%);
+  pointer-events: none;
+  z-index: 20;
+  font-size: 1.15rem;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  color: #38bdf8;
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.9);
+  opacity: 0;
+  transition: opacity 0.2s ease;
+}
+
+.action-banner.show {
+  opacity: 1;
+}
+
+/* ─── DOCK ───────────────────────────────────────────────────────────── */
+.ability-dock {
+  background: rgba(10, 12, 18, 0.96);
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  padding: 0.48rem 0.85rem;
+  display: flex;
+  align-items: center;
+  gap: 0.42rem;
+  flex-wrap: wrap;
+  z-index: 20;
+}
+
+.morph-btn {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #e2e8f0;
+  padding: 0.34rem 0.68rem;
+  border-radius: 8px;
+  font-size: 0.76rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.morph-btn.active {
+  background: rgba(220, 38, 38, 0.28);
+  border-color: #ef4444;
+  color: #fff;
+  box-shadow: 0 0 12px rgba(239, 68, 68, 0.35);
+}
+
+.dock-sep {
+  width: 1px;
+  height: 20px;
+  background: rgba(255, 255, 255, 0.14);
+  margin: 0 0.15rem;
+}
+
+.hint-chip {
+  font-size: 0.71rem;
+  color: #94a3b8;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.key-cap {
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: #f8fafc;
+  padding: 0.07rem 0.32rem;
+  border-radius: 4px;
+  font-size: 0.66rem;
+  font-weight: 800;
+}
+
+/* ─── OVERLAY ────────────────────────────────────────────────────────── */
+.overlay {
+  position: absolute;
+  inset: 0;
+  background: rgba(6, 7, 11, 0.84);
+  backdrop-filter: blur(8px);
+  display: none;
+  place-items: center;
+  padding: 1.5rem;
+  z-index: 50;
+}
+
+.overlay.active {
+  display: grid;
+}
+
+.overlay-card {
+  max-width: 700px;
+  background: linear-gradient(160deg, #12151f, #090b11);
+  border: 1px solid rgba(239, 68, 68, 0.45);
+  border-radius: 20px;
+  padding: 1.85rem;
+  text-align: center;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.85);
+}
+
+.overlay-eyebrow {
+  font-size: 0.74rem;
+  letter-spacing: 0.15em;
+  color: #38bdf8;
+  font-weight: 800;
+  margin-bottom: 0.4rem;
+}
+
+.overlay-card h1 {
+  font-size: 2.2rem;
+  letter-spacing: 0.04em;
+  margin-bottom: 0.65rem;
+  background: linear-gradient(90deg, #fff, #ef4444, #38bdf8);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.overlay-card p {
+  color: #cbd5e1;
+  font-size: 0.92rem;
+  line-height: 1.55;
+  margin-bottom: 1.15rem;
+}
+
+.controls-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 0.48rem 1rem;
+  text-align: left;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 12px;
+  padding: 0.9rem;
+  font-size: 0.79rem;
+  color: #cbd5e1;
+  margin-bottom: 1.3rem;
+}
+
+.start-btn {
+  background: linear-gradient(135deg, #ef4444, #b91c1c);
+  color: #fff;
+  border: none;
+  padding: 0.85rem 1.85rem;
+  border-radius: 999px;
+  font-size: 0.95rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  box-shadow: 0 10px 28px rgba(239, 68, 68, 0.45);
+}

@@ -3,7 +3,8 @@
 3D Third-Person Shooter in **Godot 4.8** mit **Jolt Physics**, SSR/SSAO/SSIL/SDFGI, zerstörbaren Marmorsäulen (16 × 20 × 5-%-Klumpen), artikulierten Active-Ragdolls, 5-Teile-Dismemberment, Half-Life: Alyx Squad-KI, Sniper Headshot Bullet-Cam, Nailgun Wall-Pinning und 10 Deep-House/Techno-Tracks.
 
 ## Download & Spielen (ohne Godot)
-- Auf GitHub unter **Releases** → **`Schwarz-Windows.zip`** herunterladen, entpacken und **`Schwarz.exe`** starten (kein Godot nötig!).
+- **Windows (.exe):** Auf GitHub unter **Releases** → **`Schwarz-Windows.zip`** herunterladen, entpacken und **`Schwarz.exe`** starten (kein Godot nötig!).
+- **Browser (Three.js v2 Prototyp):** Liegt unter [`web/`](web/index.html) und wird über `.github/workflows/pages.yml` für GitHub Pages bereitgestellt *(früherer Browser-Prototyp ohne `Soldier.glb`, Schloss-Map, Red Robots und die 22-Waffen-Erweiterungen der Godot-Version)*.
 - Neue Releases werden automatisch per GitHub Actions (`.github/workflows/release.yml`) gebaut, sobald ein Tag wie `v1.0.0` gepusht wird.
 
 ## Start (für Entwickler mit Godot 4.8+)

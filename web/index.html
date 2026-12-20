@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BLACKLIGHT NOIR 3D v2 — Prototype × Max Payne</title>
+  <link rel="stylesheet" href="style.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.164.1/build/three.module.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div class="game-shell">
+    <!-- Top Noir HUD -->
+    <header class="hud-top">
+      <div class="hud-brand">
+        <span class="badge-proto">PROTOTYPE</span>
+        <span class="brand-x">×</span>
+        <span class="badge-payne">MAX PAYNE</span>
+        <span class="badge-3d">v2 TPS</span>
+      </div>
+
+      <div class="hud-bars">
+        <div class="bar-group">
+          <div class="bar-label"><span>❤️ HP</span><span id="hpText">100 / 100</span></div>
+          <div class="bar-track"><div class="bar-fill hp-fill" id="hpBar"></div></div>
+        </div>
+
+        <div class="bar-group">
+          <div class="bar-label"><span>⏱️ BULLET TIME</span><span id="btText">100%</span></div>
+          <div class="bar-track"><div class="bar-fill bt-fill" id="btBar"></div></div>
+        </div>
+
+        <div class="bar-group">
+          <div class="bar-label"><span>🧬 BIOMASSE</span><span id="bioText">0%</span></div>
+          <div class="bar-track"><div class="bar-fill bio-fill" id="bioBar"></div></div>
+        </div>
+      </div>
+
+      <div class="hud-stats">
+        <div class="stat-pill">🔫 <span id="ammoText">24 / 24</span> <small>(R)</small></div>
+        <div class="stat-pill">🚀 <span id="rocketsCount">5</span> <small>(4)</small></div>
+        <div class="stat-pill">💣 <span id="grenadesCount">5</span> <small>(G)</small></div>
+        <div class="stat-pill">💊 <span id="painkillersCount">2</span> <small>(H)</small></div>
+        <div class="stat-pill">🌊 W<span id="waveText">1</span></div>
+        <div class="stat-pill">💀 <span id="scoreText">0</span></div>
+      </div>
+    </header>
+
+    <!-- 3D Viewport Stage -->
+    <main class="canvas-stage" id="stageContainer">
+      <div id="threeRoot">
+        <!-- Exact centered TPS crosshair -->
+        <div class="crosshair" id="crosshair">
+          <div class="ch-dot"></div>
+        </div>
+
+        <!-- Live Minimap / Radar -->
+        <div class="radar-box">
+          <canvas id="radarCanvas" width="128" height="128"></canvas>
+          <span class="radar-label">LOBBY RADAR</span>
+        </div>
+
+        <!-- Combo / Style Rating Badge -->
+        <div class="combo-box" id="comboBox">
+          <div class="combo-rank" id="comboRank">D</div>
+          <div class="combo-meta"><span id="comboCount">0</span>× COMBO</div>
+        </div>
+      </div>
+
+      <div class="bt-vignette" id="btVignette"></div>
+      <div class="hit-vignette" id="hitVignette"></div>
+      <div class="action-banner" id="actionBanner"></div>
+
+      <!-- Bottom Weapon & Ability Dock -->
+      <div class="ability-dock">
+        <button class="morph-btn active" data-weapon="pistols">
+          <span class="key-cap">1</span> 🔫 Dual Pistols
+        </button>
+        <button class="morph-btn" data-weapon="claws">
+          <span class="key-cap">2</span> 🩸 Bio-Claws
+        </button>
+        <button class="morph-btn" data-weapon="hammer">
+          <span class="key-cap">3</span> 🪨 Hammerfists
+        </button>
+        <button class="morph-btn" data-weapon="rocket">
+          <span class="key-cap">4</span> 🚀 Rocket Launcher
+        </button>
+        <div class="dock-sep"></div>
+        <div class="hint-chip"><span class="key-cap">G</span> 💣 Granate</div>
+        <div class="hint-chip"><span class="key-cap">WASD</span> Laufen</div>
+        <div class="hint-chip"><span class="key-cap">Space ×2</span> Double Jump &amp; Wallrun</div>
+        <div class="hint-chip"><span class="key-cap">Shift / RMB</span> Bullet Time</div>
+        <div class="hint-chip"><span class="key-cap">E</span> Shootdodge</div>
+        <div class="hint-chip"><span class="key-cap">R</span> Reload</div>
+        <div class="hint-chip"><span class="key-cap">C</span> Consume</div>
+        <div class="hint-chip"><span class="key-cap">X</span> Devastator</div>
+        <div class="hint-chip"><span class="key-cap">ESC</span> Menü</div>
+      </div>
+
+      <!-- Start / Game Over Overlay -->
+      <div class="overlay active" id="gameOverlay">
+        <div class="overlay-card">
+          <div class="overlay-eyebrow">3D THIRD-PERSON SHOOTER v2 · MATRIX LOBBY</div>
+          <h1 id="overlayTitle">BLACKLIGHT NOIR 3D</h1>
+          <p id="overlayDesc">
+            Vollständig animierte 3D-Körper, <strong>Gegner-Umgebungskollision &amp; Sichtlinien-KI</strong>, Matrix-Marmorhalle, Dual-Berettas mit Schlieren, <strong>Headshots (2,5×)</strong>, <strong>3D-Wallrunning</strong> &amp; Live-Radar.
+          </p>
+          <div class="controls-grid">
+            <div><strong>Maus (Pointer Lock)</strong> · 3D Umsehen &amp; Zielen</div>
+            <div><strong>W / A / S / D</strong> · Laufen in Blickrichtung</div>
+            <div><strong>Leertaste (×2)</strong> · Jump &amp; Double Jump</div>
+            <div><strong>Wand + Leertaste</strong> · 3D Wallrun &amp; Wall-Kick</div>
+            <div><strong>Linksklick / R</strong> · Schießen / Nachladen</div>
+            <div><strong>Shift / Rechtsklick</strong> · Bullet Time (Zeitlupe)</div>
+            <div><strong>E</strong> · Shootdodge (Hechtsprung)</div>
+            <div><strong>1/2/3 · C · X · H · ESC</strong> · Morph / Consume / Devastator / Heal / Menü</div>
+          </div>
+          <button class="start-btn" id="startBtn">▶ 3D EINSATZ STARTEN (MAUS FOKUSSIEREN)</button>
+        </div>
+      </div>
+
+      <!-- ESC Pause Menu Overlay -->
+      <div class="overlay" id="pauseMenu">
+        <div class="overlay-card" style="max-width: 540px;">
+          <div class="overlay-eyebrow">PAUSE · MATRIX LOBBY v2</div>
+          <h1 style="font-size: 2rem;">MENÜ</h1>
+          <div class="controls-grid" style="grid-template-columns: repeat(4, 1fr); text-align: center; margin-bottom: 1rem;">
+            <div><strong id="pauseWave">Welle 1</strong><br /><small>Fortschritt</small></div>
+            <div><strong id="pauseScore">0</strong><br /><small>Punkte</small></div>
+            <div><strong id="pauseHeadshots">0</strong><br /><small>Headshots</small></div>
+            <div><strong id="pauseHp">100 HP</strong><br /><small>Leben</small></div>
+          </div>
+          <div class="controls-grid" style="font-size: 0.78rem;">
+            <div><strong>WASD</strong> · Bewegen</div>
+            <div><strong>Space ×2</strong> · Double Jump / Wallrun</div>
+            <div><strong>Shift / RMB</strong> · Bullet Time</div>
+            <div><strong>E / R</strong> · Shootdodge / Reload</div>
+            <div><strong>1 / 2 / 3</strong> · Pistols / Claws / Hammer</div>
+            <div><strong>C / X / H</strong> · Consume / Devastator / Heal</div>
+          </div>
+          <div style="display:flex; gap:0.75rem; justify-content:center; flex-wrap:wrap;">
+            <button class="start-btn" id="resumeBtn">▶ WEITERSPIELEN</button>
+            <button class="morph-btn" id="restartFromMenuBtn" style="padding:0.88rem 1.4rem; border-radius:999px; font-size:0.9rem;">🔄 NEUSTART</button>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script type="module" src="game.js"></script>
+</body>
+</html>
