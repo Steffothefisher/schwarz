@@ -34,6 +34,7 @@ var sniper_scope_ctrl: Control = null
 var radar_ctrl: RadarControl
 var pause_stats_lbl: Label
 var weapon_buttons: Dictionary = {}
+var active_weapon_lbl: Label = null
 
 var start_overlay: PanelContainer
 var pause_overlay: PanelContainer
@@ -219,12 +220,12 @@ func _draw() -> void:
 	top.offset_right = -14
 	top.offset_bottom = 66
 	var top_style := StyleBoxFlat.new()
-	top_style.bg_color = Color(0.05, 0.06, 0.09, 0.86)
-	top_style.corner_radius_top_left = 10
-	top_style.corner_radius_top_right = 10
-	top_style.corner_radius_bottom_left = 10
-	top_style.corner_radius_bottom_right = 10
-	top_style.border_color = Color(1, 1, 1, 0.14)
+	top_style.bg_color = Color(0.06, 0.07, 0.08, 0.56)
+	top_style.corner_radius_top_left = 8
+	top_style.corner_radius_top_right = 8
+	top_style.corner_radius_bottom_left = 8
+	top_style.corner_radius_bottom_right = 8
+	top_style.border_color = Color(1, 1, 1, 0.08)
 	top_style.set_border_width_all(1)
 	top.add_theme_stylebox_override("panel", top_style)
 	add_child(top)
@@ -251,6 +252,37 @@ func _draw() -> void:
 	wave_lbl = _make_stat(hbox, "W1")
 	score_lbl = _make_stat(hbox, "0 PTS")
 
+	# Concept-art centered "FOCUS // BULLET TIME" segmented bar above bottom dock!
+	var focus_box := VBoxContainer.new()
+	focus_box.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	focus_box.offset_left = -130
+	focus_box.offset_right = 130
+	focus_box.offset_top = -98
+	focus_box.offset_bottom = -62
+	focus_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(focus_box)
+	var focus_bar := ProgressBar.new()
+	focus_bar.show_percentage = false
+	focus_bar.custom_minimum_size = Vector2(240, 6)
+	focus_bar.value = 100
+	var fbg := StyleBoxFlat.new()
+	fbg.bg_color = Color(0.08, 0.09, 0.10, 0.52)
+	fbg.set_corner_radius_all(3)
+	focus_bar.add_theme_stylebox_override("background", fbg)
+	var ffill := StyleBoxFlat.new()
+	ffill.bg_color = Color(0.32, 0.72, 0.60, 0.66)
+	ffill.set_corner_radius_all(3)
+	focus_bar.add_theme_stylebox_override("fill", ffill)
+	focus_box.add_child(focus_bar)
+	var flbl := Label.new()
+	flbl.text = "FOCUS // BULLET TIME"
+	flbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	flbl.add_theme_font_size_override("font_size", 10)
+	flbl.add_theme_color_override("font_color", Color(0.76, 0.82, 0.80, 0.70))
+	focus_box.add_child(flbl)
+	bt_bar = focus_bar
+	bt_lbl = flbl
+
 	# Action Banner (top center)
 	banner_lbl = Label.new()
 	banner_lbl.set_anchors_preset(Control.PRESET_CENTER_TOP)
@@ -274,14 +306,25 @@ func _draw() -> void:
 	combo_lbl.text = ""
 	add_child(combo_lbl)
 
-	# Bottom Weapon Dock
+	# Bottom Weapon Dock (subtle semi-transparent dark gray)
+	var dock_panel := PanelContainer.new()
+	dock_panel.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	dock_panel.offset_left = 14
+	dock_panel.offset_right = -14
+	dock_panel.offset_top = -48
+	dock_panel.offset_bottom = -10
+	var dock_style := StyleBoxFlat.new()
+	dock_style.bg_color = Color(0.06, 0.07, 0.08, 0.52)
+	dock_style.border_color = Color(1, 1, 1, 0.07)
+	dock_style.set_border_width_all(1)
+	dock_style.set_corner_radius_all(6)
+	dock_panel.add_theme_stylebox_override("panel", dock_style)
+	add_child(dock_panel)
+
 	var dock := HBoxContainer.new()
-	dock.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
-	dock.offset_top = -54
-	dock.offset_bottom = -12
 	dock.alignment = BoxContainer.ALIGNMENT_CENTER
-	dock.add_theme_constant_override("separation", 10)
-	add_child(dock)
+	dock.add_theme_constant_override("separation", 8)
+	dock_panel.add_child(dock)
 	for entry in [
 		["pistols", "[1] Dual Pistols"],
 		["mg", "[2] MG"],
@@ -294,13 +337,20 @@ func _draw() -> void:
 	]:
 		var btn := Label.new()
 		btn.text = "  " + entry[1] + "  "
-		btn.add_theme_font_size_override("font_size", 13)
+		btn.add_theme_font_size_override("font_size", 12)
+		btn.add_theme_color_override("font_color", Color(0.68, 0.72, 0.74, 0.62))
 		dock.add_child(btn)
 		weapon_buttons[entry[0]] = btn
 
+	active_weapon_lbl = Label.new()
+	active_weapon_lbl.text = "[1/22] DUAL PISTOLS"
+	active_weapon_lbl.add_theme_color_override("font_color", Color(0.86, 0.82, 0.68, 0.86))
+	active_weapon_lbl.add_theme_font_size_override("font_size", 13)
+	dock.add_child(active_weapon_lbl)
+
 	var hint := Label.new()
-	hint.text = "  |  Strg Zipline  |  Space x2 Wallrun  |  F Gun-Fu  |  MMB Granate  |  P BT  |  O Auto  |  N Track  |  B Bodycam  |  ESC"
-	hint.add_theme_color_override("font_color", Color(0.75, 0.8, 0.88))
+	hint.text = "  |  Mausrad / 1–0: 22 Waffen  |  Strg Zipline  |  Space x2 Wallrun  |  MMB Granate  |  P BT  |  O Auto  |  B Bodycam  |  ESC"
+	hint.add_theme_color_override("font_color", Color(0.66, 0.70, 0.74, 0.58))
 	hint.add_theme_font_size_override("font_size", 11)
 	dock.add_child(hint)
 
@@ -339,20 +389,21 @@ func _make_bar(parent: Control, col: Color, label_text: String) -> ProgressBar:
 	var l := Label.new()
 	l.text = label_text
 	l.add_theme_font_size_override("font_size", 10)
-	l.add_theme_color_override("font_color", Color(0.8, 0.85, 0.9))
+	l.add_theme_color_override("font_color", Color(0.76, 0.80, 0.82, 0.78))
 	if label_text == "BULLET TIME":
 		bt_lbl = l
 	vb.add_child(l)
 	var pb := ProgressBar.new()
 	pb.show_percentage = false
-	pb.custom_minimum_size = Vector2(120, 10)
+	pb.custom_minimum_size = Vector2(120, 8)
 	pb.value = 100
+	var bg := StyleBoxFlat.new()
+	bg.bg_color = Color(0.08, 0.09, 0.10, 0.55)
+	bg.set_corner_radius_all(3)
+	pb.add_theme_stylebox_override("background", bg)
 	var fill := StyleBoxFlat.new()
-	fill.bg_color = col
-	fill.corner_radius_top_left = 4
-	fill.corner_radius_top_right = 4
-	fill.corner_radius_bottom_left = 4
-	fill.corner_radius_bottom_right = 4
+	fill.bg_color = Color(col.r, col.g, col.b, 0.65)
+	fill.set_corner_radius_all(3)
 	pb.add_theme_stylebox_override("fill", fill)
 	vb.add_child(pb)
 	parent.add_child(vb)
@@ -530,7 +581,11 @@ func _make_overlay(title: String, desc: String, btn_text: String, cb: Callable, 
 func set_active_weapon(w: String) -> void:
 	for k in weapon_buttons.keys():
 		var lbl: Label = weapon_buttons[k]
-		lbl.add_theme_color_override("font_color", Color(0.98, 0.32, 0.32) if k == w else Color(0.75, 0.8, 0.86))
+		lbl.add_theme_color_override("font_color", Color(0.92, 0.44, 0.38, 0.92) if k == w else Color(0.68, 0.72, 0.74, 0.60))
+	if active_weapon_lbl != null and main_ref != null and main_ref.player != null:
+		var idx: int = main_ref.player.WEAPON_ORDER.find(w)
+		var label_txt: String = str(main_ref.player.WEAPON_LABELS.get(w, w.to_upper()))
+		active_weapon_lbl.text = "  [%d/%d] %s  " % [idx + 1, main_ref.player.WEAPON_ORDER.size(), label_txt]
 
 func toggle_bodycam() -> bool:
 	bodycam_enabled = not bodycam_enabled
@@ -577,10 +632,10 @@ func _process(delta: float) -> void:
 			banner_lbl.modulate.a = 0.0
 	if hit_timer > 0.0:
 		hit_timer -= raw_dt
-		hit_vig.color.a = clampf(hit_timer * 1.8, 0.0, 0.42)
+		hit_vig.color.a = clampf(hit_timer * 1.6, 0.0, 0.36)
 	elif main_ref != null and main_ref.player != null and main_ref.player.hp <= 35.0:
-		# Schwarz low-HP heartbeat adrenaline pulse!
-		hit_vig.color.a = 0.12 + maxf(0.0, sin(Time.get_ticks_msec() * 0.008)) * 0.16
+		# Subtle low-HP heartbeat pulse
+		hit_vig.color.a = 0.08 + maxf(0.0, sin(Time.get_ticks_msec() * 0.008)) * 0.12
 	else:
 		hit_vig.color.a = 0.0
 
@@ -609,12 +664,12 @@ func _process(delta: float) -> void:
 			tk.visible = not show_scope
 		if crosshair_dot != null:
 			crosshair_dot.visible = not show_scope
-	bt_vig.color.a = lerpf(bt_vig.color.a, 0.24 if p.bt_active else 0.0, 0.14)
+	bt_vig.color.a = lerpf(bt_vig.color.a, 0.18 if p.bt_active else 0.0, 0.14)
 	hp_bar.value = (p.hp / p.max_hp) * 100.0
 	bt_bar.value = (p.bullet_time / p.max_bullet_time) * 100.0
 	if bt_lbl != null:
-		bt_lbl.text = "BULLET TIME ∞ [P]" if p.infinite_bt else "BULLET TIME"
-		bt_lbl.add_theme_color_override("font_color", Color(0.22, 0.92, 1.0) if p.infinite_bt else Color(0.8, 0.85, 0.9))
+		bt_lbl.text = "BULLET TIME ∞ [P]" if p.infinite_bt else "FOCUS // BULLET TIME"
+		bt_lbl.add_theme_color_override("font_color", Color(0.42, 0.82, 0.88, 0.85) if p.infinite_bt else Color(0.76, 0.82, 0.80, 0.70))
 	bio_bar.value = p.biomass
 	if p.infinite_fire:
 		ammo_lbl.text = "AMMO ∞ [O]"

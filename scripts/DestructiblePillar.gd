@@ -42,8 +42,13 @@ func setup(pos: Vector3, sz: Vector3, p_col_mat: StandardMaterial3D, p_main: Nod
 	cbm.size = Vector3(sz.x * 0.62, sz.y * 0.98, sz.z * 0.62)
 	core_mesh.mesh = cbm
 	core_mat = StandardMaterial3D.new()
-	core_mat.albedo_color = Color(0.14, 0.15, 0.16)
-	core_mat.roughness = 0.92
+	core_mat.albedo_texture = load("res://assets/textures/Concrete034/Concrete034_2K-JPG_Color.jpg")
+	core_mat.albedo_color = Color(0.28, 0.29, 0.3)
+	core_mat.normal_enabled = true
+	core_mat.normal_texture = load("res://assets/textures/Concrete034/Concrete034_2K-JPG_NormalGL.jpg")
+	core_mat.normal_scale = 0.95
+	core_mat.roughness_texture = load("res://assets/textures/Concrete034/Concrete034_2K-JPG_Roughness.jpg")
+	core_mat.roughness = 0.88
 	core_mesh.material_override = core_mat
 	core_mesh.visible = false
 	add_child(core_mesh)
@@ -151,6 +156,9 @@ func take_wall_damage(amount: float, hit_pos: Vector3, hit_norm: Vector3) -> voi
 		core_mesh.visible = true
 		if rebar_group != null:
 			rebar_group.visible = true
+			# Bend exposed steel rebar rods slightly away from the bullet/explosion impact!
+			rebar_group.rotation.x = clampf(rebar_group.rotation.x + hit_norm.z * 0.08, -0.28, 0.28)
+			rebar_group.rotation.z = clampf(rebar_group.rotation.z - hit_norm.x * 0.08, -0.28, 0.28)
 		if main_ref != null:
 			main_ref.register_destruction(0.6)
 			main_ref.spawn_physics_debris(to_global(target["local_pos"]), hit_norm, 5, true)
@@ -192,5 +200,6 @@ func reset() -> void:
 		core_mesh.visible = false
 	if rebar_group != null:
 		rebar_group.visible = false
+		rebar_group.rotation = Vector3.ZERO
 	if stump_mesh != null:
 		stump_mesh.visible = false

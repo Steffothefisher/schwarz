@@ -3,7 +3,11 @@ class_name Projectile
 
 ## Handles Schwarz Bullets (tracer + expanding air-ripple rings), Rockets, and Bouncing Grenades.
 
-var kind: String = "bullet" # "bullet", "rocket", "grenade", "knife", "boomerang", "molotov", "nail"
+var kind: String = "bullet" # bullet, rocket, grenade, knife, boomerang, molotov, nail, saw, sticky, shuriken, flame, arrow, explosive_bolt
+var bounces_left: int = 3
+var stuck_target: Node3D = null
+var stuck_offset: Vector3 = Vector3.ZERO
+var stuck_fuse: float = 1.25
 var gravity_drop: float = 9.8
 var pierce_walls: bool = false
 var from_player: bool = true
@@ -48,6 +52,27 @@ func setup(p_kind: String, p_origin: Vector3, p_vel: Vector3, p_from_player: boo
 	elif kind == "nail":
 		life = 2.8
 		_build_nail_visual()
+	elif kind == "saw":
+		life = 3.5
+		bounces_left = 3
+		_build_saw_visual()
+	elif kind == "sticky":
+		life = 5.0
+		stuck_fuse = 1.25
+		_build_sticky_visual()
+	elif kind == "shuriken":
+		life = 2.4
+		_build_shuriken_visual()
+	elif kind == "flame":
+		life = 0.52
+		_build_flame_visual()
+	elif kind == "arrow":
+		life = 3.2
+		_build_arrow_visual()
+	elif kind == "explosive_bolt":
+		life = 4.0
+		stuck_fuse = 0.35
+		_build_explosive_bolt_visual()
 
 	if velocity.length_squared() > 0.01 and kind != "grenade":
 		look_at(global_position + velocity.normalized(), Vector3.UP)
@@ -85,20 +110,33 @@ func _build_bullet_visual() -> void:
 	streak.material_override = smat
 	add_child(streak)
 
-	# Outer translucent air-distortion wake cone (20% scale)
+	# Outer air-distortion wake cone with real Refraction Shader (Phase 3.3!)
 	var wake := MeshInstance3D.new()
 	var wcyl := CylinderMesh.new()
-	wcyl.top_radius = 0.006
-	wcyl.bottom_radius = 0.018
-	wcyl.height = 0.48 if from_player else 0.38
+	wcyl.top_radius = 0.012
+	wcyl.bottom_radius = 0.045
+	wcyl.height = 0.72 if from_player else 0.58
 	wake.mesh = wcyl
 	wake.rotation_degrees = Vector3(90, 0, 0)
 	wake.position = Vector3(0, 0, wcyl.height * 0.52)
-	var wmat := StandardMaterial3D.new()
-	wmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	wmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	wmat.albedo_color = Color(0.7, 0.92, 1.0, 0.045) if from_player else Color(1.0, 0.65, 0.72, 0.045)
-	wmat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var wshader := Shader.new()
+	wshader.code = """
+shader_type spatial;
+render_mode unshaded, cull_disabled, depth_draw_never;
+uniform sampler2D SCREEN_TEX : hint_screen_texture, filter_linear_mipmap;
+uniform float strength = 0.016;
+void fragment() {
+	float fade = smoothstep(0.0, 0.35, UV.y) * (1.0 - smoothstep(0.55, 1.0, UV.y));
+	float ripple = sin(UV.y * 28.0 - TIME * 18.0) * 0.5 + 0.5;
+	vec2 offset = vec2((UV.x - 0.5) * ripple, ripple * 0.35) * strength * fade;
+	vec3 refr = texture(SCREEN_TEX, SCREEN_UV + offset).rgb;
+	vec3 tint = vec3(0.82, 0.96, 0.92);
+	ALBEDO = mix(refr, tint, 0.14 * fade);
+	ALPHA = fade * 0.42;
+}
+"""
+	var wmat := ShaderMaterial.new()
+	wmat.shader = wshader
 	wake.material_override = wmat
 	add_child(wake)
 
@@ -198,6 +236,123 @@ func _build_molotov_visual() -> void:
 	fl.omni_range = 6.0
 	add_child(fl)
 
+func _build_saw_visual() -> void:
+	visual_mesh = MeshInstance3D.new()
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = 0.42
+	cyl.bottom_radius = 0.42
+	cyl.height = 0.06
+	visual_mesh.mesh = cyl
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.86, 0.9, 0.96)
+	mat.metallic = 0.95
+	mat.roughness = 0.14
+	mat.emission_enabled = true
+	mat.emission = Color(0.98, 0.32, 0.18)
+	mat.emission_energy_multiplier = 1.1
+	visual_mesh.material_override = mat
+	add_child(visual_mesh)
+
+func _build_sticky_visual() -> void:
+	visual_mesh = MeshInstance3D.new()
+	var sph := SphereMesh.new()
+	sph.radius = 0.16
+	sph.height = 0.32
+	visual_mesh.mesh = sph
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.15, 0.18, 0.22)
+	mat.metallic = 0.8
+	mat.emission_enabled = true
+	mat.emission = Color(0.22, 0.95, 0.45)
+	mat.emission_energy_multiplier = 2.6
+	visual_mesh.material_override = mat
+	add_child(visual_mesh)
+
+func _build_shuriken_visual() -> void:
+	visual_mesh = MeshInstance3D.new()
+	var b1 := BoxMesh.new()
+	b1.size = Vector3(0.46, 0.03, 0.1)
+	visual_mesh.mesh = b1
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.85, 0.9, 0.96)
+	mat.metallic = 0.96
+	mat.roughness = 0.12
+	visual_mesh.material_override = mat
+	add_child(visual_mesh)
+	var cross := MeshInstance3D.new()
+	var b2 := BoxMesh.new()
+	b2.size = Vector3(0.1, 0.03, 0.46)
+	cross.mesh = b2
+	cross.material_override = mat
+	visual_mesh.add_child(cross)
+
+func _build_flame_visual() -> void:
+	visual_mesh = MeshInstance3D.new()
+	var sph := SphereMesh.new()
+	sph.radius = 0.24
+	sph.height = 0.48
+	visual_mesh.mesh = sph
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	mat.albedo_color = Color(1.0, 0.46, 0.08, 0.72)
+	visual_mesh.material_override = mat
+	add_child(visual_mesh)
+
+func _build_arrow_visual() -> void:
+	visual_mesh = MeshInstance3D.new()
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = 0.012
+	cyl.bottom_radius = 0.012
+	cyl.height = 1.05
+	visual_mesh.mesh = cyl
+	visual_mesh.rotation_degrees = Vector3(90, 0, 0)
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.55, 0.36, 0.18)
+	mat.roughness = 0.65
+	visual_mesh.material_override = mat
+	add_child(visual_mesh)
+	var tip := MeshInstance3D.new()
+	var tcyl := CylinderMesh.new()
+	tcyl.top_radius = 0.0
+	tcyl.bottom_radius = 0.032
+	tcyl.height = 0.16
+	tip.mesh = tcyl
+	tip.position = Vector3(0, 0.56, 0)
+	var tmat := StandardMaterial3D.new()
+	tmat.albedo_color = Color(0.85, 0.9, 0.96)
+	tmat.metallic = 0.95
+	tip.material_override = tmat
+	visual_mesh.add_child(tip)
+
+func _build_explosive_bolt_visual() -> void:
+	visual_mesh = MeshInstance3D.new()
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = 0.016
+	cyl.bottom_radius = 0.016
+	cyl.height = 0.85
+	visual_mesh.mesh = cyl
+	visual_mesh.rotation_degrees = Vector3(90, 0, 0)
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.22, 0.24, 0.28)
+	mat.metallic = 0.88
+	visual_mesh.material_override = mat
+	add_child(visual_mesh)
+	var warhead := MeshInstance3D.new()
+	var sph := SphereMesh.new()
+	sph.radius = 0.065
+	sph.height = 0.13
+	warhead.mesh = sph
+	warhead.position = Vector3(0, 0.44, 0)
+	var wmat := StandardMaterial3D.new()
+	wmat.albedo_color = Color(1.0, 0.18, 0.12)
+	wmat.emission_enabled = true
+	wmat.emission = Color(1.0, 0.28, 0.08)
+	wmat.emission_energy_multiplier = 3.2
+	warhead.material_override = wmat
+	visual_mesh.add_child(warhead)
+
 func _build_nail_visual() -> void:
 	visual_mesh = MeshInstance3D.new()
 	var cyl := CylinderMesh.new()
@@ -226,6 +381,35 @@ func _physics_process(delta: float) -> void:
 		velocity.y -= gravity_drop * gscale * delta # Per-weapon ballistic bullet drop!
 	elif kind == "nail":
 		velocity.y -= 0.275 * gscale * delta # +50% precision laser steel nail!
+	elif kind == "saw":
+		rotate_y(32.0 * delta)
+	elif kind == "shuriken":
+		velocity.y -= 2.2 * gscale * delta
+		rotate_y(28.0 * delta)
+	elif kind == "flame":
+		scale += Vector3.ONE * (delta * 2.8)
+		velocity = velocity.lerp(Vector3(0, 1.2, 0), delta * 3.0)
+	elif kind == "arrow":
+		velocity.y -= 3.2 * gscale * delta
+	elif kind == "explosive_bolt":
+		if stuck_target != null:
+			stuck_fuse -= delta
+			if is_instance_valid(stuck_target):
+				global_position = stuck_target.global_position + stuck_offset
+			if stuck_fuse <= 0.0:
+				_explode(9.5, 230.0, "EXPLOSIONSPFEIL!")
+			return
+		velocity.y -= 1.6 * gscale * delta
+	elif kind == "sticky":
+		if stuck_target != null:
+			stuck_fuse -= delta
+			if is_instance_valid(stuck_target):
+				global_position = stuck_target.global_position + stuck_offset
+			if stuck_fuse <= 0.0:
+				_explode(8.8, 210.0, "STICKY BOOM!")
+			return
+		velocity.y -= 16.0 * gscale * delta
+		rotate_x(10.0 * delta)
 	elif kind == "rocket":
 		velocity.y -= 0.7 * gscale * delta # +50% precision rocket arc
 	elif kind == "knife":
@@ -259,7 +443,7 @@ func _physics_process(delta: float) -> void:
 			return
 	elif life <= 0.0:
 		if kind == "rocket":
-			_explode(10.5, 220.0, "ROCKET BOOM!")
+			_explode(5.0, 220.0, "ROCKET BOOM!")
 		else:
 			queue_free()
 		return
@@ -280,6 +464,28 @@ func _physics_process(delta: float) -> void:
 			else:
 				main_ref.spawn_ripple(global_position - dir * 0.35, dir, col, 0.22, 0.04, 0.068)
 
+	# Dual Swords Automatic Projectile Deflect & Reflect (Jedi / Ghostrunner style!)
+	if kind == "bullet" and not from_player and main_ref.player != null and main_ref.player.weapon == "dualswords":
+		var p_center: Vector3 = main_ref.player.global_position + Vector3(0, 1.25, 0)
+		if global_position.distance_to(p_center) < 4.2:
+			from_player = true
+			damage = 62.0
+			# Deflect straight toward the player's crosshair aim point!
+			var reflect_dir := -velocity.normalized()
+			if main_ref.player.has_method("_get_aim_point"):
+				var aim_pt: Vector3 = main_ref.player._get_aim_point()
+				var to_aim: Vector3 = aim_pt - global_position
+				if to_aim.length_squared() > 0.01:
+					reflect_dir = to_aim.normalized()
+			velocity = reflect_dir * 78.0
+			life = 2.4
+			dodge_awarded = true
+			main_ref.play_sfx("ricochet")
+			main_ref.spawn_shockwave(global_position, Color(0.28, 1.0, 0.78), 1.8)
+			main_ref.show_banner("PARIERT! → RETOUR", Color(0.28, 1.0, 0.78))
+			global_position = global_position + reflect_dir * 0.5
+			return
+
 	# Dodge-Time (Feature #4): Reward near-misses from enemy bullets with Focus/Bullet-Time!
 	if kind == "bullet" and not from_player and not dodge_awarded and main_ref.player != null:
 		var pd := global_position.distance_to(main_ref.player.global_position + Vector3(0, 1.2, 0))
@@ -299,9 +505,9 @@ func _physics_process(delta: float) -> void:
 	# Raycast segment check to prevent tunneling at high speed
 	var space := get_world_3d().direct_space_state
 	var q := PhysicsRayQueryParameters3D.create(global_position, next_pos)
-	q.collision_mask = 1 | 2 | 4 # World (1) | Player (2) | Enemy (4)
+	q.collision_mask = 1 | 2 | 4 | 8 # World (1) | Player (2) | Enemy (4) | Ragdolls (8)
 	if from_player:
-		q.collision_mask = 1 | 4
+		q.collision_mask = 1 | 4 | 8
 	else:
 		q.collision_mask = 1 | 2
 
@@ -364,21 +570,96 @@ func _physics_process(delta: float) -> void:
 				collider.take_damage(damage * (2.5 if is_hs else 1.0), is_hs, hit_pos, velocity.normalized())
 			else:
 				main_ref.spawn_wall_impact(hit_pos, hit_norm)
+				if pierce_walls:
+					# Nailgun wallbang: punches straight through walls & pillars!
+					global_position = hit_pos + velocity.normalized() * 0.45
+					return
 				main_ref.play_sfx("ricochet")
 			queue_free()
 			return
+		elif kind == "saw":
+			if collider != null and collider.has_method("take_damage"):
+				collider.take_damage(damage, false, hit_pos, velocity.normalized())
+				global_position = hit_pos + velocity.normalized() * 0.55
+				return
+			else:
+				main_ref.spawn_wall_impact(hit_pos, hit_norm)
+				main_ref.play_sfx("ricochet")
+				if bounces_left > 0:
+					bounces_left -= 1
+					velocity = velocity.bounce(hit_norm)
+					global_position = hit_pos + hit_norm * 0.35
+					return
+				queue_free()
+				return
+		elif kind == "sticky":
+			if collider is Node3D:
+				stuck_target = collider as Node3D
+				stuck_offset = hit_pos - stuck_target.global_position
+			else:
+				stuck_target = self
+				stuck_offset = Vector3.ZERO
+			global_position = hit_pos
+			velocity = Vector3.ZERO
+			main_ref.play_sfx("radio")
+			return
+		elif kind == "shuriken":
+			if collider != null and collider.has_method("take_damage"):
+				var is_hs := false
+				if collider.has_method("is_headshot_pos"):
+					is_hs = collider.is_headshot_pos(hit_pos)
+				collider.take_damage(damage * (2.5 if is_hs else 1.0), is_hs, hit_pos, velocity.normalized())
+			else:
+				main_ref.spawn_wall_impact(hit_pos, hit_norm)
+			queue_free()
+			return
+		elif kind == "flame":
+			if collider != null and collider.has_method("take_damage"):
+				collider.take_damage(damage, false, hit_pos, velocity.normalized())
+			elif randf() < 0.25:
+				main_ref.spawn_fire_pool(Vector3(hit_pos.x, maxf(0.05, hit_pos.y), hit_pos.z))
+			queue_free()
+			return
+		elif kind == "arrow":
+			if collider != null and collider.has_method("take_damage"):
+				var is_hs := false
+				if collider.has_method("is_headshot_pos"):
+					is_hs = collider.is_headshot_pos(hit_pos)
+				if "last_hit_kind" in collider:
+					collider.last_hit_kind = "nail" # Pins enemies cleanly to walls too!
+				collider.take_damage(damage * (2.8 if is_hs else 1.0), is_hs, hit_pos, velocity.normalized())
+			else:
+				main_ref.spawn_wall_impact(hit_pos, hit_norm)
+			queue_free()
+			return
+		elif kind == "explosive_bolt":
+			if collider is Node3D:
+				stuck_target = collider as Node3D
+				stuck_offset = hit_pos - stuck_target.global_position
+			else:
+				stuck_target = self
+				stuck_offset = Vector3.ZERO
+			global_position = hit_pos
+			velocity = Vector3.ZERO
+			main_ref.play_sfx("radio")
+			return
 		elif kind == "rocket":
 			global_position = hit_pos + hit_norm * 0.2
-			_explode(10.5, 220.0, "ROCKET BOOM!")
+			_explode(5.0, 220.0, "ROCKET BOOM!")
 			return
 		else:
-			# Bullet hit
+			# Bullet hit (also kicks dead ragdolls & severed limbs on layer 8!)
 			if collider != null and collider.has_method("take_damage"):
 				var is_headshot := false
 				if collider.has_method("is_headshot_pos"):
 					is_headshot = collider.is_headshot_pos(hit_pos)
 				var final_dmg := damage * (2.5 if is_headshot else 1.0)
 				collider.take_damage(final_dmg, is_headshot, hit_pos, velocity.normalized())
+			elif collider is RigidBody3D:
+				var rbb := collider as RigidBody3D
+				rbb.freeze = false
+				rbb.apply_impulse(velocity.normalized() * 8.5, (hit_pos - rbb.global_position).limit_length(1.0))
+				main_ref.spawn_blood_spray(hit_pos, false)
 			else:
 				# Hit Schwarz lobby marble column, light tube, or wall!
 				if collider != null and collider.has_method("take_wall_damage"):

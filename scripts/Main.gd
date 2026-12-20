@@ -23,6 +23,7 @@ var combo_timer: float = 0.0
 var wave_cooldown: float = 0.0
 var bt_blend: float = 0.0 # Smooth 0.0..1.0 Bullet Time transition
 var kill_cam_timer: float = 0.0
+var hit_stop_timer: float = 0.0
 var bullet_cam_active: bool = false
 var bullet_cam_phase: int = 0 # 0 = flying to head, 1 = impact hold
 var bullet_cam_t: float = 0.0
@@ -48,6 +49,11 @@ var rigid_debris: Array[RigidBody3D] = []
 var ragdolls: Array[RigidBody3D] = []
 var fire_pools: Array[Dictionary] = []
 var crater_tex: ImageTexture = null
+var marble_floor_phys: PhysicsMaterial = null
+var debris_phys: PhysicsMaterial = null
+var shell_casings: Array[RigidBody3D] = []
+var bowling_hits: Dictionary = {}
+var land_sharks: Array[Dictionary] = []
 
 var player: Player = null
 var hud: HUD = null
@@ -67,11 +73,12 @@ var floor_mat_pbr: StandardMaterial3D = null
 var wall_mat_pbr: StandardMaterial3D = null
 var col_mat_pbr: StandardMaterial3D = null
 var plinth_mat_pbr: StandardMaterial3D = null
-var soft_puff_tex: ImageTexture = null
+var concrete_mat_pbr: StandardMaterial3D = null
+var soft_puff_tex: Texture2D = null
 
 func _ready() -> void:
-	_setup_environment()
 	_build_textures()
+	_setup_environment()
 	level_root = Node3D.new()
 	add_child(level_root)
 	_build_schwarz_lobby()
@@ -99,38 +106,39 @@ func _setup_environment() -> void:
 	var we := WorldEnvironment.new()
 	var env := Environment.new()
 	env.background_mode = Environment.BG_COLOR
-	env.background_color = Color(0.024, 0.043, 0.035)
+	env.background_color = Color(0.01, 0.02, 0.015)
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.76, 0.94, 0.86)
-	env.ambient_light_energy = 0.98
+	env.ambient_light_color = Color(0.18, 0.25, 0.21)
+	env.ambient_light_energy = 0.32
 
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	env.tonemap_exposure = 1.15
 	env.glow_enabled = true
-	env.glow_intensity = 0.65
-	env.glow_bloom = 0.18
+	env.glow_intensity = 0.35
+	env.glow_bloom = 0.0
+	env.glow_hdr_threshold = 1.5
 	env.ssr_enabled = true
-	env.ssr_max_steps = 56
+	env.ssr_max_steps = 48
 	env.ssao_enabled = true
 	env.ssao_radius = 1.4
-	env.ssao_intensity = 1.6
-	env.ssil_enabled = true
-	env.ssil_radius = 4.5
-	env.ssil_intensity = 1.2
-	env.sdfgi_enabled = true
-	env.sdfgi_use_occlusion = true
+	env.ssao_intensity = 1.15
+	env.ssil_enabled = false # Disable noisy SSIL grain on floors & walls
+	env.sdfgi_enabled = false # Avoid speckled SDFGI noise; rely on crisp SpotLights + SSR
+	env.fog_enabled = false
 	env.volumetric_fog_enabled = false
 	env.volumetric_fog_density = 0.0
 	env.volumetric_fog_albedo = Color(0.75, 0.95, 0.85)
 	env.adjustment_enabled = true
-	env.adjustment_contrast = 1.08
-	env.adjustment_saturation = 0.94
+	env.adjustment_contrast = 1.13
+	env.adjustment_saturation = 0.86
+	env.adjustment_brightness = 1.02
 	we.environment = env
 	world_env = env
 	add_child(we)
 
 	var sun := DirectionalLight3D.new()
 	sun.light_color = Color(0.88, 1.0, 0.94)
-	sun.light_energy = 1.95
+	sun.light_energy = 0.0 # Closed Matrix lobby has no flat sunlight fill
 	sun.shadow_enabled = true
 	sun.shadow_blur = 1.6
 	sun.directional_shadow_blend_splits = true
@@ -159,67 +167,108 @@ func _setup_environment() -> void:
 	dmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	dmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	dmat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-	dmat.albedo_color = Color(0.75, 0.98, 0.88, 0.25)
+	dmat.albedo_texture = soft_puff_tex
+	dmat.albedo_color = Color(0.75, 0.92, 0.84, 0.24)
 	dq.material = dmat
 	dust.draw_pass_1 = dq
 	add_child(dust)
 
 func _build_textures() -> void:
-	# Real 2K CC0 PBR Marble & Tile Textures (Color + NormalGL + Roughness) from ambientCG
+	# Shared Jolt PhysicsMaterial presets (smooth marble floor vs heavy rubble bounce!)
+	marble_floor_phys = PhysicsMaterial.new()
+	marble_floor_phys.friction = 0.28
+	marble_floor_phys.bounce = 0.14
+	debris_phys = PhysicsMaterial.new()
+	debris_phys.friction = 0.52
+	debris_phys.bounce = 0.28
+
+	# Real 2K CC0 PBR Marble & Tile Textures (world-space triplanar + real roughness map!)
 	floor_mat_pbr = StandardMaterial3D.new()
 	floor_mat_pbr.albedo_texture = load("res://assets/textures/Tiles074/Tiles074_2K-JPG_Color.jpg")
-	floor_mat_pbr.albedo_color = Color(0.28, 0.36, 0.32) # Sleek dark Schwarz marble tint
+	floor_mat_pbr.albedo_color = Color(0.32, 0.40, 0.37)
 	floor_mat_pbr.normal_enabled = true
 	floor_mat_pbr.normal_texture = load("res://assets/textures/Tiles074/Tiles074_2K-JPG_NormalGL.jpg")
-	floor_mat_pbr.normal_scale = 0.65
+	floor_mat_pbr.normal_scale = 0.45
 	floor_mat_pbr.roughness_texture = load("res://assets/textures/Tiles074/Tiles074_2K-JPG_Roughness.jpg")
-	floor_mat_pbr.roughness = 0.28 # Crisp SSR reflections on RTX 5070!
-	floor_mat_pbr.metallic = 0.28
+	floor_mat_pbr.roughness = 0.58 # Scale 2K roughness map so marble tiles reflect lights & columns
+	floor_mat_pbr.metallic = 0.0 # Marble/tile is dielectric, never metal!
 	floor_mat_pbr.clearcoat_enabled = true
-	floor_mat_pbr.clearcoat = 0.65
-	floor_mat_pbr.clearcoat_roughness = 0.14
-	floor_mat_pbr.uv1_scale = Vector3(21, 36, 1)
+	floor_mat_pbr.clearcoat = 0.58
+	floor_mat_pbr.clearcoat_roughness = 0.08
+	floor_mat_pbr.uv1_triplanar = true
+	floor_mat_pbr.uv1_world_triplanar = true
+	floor_mat_pbr.uv1_scale = Vector3(0.22, 0.22, 0.22)
 
 	col_mat_pbr = StandardMaterial3D.new()
 	col_mat_pbr.albedo_texture = load("res://assets/textures/Marble006/Marble006_2K-JPG_Color.jpg")
+	col_mat_pbr.albedo_color = Color(0.32, 0.42, 0.39) # Deep veined emerald-charcoal marble
 	col_mat_pbr.normal_enabled = true
 	col_mat_pbr.normal_texture = load("res://assets/textures/Marble006/Marble006_2K-JPG_NormalGL.jpg")
-	col_mat_pbr.normal_scale = 0.55
+	col_mat_pbr.normal_scale = 1.0
 	col_mat_pbr.roughness_texture = load("res://assets/textures/Marble006/Marble006_2K-JPG_Roughness.jpg")
-	col_mat_pbr.roughness = 0.38
-	col_mat_pbr.metallic = 0.1
-	col_mat_pbr.uv1_scale = Vector3(1, 3.5, 1)
+	col_mat_pbr.roughness = 1.0 # Driven by real 2K Roughness map
+	col_mat_pbr.metallic = 0.0
+	col_mat_pbr.clearcoat_enabled = true
+	col_mat_pbr.clearcoat = 0.32
+	col_mat_pbr.clearcoat_roughness = 0.18
+	col_mat_pbr.uv1_triplanar = true
+	col_mat_pbr.uv1_world_triplanar = true
+	col_mat_pbr.uv1_scale = Vector3(0.38, 0.38, 0.38)
 
 	wall_mat_pbr = StandardMaterial3D.new()
 	wall_mat_pbr.albedo_texture = load("res://assets/textures/Marble012/Marble012_2K-JPG_Color.jpg")
-	wall_mat_pbr.albedo_color = Color(0.24, 0.31, 0.28)
+	wall_mat_pbr.albedo_color = Color(0.34, 0.42, 0.39)
 	wall_mat_pbr.normal_enabled = true
 	wall_mat_pbr.normal_texture = load("res://assets/textures/Marble012/Marble012_2K-JPG_NormalGL.jpg")
-	wall_mat_pbr.normal_scale = 0.5
+	wall_mat_pbr.normal_scale = 0.85
 	wall_mat_pbr.roughness_texture = load("res://assets/textures/Marble012/Marble012_2K-JPG_Roughness.jpg")
-	wall_mat_pbr.roughness = 0.45
-	wall_mat_pbr.uv1_scale = Vector3(6, 2, 1)
+	wall_mat_pbr.roughness = 1.0
+	wall_mat_pbr.metallic = 0.0
+	wall_mat_pbr.uv1_triplanar = true
+	wall_mat_pbr.uv1_world_triplanar = true
+	wall_mat_pbr.uv1_scale = Vector3(0.24, 0.24, 0.24)
 
 	plinth_mat_pbr = StandardMaterial3D.new()
 	plinth_mat_pbr.albedo_texture = load("res://assets/textures/Marble012/Marble012_2K-JPG_Color.jpg")
-	plinth_mat_pbr.albedo_color = Color(0.18, 0.22, 0.2)
+	plinth_mat_pbr.albedo_color = Color(0.2, 0.24, 0.22)
 	plinth_mat_pbr.normal_enabled = true
 	plinth_mat_pbr.normal_texture = load("res://assets/textures/Marble012/Marble012_2K-JPG_NormalGL.jpg")
-	plinth_mat_pbr.roughness = 0.28
-	plinth_mat_pbr.metallic = 0.22
+	plinth_mat_pbr.roughness = 0.85
+	plinth_mat_pbr.metallic = 0.08
+	plinth_mat_pbr.uv1_triplanar = true
+	plinth_mat_pbr.uv1_world_triplanar = true
+	plinth_mat_pbr.uv1_scale = Vector3(0.35, 0.35, 0.35)
 
-	# Soft radial puff texture for realistic billowing fireballs & smoke clouds
-	var pimg := Image.create(64, 64, false, Image.FORMAT_RGBA8)
-	for py in 64:
-		for px in 64:
-			var dx := (float(px) - 31.5) / 31.5
-			var dy := (float(py) - 31.5) / 31.5
-			var dist := sqrt(dx * dx + dy * dy)
-			var a := clampf(1.0 - dist, 0.0, 1.0)
-			a = a * a
-			var noise := 0.85 + 0.15 * sin(float(px) * 0.45) * cos(float(py) * 0.45)
-			pimg.set_pixel(px, py, Color(1.0, 1.0, 1.0, clampf(a * noise, 0.0, 1.0)))
-	soft_puff_tex = ImageTexture.create_from_image(pimg)
+	concrete_mat_pbr = StandardMaterial3D.new()
+	concrete_mat_pbr.albedo_texture = load("res://assets/textures/Concrete034/Concrete034_2K-JPG_Color.jpg")
+	concrete_mat_pbr.albedo_color = Color(0.86, 0.88, 0.87)
+	concrete_mat_pbr.normal_enabled = true
+	concrete_mat_pbr.normal_texture = load("res://assets/textures/Concrete034/Concrete034_2K-JPG_NormalGL.jpg")
+	concrete_mat_pbr.normal_scale = 0.95
+	concrete_mat_pbr.roughness_texture = load("res://assets/textures/Concrete034/Concrete034_2K-JPG_Roughness.jpg")
+	concrete_mat_pbr.roughness = 1.0
+	concrete_mat_pbr.metallic = 0.0
+	concrete_mat_pbr.uv1_triplanar = true
+	concrete_mat_pbr.uv1_world_triplanar = true
+	concrete_mat_pbr.uv1_scale = Vector3(0.26, 0.26, 0.26)
+
+	# Soft radial alpha gradient texture (GradientTexture2D FILL_RADIAL) for dust, smoke & fireballs
+	var pgrad := Gradient.new()
+	pgrad.offsets = PackedFloat32Array([0.0, 0.35, 0.72, 1.0])
+	pgrad.colors = PackedColorArray([
+		Color(1.0, 1.0, 1.0, 1.0),
+		Color(1.0, 1.0, 1.0, 0.58),
+		Color(1.0, 1.0, 1.0, 0.15),
+		Color(1.0, 1.0, 1.0, 0.0)
+	])
+	var ptex := GradientTexture2D.new()
+	ptex.gradient = pgrad
+	ptex.fill = GradientTexture2D.FILL_RADIAL
+	ptex.fill_from = Vector2(0.5, 0.5)
+	ptex.fill_to = Vector2(0.5, 0.0)
+	ptex.width = 64
+	ptex.height = 64
+	soft_puff_tex = ptex
 
 	# Projected 3D bullet crater texture for Decal nodes
 	var cimg := Image.create(64, 64, false, Image.FORMAT_RGBA8)
@@ -249,6 +298,8 @@ func _add_static_box(pos: Vector3, sz: Vector3, mat: Material, collide: bool = t
 		sb.collision_layer = 1 # World
 		sb.collision_mask = 0
 		sb.position = pos
+		if marble_floor_phys != null and sz.y <= 2.1 and pos.y <= 0.0:
+			sb.physics_material_override = marble_floor_phys
 		var cs := CollisionShape3D.new()
 		var bs := BoxShape3D.new()
 		bs.size = sz
@@ -285,18 +336,22 @@ func _build_warehouse_level() -> void:
 	var w_l := 110.0
 	var w_h := 20.0
 
-	var floor_mat := StandardMaterial3D.new()
-	floor_mat.albedo_color = Color(0.76, 0.78, 0.79)
-	floor_mat.roughness = 0.58
-	floor_mat.metallic = 0.08
+	var floor_mat: StandardMaterial3D = concrete_mat_pbr.duplicate()
+	floor_mat.albedo_color = Color(0.72, 0.74, 0.75)
+	floor_mat.roughness = 0.42
 
-	var wall_mat := StandardMaterial3D.new()
-	wall_mat.albedo_color = Color(0.86, 0.88, 0.87)
-	wall_mat.roughness = 0.72
+	var wall_mat: StandardMaterial3D = concrete_mat_pbr.duplicate()
+	wall_mat.albedo_color = Color(0.9, 0.92, 0.91)
+	wall_mat.roughness = 0.78
 
-	var crate_wood := StandardMaterial3D.new()
-	crate_wood.albedo_color = Color(0.68, 0.5, 0.3)
-	crate_wood.roughness = 0.82
+	var crate_mat: StandardMaterial3D = concrete_mat_pbr.duplicate()
+	crate_mat.albedo_color = Color(0.62, 0.65, 0.64)
+	crate_mat.roughness = 0.72
+	crate_mat.metallic = 0.0
+	crate_mat.normal_scale = 0.6
+	crate_mat.uv1_triplanar = true
+	crate_mat.uv1_world_triplanar = true
+	crate_mat.uv1_scale = Vector3(0.45, 0.45, 0.45)
 
 	var steel_mat := StandardMaterial3D.new()
 	steel_mat.albedo_color = Color(0.32, 0.38, 0.42)
@@ -336,7 +391,7 @@ func _build_warehouse_level() -> void:
 			dp.setup(Vector3(cx, w_h * 0.5, cz), Vector3(2.6, w_h, 2.6), wall_mat, self)
 			pillars.append(dp)
 
-	# Wooden shipping crate stacks & steel storage racks for cover & Ziplining
+	# Textured concrete/marble cover blocks with dark steel top trim cap
 	for cp in [
 		[Vector3(-8, 1.4, 12), Vector3(3.6, 2.8, 3.6)],
 		[Vector3(8, 1.4, 4), Vector3(3.6, 2.8, 3.6)],
@@ -346,7 +401,10 @@ func _build_warehouse_level() -> void:
 		[Vector3(-28, 2.6, -6), Vector3(5.0, 5.2, 14.0)],
 		[Vector3(28, 2.6, 6), Vector3(5.0, 5.2, 14.0)],
 	]:
-		_add_static_box(cp[0], cp[1], crate_wood)
+		var cpos: Vector3 = cp[0]
+		var csize: Vector3 = cp[1]
+		_add_static_box(cpos, csize, crate_mat)
+		_add_static_box(cpos + Vector3(0, csize.y * 0.5 + 0.07, 0), Vector3(csize.x + 0.16, 0.14, csize.z + 0.16), steel_mat, false)
 
 	# Elevated catwalk shelf at far north wall for sniper/zipline testing
 	_add_static_box(Vector3(0, 6.0, -48.0), Vector3(48.0, 0.8, 5.5), steel_mat)
@@ -354,12 +412,17 @@ func _build_warehouse_level() -> void:
 
 func _build_schwarz_lobby() -> void:
 	if world_env != null:
-		world_env.background_color = Color(0.024, 0.043, 0.035)
-		world_env.ambient_light_color = Color(0.76, 0.94, 0.86)
-		world_env.ambient_light_energy = 0.98
+		world_env.background_color = Color(0.01, 0.02, 0.015)
+		world_env.ambient_light_color = Color(0.18, 0.25, 0.21)
+		world_env.ambient_light_energy = 0.32
+		world_env.fog_enabled = false
+		world_env.volumetric_fog_enabled = false
+		world_env.tonemap_mode = Environment.TONE_MAPPER_ACES
+		world_env.tonemap_exposure = 1.15
 	if sun_light != null:
-		sun_light.light_color = Color(0.88, 1.0, 0.94)
-		sun_light.light_energy = 1.95
+		sun_light.light_color = Color(0.84, 1.0, 0.92)
+		sun_light.light_energy = 0.0 # Closed Matrix lobby: no DirectionalLight3D fill
+		sun_light.shadow_bias = 0.04
 	var floor_mat: StandardMaterial3D = floor_mat_pbr
 	var wall_mat: StandardMaterial3D = wall_mat_pbr
 	var col_mat: StandardMaterial3D = col_mat_pbr
@@ -369,7 +432,7 @@ func _build_schwarz_lobby() -> void:
 	neon_mat.albedo_color = Color(0.88, 1.0, 0.94)
 	neon_mat.emission_enabled = true
 	neon_mat.emission = Color(0.62, 0.98, 0.8)
-	neon_mat.emission_energy_multiplier = 4.5
+	neon_mat.emission_energy_multiplier = 2.2
 
 	var rail_mat := StandardMaterial3D.new()
 	rail_mat.albedo_color = Color(0.2, 0.82, 0.6)
@@ -387,17 +450,29 @@ func _build_schwarz_lobby() -> void:
 	_add_static_box(Vector3(0, HALL_H * 0.5, -HALL_L * 0.5), Vector3(HALL_W, HALL_H, 1.8), wall_mat)
 	_add_static_box(Vector3(0, HALL_H * 0.5, HALL_L * 0.5), Vector3(HALL_W, HALL_H, 1.8), wall_mat)
 
-	# Shootable Overhead Fluorescent Light Strips + Real OmniLights (scaled 1.5x)
+	# Shootable Overhead Fluorescent Light Strips + Real OmniLights + Pools of Spotlight (scaled 1.5x)
 	for z in [-51.0, -34.0, -17.0, 0.0, 17.0, 34.0, 51.0]:
 		var l := OmniLight3D.new()
 		l.position = Vector3(0, HALL_H - 2.4, z)
-		l.light_color = Color(0.88, 1.0, 0.94)
-		l.light_energy = 4.6
-		l.omni_range = 48.0
+		l.light_color = Color(0.75, 0.95, 0.80)
+		l.light_energy = 0.0 # Disabled so only crisp shadowed SpotLight3Ds illuminate the lobby
+		l.omni_range = 38.0
+		l.visible = false
 		level_root.add_child(l)
 		lobby_lights.append(l)
-		if is_equal_approx(z, -17.0):
-			flicker_light = l
+
+		# High-contrast overhead shadowed Spotlight casting crisp pools on dark mirror marble!
+		var sp_l := SpotLight3D.new()
+		sp_l.position = Vector3(0, HALL_H - 0.8, z)
+		sp_l.rotation_degrees = Vector3(-90, 0, 0)
+		sp_l.light_color = Color(0.75, 0.95, 0.80)
+		sp_l.light_energy = 19.0
+		sp_l.spot_range = 36.0
+		sp_l.spot_angle = 55.0
+		sp_l.spot_attenuation = 0.9
+		sp_l.shadow_enabled = true
+		sp_l.shadow_bias = 0.04
+		level_root.add_child(sp_l)
 
 		for lx in [-14.0, 14.0]:
 			var dl := DestructibleLight.new()
@@ -417,8 +492,11 @@ func _build_schwarz_lobby() -> void:
 			level_root.add_child(dp)
 			dp.setup(Vector3(cx, HALL_H * 0.5, cz), Vector3(3.2, HALL_H, 3.2), col_mat, self)
 			pillars.append(dp)
-			_add_static_box(Vector3(cx, 0.8, cz), Vector3(3.7, 1.6, 3.7), plinth_mat)
-			_add_static_box(Vector3(cx, HALL_H - 0.9, cz), Vector3(3.9, 1.4, 3.9), plinth_mat, false)
+			# Architectural tiered plinth base, emerald trim band & wide capital!
+			_add_static_box(Vector3(cx, 0.9, cz), Vector3(4.1, 1.8, 4.1), plinth_mat)
+			_add_static_box(Vector3(cx, 1.85, cz), Vector3(4.25, 0.14, 4.25), rail_mat, false)
+			_add_static_box(Vector3(cx, HALL_H - 1.0, cz), Vector3(4.4, 1.6, 4.4), plinth_mat, false)
+			_add_static_box(Vector3(cx, HALL_H - 1.85, cz), Vector3(4.5, 0.14, 4.5), rail_mat, false)
 
 	# Left & Right Mezzanine Balconies (75% narrower: 13.5m -> 3.4m sleek catwalks!)
 	_add_static_box(Vector3(-36.4, 6.2, -6), Vector3(3.4, 0.9, 102), plinth_mat)
@@ -431,15 +509,49 @@ func _build_schwarz_lobby() -> void:
 		_add_static_box(Vector3(ex, 4.8, -HALL_L * 0.5 + 1.1), Vector3(5.6, 9.6, 0.55), plinth_mat, false)
 		_add_static_box(Vector3(ex, 9.9, -HALL_L * 0.5 + 1.2), Vector3(6.2, 0.55, 0.7), rail_mat, false)
 
-	# Security Reception Desk
+	# Security Reception Desk with crisp bright edge trim
 	_add_static_box(Vector3(0, 1.1, -36), Vector3(14.5, 2.2, 2.6), plinth_mat)
-	_add_static_box(Vector3(0, 2.25, -36), Vector3(14.9, 0.14, 2.8), rail_mat, false)
+	_add_static_box(Vector3(0, 2.26, -36), Vector3(15.0, 0.16, 2.9), rail_mat, false)
+	_add_static_box(Vector3(0, 0.12, -34.65), Vector3(14.8, 0.14, 0.18), rail_mat, false)
 
 	# Security Metal Detector Arches near Spawn
 	for sx in [-6.0, 6.0]:
 		_add_static_box(Vector3(sx - 1.2, 2.4, 36), Vector3(0.38, 4.8, 1.3), plinth_mat)
 		_add_static_box(Vector3(sx + 1.2, 2.4, 36), Vector3(0.38, 4.8, 1.3), plinth_mat)
 		_add_static_box(Vector3(sx, 4.8, 36), Vector3(2.8, 0.4, 1.35), rail_mat)
+
+	# Coffered Ceiling Beams framing the grand hall (architectural depth!)
+	for cz in [-45.0, -31.5, -18.0, -4.5, 9.0, 22.5, 36.0, 49.5]:
+		_add_static_box(Vector3(0, HALL_H - 1.1, cz), Vector3(HALL_W - 2.0, 1.6, 1.8), plinth_mat, false)
+
+	# Upper Left Clerestory Daylight Windows + Diagonal God-Ray Light Shafts!
+	var win_mat := StandardMaterial3D.new()
+	win_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	win_mat.albedo_color = Color(0.88, 0.96, 0.94)
+	win_mat.emission_enabled = true
+	win_mat.emission = Color(0.85, 0.95, 0.92)
+	win_mat.emission_energy_multiplier = 1.5
+
+	var ray_mat := StandardMaterial3D.new()
+	ray_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	ray_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	ray_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	ray_mat.albedo_color = Color(0.76, 0.9, 0.88, 0.055)
+	ray_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+
+	for wz in [-36.0, -18.0, 0.0, 18.0, 36.0]:
+		# Glowing high window pane on left wall
+		_add_static_box(Vector3(-HALL_W * 0.5 + 1.0, 15.5, wz), Vector3(0.25, 7.5, 5.2), win_mat, false)
+		# Diagonal additive god-ray light shaft streaming across the marble columns!
+		var shaft := MeshInstance3D.new()
+		var sbox := BoxMesh.new()
+		sbox.size = Vector3(26.0, 7.2, 4.6)
+		shaft.mesh = sbox
+		shaft.position = Vector3(-24.0, 10.5, wz)
+		shaft.rotation_degrees = Vector3(0, 0, -28)
+		shaft.material_override = ray_mat
+		shaft.visible = false # Disabled additive god-ray boxes to remove white veil
+		level_root.add_child(shaft)
 
 func start_game() -> void:
 	for e in enemies:
@@ -466,6 +578,16 @@ func start_game() -> void:
 		if is_instance_valid(rg):
 			rg.queue_free()
 	ragdolls.clear()
+	for sc in shell_casings:
+		if is_instance_valid(sc):
+			sc.queue_free()
+	shell_casings.clear()
+	bowling_hits.clear()
+	for ls in land_sharks:
+		var lnode: Node = ls.get("node", null)
+		if is_instance_valid(lnode):
+			lnode.queue_free()
+	land_sharks.clear()
 	for fp in fire_pools:
 		var fn: Node = fp.get("node", null)
 		if is_instance_valid(fn):
@@ -622,8 +744,205 @@ func spawn_molotov(origin: Vector3, vel: Vector3) -> void:
 
 func spawn_nail(origin: Vector3, vel: Vector3) -> void:
 	var p := Projectile.new()
+	p.pierce_walls = true
 	add_child(p)
 	p.setup("nail", origin, vel, true, 68.0, self)
+
+func spawn_saw(origin: Vector3, vel: Vector3) -> void:
+	var p := Projectile.new()
+	add_child(p)
+	p.setup("saw", origin, vel, true, 76.0, self)
+
+func spawn_sticky(origin: Vector3, vel: Vector3) -> void:
+	var p := Projectile.new()
+	add_child(p)
+	p.setup("sticky", origin, vel, true, 210.0, self)
+
+func spawn_shuriken(origin: Vector3, vel: Vector3) -> void:
+	var p := Projectile.new()
+	add_child(p)
+	p.setup("shuriken", origin, vel, true, 48.0, self)
+
+func spawn_flame(origin: Vector3, vel: Vector3) -> void:
+	var p := Projectile.new()
+	add_child(p)
+	p.setup("flame", origin, vel, true, 16.0, self)
+
+func spawn_arrow(origin: Vector3, vel: Vector3) -> void:
+	var p := Projectile.new()
+	add_child(p)
+	p.setup("arrow", origin, vel, true, 74.0, self)
+
+func spawn_land_shark(origin: Vector3, dir: Vector3) -> void:
+	# Land Shark Gun (Armed and Dangerous style): fin slices through marble floor, homes onto enemy & breaches to swallow!
+	var shark := Node3D.new()
+	var fdir := Vector3(dir.x, 0.0, dir.z).normalized()
+	if fdir.length_squared() < 0.01:
+		fdir = Vector3(0, 0, -1)
+	shark.position = Vector3(origin.x, 0.0, origin.z) + fdir * 2.2
+	add_child(shark)
+
+	var shark_mat := StandardMaterial3D.new()
+	shark_mat.albedo_color = Color(0.24, 0.34, 0.42)
+	shark_mat.roughness = 0.28
+	shark_mat.metallic = 0.35
+	shark_mat.rim_enabled = true
+	shark_mat.rim = 0.9
+
+	var belly_mat := StandardMaterial3D.new()
+	belly_mat.albedo_color = Color(0.86, 0.89, 0.92)
+	belly_mat.roughness = 0.4
+
+	# Dorsal fin slicing above the marble floor (Jaws silhouette!)
+	var fin := MeshInstance3D.new()
+	var fm := PrismMesh.new()
+	fm.size = Vector3(0.22, 1.05, 0.85)
+	fin.mesh = fm
+	fin.position = Vector3(0, 0.45, 0)
+	fin.material_override = shark_mat
+	shark.add_child(fin)
+
+	# Full shark body & jaws hidden below floor until breach!
+	var body := MeshInstance3D.new()
+	var bm := CapsuleMesh.new()
+	bm.radius = 0.58
+	bm.height = 2.4
+	body.mesh = bm
+	body.position = Vector3(0, -1.1, 0)
+	body.rotation_degrees = Vector3(90, 0, 0)
+	body.material_override = shark_mat
+	shark.add_child(body)
+
+	var belly := MeshInstance3D.new()
+	var blm := BoxMesh.new()
+	blm.size = Vector3(0.75, 0.35, 1.55)
+	belly.mesh = blm
+	belly.position = Vector3(0, -1.35, 0)
+	belly.material_override = belly_mat
+	shark.add_child(belly)
+
+	play_sfx("wall_kick")
+	show_banner("LANDHAI UNTERWEGS!", Color(0.32, 0.78, 0.98))
+	land_sharks.append({
+		"node": shark,
+		"dir": fdir,
+		"phase": 0, # 0 = swimming under floor, 1 = breaching up & swallowing!
+		"life": 5.0,
+		"dust_timer": 0.0,
+		"breach_t": 0.0,
+		"target": null
+	})
+
+func spawn_explosive_bolt(origin: Vector3, vel: Vector3) -> void:
+	var p := Projectile.new()
+	add_child(p)
+	p.setup("explosive_bolt", origin, vel, true, 230.0, self)
+
+func _spawn_beam(from_p: Vector3, to_p: Vector3, col: Color, radius: float = 0.08, life: float = 0.18) -> void:
+	var d := from_p.distance_to(to_p)
+	if d < 0.05:
+		return
+	var mi := MeshInstance3D.new()
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = radius
+	cyl.bottom_radius = radius
+	cyl.height = d
+	mi.mesh = cyl
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	mat.albedo_color = col
+	mi.material_override = mat
+	mi.position = from_p.lerp(to_p, 0.5)
+	add_child(mi)
+	mi.look_at(to_p, Vector3.UP)
+	mi.rotate_object_local(Vector3.RIGHT, PI * 0.5)
+	active_fx.append({"node": mi, "mat": mat, "life": life, "max_life": life, "max_scale": 1.0, "type": "ripple"})
+
+func fire_railgun_beam(origin: Vector3, dir: Vector3) -> void:
+	var end_p := origin + dir * 150.0
+	_spawn_beam(origin, end_p, Color(0.28, 1.0, 0.72, 0.95), 0.14, 0.32)
+	spawn_shockwave(origin + dir * 1.5, Color(0.28, 1.0, 0.72), 3.0)
+	play_sfx("explosion")
+	# Pierce EVERY enemy along the line!
+	for e in enemies:
+		if is_instance_valid(e) and not e.dying:
+			var ep := e.global_position + Vector3(0, 1.15, 0)
+			var t := clampf((ep - origin).dot(dir), 0.0, 150.0)
+			var closest := origin + dir * t
+			if ep.distance_to(closest) < 1.15:
+				e.take_damage(260.0, true, ep, dir)
+	show_banner("RAILGUN!", Color(0.28, 1.0, 0.72))
+
+func fire_emp_arc(origin: Vector3, dir: Vector3) -> void:
+	var q := PhysicsRayQueryParameters3D.create(origin, origin + dir * 48.0)
+	q.collision_mask = 4
+	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	var first_e: Enemy = null
+	var hit_p := origin + dir * 32.0
+	if not hit.is_empty() and hit["collider"] is Enemy:
+		first_e = hit["collider"] as Enemy
+		hit_p = first_e.global_position + Vector3(0, 1.2, 0)
+	_spawn_beam(origin, hit_p, Color(0.32, 0.85, 1.0, 0.95), 0.06, 0.24)
+	play_sfx("ricochet")
+	if first_e != null:
+		var chain := [first_e]
+		var prev_p := hit_p
+		first_e.stun_timer = 1.8
+		first_e.telegraph_timer = 0.0
+		first_e.take_damage(42.0, false, prev_p, dir)
+		# Jump chain lightning to up to 3 nearby enemies!
+		for e in enemies:
+			if chain.size() >= 4:
+				break
+			if is_instance_valid(e) and not e.dying and not chain.has(e):
+				if e.global_position.distance_to(prev_p) < 14.0:
+					var np := e.global_position + Vector3(0, 1.2, 0)
+					_spawn_beam(prev_p, np, Color(0.45, 0.9, 1.0, 0.95), 0.05, 0.26)
+					e.stun_timer = 1.6
+					e.telegraph_timer = 0.0
+					e.take_damage(34.0, false, np, (np - prev_p).normalized())
+					chain.append(e)
+					prev_p = np
+		show_banner("EMP CHAIN ×%d!" % chain.size(), Color(0.32, 0.85, 1.0))
+
+func fire_harpoon(origin: Vector3, dir: Vector3) -> void:
+	var q := PhysicsRayQueryParameters3D.create(origin, origin + dir * 55.0)
+	q.collision_mask = 4
+	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	if hit.is_empty() or not (hit["collider"] is Enemy):
+		_spawn_beam(origin, origin + dir * 28.0, Color(0.95, 0.85, 0.35, 0.7), 0.03, 0.16)
+		return
+	var e: Enemy = hit["collider"] as Enemy
+	var ep := e.global_position + Vector3(0, 1.2, 0)
+	_spawn_beam(origin, ep, Color(0.98, 0.82, 0.22, 0.95), 0.04, 0.28)
+	var pull_dir := (origin - ep).normalized()
+	e.velocity += pull_dir * 26.0 + Vector3(0, 5.5, 0)
+	e.stun_timer = 1.1
+	e.take_damage(38.0, false, ep, pull_dir)
+	play_sfx("wall_kick")
+	show_banner("HARPUNE — HERGEZOGEN!", Color(0.98, 0.82, 0.22))
+
+func fire_gravity_gun(origin: Vector3, dir: Vector3) -> void:
+	var launched := 0
+	for arr in [rigid_debris, ragdolls]:
+		for rb in arr:
+			if is_instance_valid(rb) and rb.global_position.distance_to(origin) < 16.0:
+				rb.freeze = false
+				rb.apply_central_impulse((dir + Vector3(0, 0.16, 0)).normalized() * 32.0)
+				launched += 1
+	for e in enemies:
+		if is_instance_valid(e) and not e.dying and e.global_position.distance_to(origin) < 14.0:
+			var to_e := (e.global_position - origin).normalized()
+			if to_e.dot(dir) > 0.45:
+				e.velocity += (dir + Vector3(0, 0.32, 0)).normalized() * 28.0
+				e.stun_timer = 1.0
+				e.take_damage(36.0, false, e.global_position + Vector3(0, 1.2, 0), dir)
+				launched += 1
+	spawn_shockwave(origin + dir * 2.2, Color(0.98, 0.65, 0.18), 4.2)
+	play_sfx("explosion")
+	show_banner("GRAVITY BLAST ×%d!" % maxi(1, launched), Color(0.98, 0.65, 0.18))
 
 func start_sniper_bullet_cam(start_pos: Vector3, head_pos: Vector3, dir: Vector3, enemy: Enemy) -> void:
 	if bullet_cam_active:
@@ -939,11 +1258,15 @@ func trigger_explosion(pos: Vector3, radius: float, max_dmg: float, label: Strin
 	kgrad_tex.gradient = kgrad
 	kproc.color_ramp = kgrad_tex
 	spark_p.process_material = kproc
-	var kmesh := BoxMesh.new()
-	kmesh.size = Vector3(0.06, 0.06, 0.36)
+	var kmesh := QuadMesh.new()
+	kmesh.size = Vector2(0.14, 0.28)
 	var kmat := StandardMaterial3D.new()
 	kmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	kmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	kmat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	kmat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
 	kmat.vertex_color_use_as_albedo = true
+	kmat.albedo_texture = soft_puff_tex
 	kmesh.material = kmat
 	spark_p.draw_pass_1 = kmesh
 	add_child(spark_p)
@@ -987,21 +1310,40 @@ func trigger_explosion(pos: Vector3, radius: float, max_dmg: float, label: Strin
 				dl.take_wall_damage(100.0, dl.global_position, Vector3.DOWN)
 
 func spawn_shell_casing(pos: Vector3, side_dir: Vector3) -> void:
+	# Real Jolt RigidBody3D brass shell casing (bounces on marble & reacts to Gravity Gun / blasts!)
+	var rb := RigidBody3D.new()
+	rb.collision_layer = 0
+	rb.collision_mask = 1
+	rb.mass = 0.08
+	if debris_phys != null:
+		rb.physics_material_override = debris_phys
+	var cs := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(0.06, 0.06, 0.13)
+	cs.shape = box
+	rb.add_child(cs)
 	var c := MeshInstance3D.new()
 	var cyl := CylinderMesh.new()
-	cyl.top_radius = 0.03
-	cyl.bottom_radius = 0.03
-	cyl.height = 0.13
+	cyl.top_radius = 0.025
+	cyl.bottom_radius = 0.025
+	cyl.height = 0.12
 	c.mesh = cyl
 	var cmat := StandardMaterial3D.new()
 	cmat.albedo_color = Color(0.95, 0.78, 0.25)
-	cmat.metallic = 0.9
-	cmat.roughness = 0.22
+	cmat.metallic = 0.92
+	cmat.roughness = 0.2
 	c.material_override = cmat
-	c.position = pos
-	add_child(c)
-	var vel := side_dir * randf_range(2.8, 4.8) + Vector3(randf_range(-0.8, 0.8), randf_range(2.2, 4.0), randf_range(-0.8, 0.8))
-	active_fx.append({"node": c, "mat": cmat, "vel": vel, "life": 1.6, "max_life": 1.6, "type": "debris"})
+	rb.add_child(c)
+	rb.position = pos
+	add_child(rb)
+	var vel := side_dir * randf_range(2.8, 4.8) + Vector3(randf_range(-0.6, 0.6), randf_range(2.4, 4.2), randf_range(-0.6, 0.6))
+	rb.apply_central_impulse(vel * rb.mass)
+	rb.angular_velocity = Vector3(randf_range(-16, 16), randf_range(-16, 16), randf_range(-16, 16))
+	shell_casings.append(rb)
+	if shell_casings.size() > 60:
+		var old: RigidBody3D = shell_casings.pop_front()
+		if is_instance_valid(old):
+			old.queue_free()
 
 func spawn_smoke_puff(pos: Vector3, scale_val: float = 0.65, col: Color = Color(0.85, 0.88, 0.9, 0.42)) -> void:
 	if soft_puff_tex == null:
@@ -1092,6 +1434,7 @@ func on_enemy_hit(e: Enemy, dmg: float, is_headshot: bool, pos: Vector3) -> void
 	if is_headshot:
 		headshots += 1
 		play_sfx("headshot")
+		hit_stop_timer = 0.038 # 38ms crisp cinematic headshot hit-stop!
 		player.bullet_time = minf(player.max_bullet_time, player.bullet_time + 10.0)
 		show_banner("HEADSHOT! -%d" % int(dmg), Color(0.98, 0.82, 0.12))
 		spawn_shockwave(pos, Color(0.98, 0.82, 0.12), 2.2)
@@ -1149,6 +1492,8 @@ func spawn_physics_debris(pos: Vector3, normal: Vector3, count: int = 5, is_marb
 		rb.collision_layer = 0
 		rb.collision_mask = 1 # Bounce & settle realistically on marble floor!
 		rb.mass = 0.6
+		if debris_phys != null:
+			rb.physics_material_override = debris_phys
 		var s := randf_range(0.14, 0.34)
 		var cs := CollisionShape3D.new()
 		var bs := BoxShape3D.new()
@@ -1348,6 +1693,10 @@ func _process(delta: float) -> void:
 
 	if kill_cam_timer > 0.0:
 		kill_cam_timer -= real_dt
+	if hit_stop_timer > 0.0:
+		hit_stop_timer -= real_dt
+		Engine.time_scale = 0.06
+		return
 	var target_bt := 1.0 if ((player != null and player.bt_active) or kill_cam_timer > 0.0) else 0.0
 	bt_blend = move_toward(bt_blend, target_bt, real_dt / 0.15)
 	Engine.time_scale = lerpf(base_time_scale, 0.18 if kill_cam_timer > 0.0 else 0.224, bt_blend)
@@ -1364,6 +1713,22 @@ func _process(delta: float) -> void:
 		flicker_time += delta
 		flicker_light.light_energy = 2.6 if sin(flicker_time * 17.0) * sin(flicker_time * 3.7) > -0.78 else 1.45
 
+	# Bowling Chain-Reaction: fast-moving ragdolls knock down & damage living enemies!
+	for rg in ragdolls:
+		if is_instance_valid(rg) and not rg.freeze and rg.linear_velocity.length() > 9.0:
+			var rpos := rg.global_position
+			var r_id := rg.get_instance_id()
+			for e in enemies:
+				if is_instance_valid(e) and not e.dying and e.global_position.distance_to(rpos) < 1.65:
+					var pair_key := "%d_%d" % [r_id, e.get_instance_id()]
+					if not bowling_hits.has(pair_key):
+						bowling_hits[pair_key] = true
+						var bdir := rg.linear_velocity.normalized()
+						e.velocity += Vector3(bdir.x, 0.25, bdir.z) * 12.0
+						e.stumble_timer = 1.0
+						e.take_damage(38.0, false, e.global_position + Vector3(0, 1.0, 0), bdir)
+						show_banner("BOWLING STRIKE!", Color(0.98, 0.84, 0.16))
+
 	# Clean up dead enemy refs & clear ragdolls when finishing a wave!
 	enemies = enemies.filter(func(e): return is_instance_valid(e) and not e.dying)
 	if enemies.is_empty():
@@ -1377,6 +1742,61 @@ func _process(delta: float) -> void:
 			wave += 1
 			wave_cooldown = 0.0
 			spawn_wave(wave)
+
+	# Update Land Sharks (swim through concrete -> home -> breach upward & swallow enemy!)
+	for i in range(land_sharks.size() - 1, -1, -1):
+		var ls: Dictionary = land_sharks[i]
+		var sn: Node3D = ls["node"]
+		ls["life"] = float(ls["life"]) - delta
+		if float(ls["life"]) <= 0.0 or not is_instance_valid(sn):
+			if is_instance_valid(sn):
+				sn.queue_free()
+			land_sharks.remove_at(i)
+			continue
+		if int(ls["phase"]) == 0:
+			# Find nearest living enemy
+			var tgt: Enemy = null
+			var best_d := 1e9
+			for e in enemies:
+				if is_instance_valid(e) and not e.dying:
+					var ed := Vector2(e.global_position.x - sn.position.x, e.global_position.z - sn.position.z).length()
+					if ed < best_d:
+						best_d = ed
+						tgt = e
+			var cur_dir: Vector3 = ls["dir"]
+			if tgt != null:
+				var desired := Vector3(tgt.global_position.x - sn.position.x, 0.0, tgt.global_position.z - sn.position.z).normalized()
+				cur_dir = cur_dir.lerp(desired, minf(1.0, delta * 6.5)).normalized()
+				ls["dir"] = cur_dir
+				if best_d < 2.2:
+					# BREACH! Erupt straight up out of the floor and swallow the enemy!
+					ls["phase"] = 1
+					ls["breach_t"] = 0.0
+					ls["target"] = tgt
+					sn.position = Vector3(tgt.global_position.x, 0.0, tgt.global_position.z)
+					spawn_physics_debris(sn.position + Vector3(0, 0.3, 0), Vector3.UP, 10, true)
+					spawn_shockwave(sn.position + Vector3(0, 0.25, 0), Color(0.32, 0.85, 1.0), 4.5)
+					play_sfx("explosion")
+					tgt.take_damage(999.0, false, tgt.global_position + Vector3(0, 1.0, 0), Vector3.UP)
+					show_banner("LANDHAI — VERSCHLUCKT!!", Color(0.28, 0.92, 1.0))
+					continue
+			sn.position += cur_dir * (24.0 * delta)
+			sn.look_at(sn.position + cur_dir, Vector3.UP)
+			ls["dust_timer"] = float(ls["dust_timer"]) - delta
+			if float(ls["dust_timer"]) <= 0.0:
+				ls["dust_timer"] = 0.06
+				spawn_smoke_puff(sn.position + Vector3(0, 0.25, 0), 0.72, Color(0.78, 0.82, 0.82, 0.38))
+		else:
+			# Dramatic breach jump arc (erupts upward 3.2m then dives back into concrete!)
+			var bt: float = float(ls["breach_t"]) + delta
+			ls["breach_t"] = bt
+			var u := bt / 0.95
+			if u >= 1.0:
+				sn.queue_free()
+				land_sharks.remove_at(i)
+			else:
+				sn.position.y = sin(u * PI) * 3.4
+				sn.rotation.x = lerpf(deg_to_rad(75), deg_to_rad(-75), u)
 
 	# Update Molotov burning fire pools (damage-over-time + flickering light!)
 	for i in range(fire_pools.size() - 1, -1, -1):

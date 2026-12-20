@@ -40,7 +40,7 @@ func _draw() -> void:
 	for o in main_ref.biomass_orbs:
 		if is_instance_valid(o):
 			var op: Vector3 = o.global_position
-			draw_circle(Vector2((op.x + hall_w * 0.5) * sx, (op.z + hall_l * 0.5) * sz), 2.2, Color(0.98, 0.25, 0.35))
+			draw_circle(Vector2((op.x + hall_w * 0.5) * sx, (op.z + hall_l * 0.5) * sz), 1.1, Color(0.22, 0.72, 1.0))
 
 	# Painkiller Medkits
 	for m in main_ref.medkits:

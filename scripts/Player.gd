@@ -19,7 +19,36 @@ var biomass: float = 0.0
 var grenades: int = 5
 var rockets: int = 5
 var painkillers: int = 2
-var weapon: String = "pistols" # "pistols", "claws", "hammer", "rocket"
+const WEAPON_ORDER := [
+	"pistols", "mg", "knife", "boomerang", "molotov", "rocket", "sniper", "nailgun",
+	"shotgun", "harpoon", "gravity", "saw", "uzi", "emp", "sticky", "railgun", "shuriken", "flamethrower",
+	"bow", "crossbow", "landshark", "dualswords"
+]
+const WEAPON_LABELS := {
+	"pistols": "DUAL PISTOLS",
+	"mg": "MASCHINENGEWEHR",
+	"knife": "WURFMESSER",
+	"boomerang": "BOOMERANG",
+	"molotov": "MOLOTOV",
+	"rocket": "ROCKET LAUNCHER",
+	"sniper": "SNIPER (WALLBANG)",
+	"nailgun": "NAILGUN (WALL-PIN)",
+	"shotgun": "SHOTGUN",
+	"harpoon": "HARPUNE",
+	"gravity": "GRAVITY GUN",
+	"saw": "SÄGEBLATT (3× RICOCHET)",
+	"uzi": "DUAL UZI",
+	"emp": "EMP-KANONE",
+	"sticky": "STICKY GRANATEN",
+	"railgun": "RAILGUN",
+	"shuriken": "SHURIKEN-SALVE",
+	"flamethrower": "FLAMMENWERFER",
+	"bow": "PFEIL & BOGEN",
+	"crossbow": "EXPLOSIONS-ARMBRUST",
+	"landshark": "LAND SHARK GUN",
+	"dualswords": "DUAL SWORDS (AUTO-DEFLECT)"
+}
+var weapon: String = "pistols" # 1..18
 
 var jumps_left: int = 2
 var wall_running: bool = false
@@ -37,6 +66,8 @@ var roll_dir_z: float = 0.0 # +1 left side dive, -1 right side dive
 var player_skel: Skeleton3D = null
 var player_ragdoll: RigidBody3D = null
 var gunfu_cooldown: float = 0.0
+var shuriken_burst_left: int = 0
+var shuriken_burst_timer: float = 0.0
 var throw_cooldown: float = 0.0
 var fire_cooldown: float = 0.0
 var recoil: float = 0.0
@@ -44,12 +75,16 @@ var shake: float = 0.0
 var gun_hand: float = 1.0
 var footstep_timer: float = 0.0
 var wall_dust_timer: float = 0.0
+var squash_y: float = 1.0
+var was_on_floor: bool = true
+var prev_move_spd: float = 0.0
 var anim_time: float = 0.0
 var cam_yaw: float = 0.0
 var cam_pitch: float = -0.1
 var cam_roll: float = 0.0
 var bt_active: bool = false
 var sniper_scoped: bool = false
+var gravity_held_body: RigidBody3D = null
 var infinite_bt: bool = false
 var infinite_fire: bool = false
 
@@ -69,6 +104,8 @@ var right_hand_attach: BoneAttachment3D = null
 var weapon_base_offset: Vector3 = Vector3(0.0, 0.08, 0.02)
 var left_pistol_model: Node3D = null
 var right_pistol_model: Node3D = null
+var left_sword_mesh: MeshInstance3D = null
+var right_sword_mesh: MeshInstance3D = null
 var rocket_model: Node3D = null
 var left_leg: Node3D = null
 var right_leg: Node3D = null
@@ -82,9 +119,10 @@ func setup(p_main: Node) -> void:
 	collision_layer = 2 # Player
 	collision_mask = 1 # World
 
+	# Capsule collider snugly matching Xbot.glb silhouette & exact floor contact (bottom at y = 0.000)
 	var col := CollisionShape3D.new()
 	var shape := CapsuleShape3D.new()
-	shape.radius = 0.52
+	shape.radius = 0.44
 	shape.height = 2.15
 	col.position.y = 1.075
 	col.shape = shape
@@ -104,13 +142,13 @@ func _build_articulated_rig() -> void:
 	accent_mat.emission = Color(0.22, 0.74, 0.97)
 	accent_mat.emission_energy_multiplier = 2.4
 
-	# Real rigged & skeletal-animated 3D humanoid model (Xbot.glb)!
-	var xbot_scene: PackedScene = load("res://assets/models/Xbot.glb")
+	# Real textured tactical character model (Soldier.glb replacing bare Xbot.glb mannequin!)
+	var xbot_scene: PackedScene = load("res://assets/models/Soldier.glb")
 	var skel: Skeleton3D = null
 	if xbot_scene != null:
 		var model: Node3D = xbot_scene.instantiate()
 		model.scale = Vector3.ONE * 1.18
-		model.rotation_degrees.y = 180.0 # Face forward (-Z)
+		model.rotation_degrees.y = 0.0 # Soldier.glb already faces forward (-Z)
 		rig_root.add_child(model)
 		_tint_player_meshes(model)
 		skel = _find_skeleton(model)
@@ -118,16 +156,25 @@ func _build_articulated_rig() -> void:
 		if skel != null:
 			_attach_trenchcoat_and_shades(skel)
 		anim_player = _find_anim_player(model)
-		if anim_player != null and anim_player.has_animation("idle"):
-			var idle_a := anim_player.get_animation("idle")
-			if idle_a != null:
-				idle_a.loop_mode = Animation.LOOP_LINEAR
-			if anim_player.has_animation("run"):
-				var run_a := anim_player.get_animation("run")
-				if run_a != null:
-					run_a.loop_mode = Animation.LOOP_LINEAR
-			anim_player.play("idle")
-			current_anim = "idle"
+		if anim_player != null:
+			for aname in ["Idle", "Walk", "Run", "idle", "run"]:
+				if anim_player.has_animation(aname):
+					var a := anim_player.get_animation(aname)
+					if a != null:
+						a.loop_mode = Animation.LOOP_LINEAR
+			var start_a := "Idle" if anim_player.has_animation("Idle") else "idle"
+			if anim_player.has_animation(start_a):
+				anim_player.play(start_a)
+				current_anim = start_a
+
+	# Subtle rim/backlight so the player's silhouette & armor details stay readable in dark shadow pools
+	var rim_fill := OmniLight3D.new()
+	rim_fill.position = Vector3(0.0, 2.1, 1.35)
+	rim_fill.light_color = Color(0.72, 0.86, 0.84)
+	rim_fill.light_energy = 0.72
+	rim_fill.omni_range = 3.8
+	rim_fill.shadow_enabled = false
+	rig_root.add_child(rim_fill)
 
 	# Attach weapons directly to Xbot's Mixamo hand bones so they never float in mid-air!
 	left_weapon = Node3D.new()
@@ -173,6 +220,29 @@ func _build_articulated_rig() -> void:
 		rocket_model.rotation_degrees = Vector3(-90, 0, 180)
 		rocket_model.visible = false
 		right_weapon.add_child(rocket_model)
+
+	# Sleek Dual Katana Blades for [22] Dual Swords (Auto-Deflect!)
+	var blade_mesh := BoxMesh.new()
+	blade_mesh.size = Vector3(0.03, 0.06, 1.25)
+	var blade_mat := StandardMaterial3D.new()
+	blade_mat.albedo_color = Color(0.86, 0.96, 0.94)
+	blade_mat.metallic = 0.98
+	blade_mat.roughness = 0.1
+	blade_mat.emission_enabled = true
+	blade_mat.emission = Color(0.22, 1.0, 0.72)
+	blade_mat.emission_energy_multiplier = 1.6
+	left_sword_mesh = MeshInstance3D.new()
+	left_sword_mesh.mesh = blade_mesh
+	left_sword_mesh.material_override = blade_mat
+	left_sword_mesh.position = Vector3(0.0, 0.0, 0.52)
+	left_sword_mesh.visible = false
+	left_weapon.add_child(left_sword_mesh)
+	right_sword_mesh = MeshInstance3D.new()
+	right_sword_mesh.mesh = blade_mesh
+	right_sword_mesh.material_override = blade_mat
+	right_sword_mesh.position = Vector3(0.0, 0.0, 0.52)
+	right_sword_mesh.visible = false
+	right_weapon.add_child(right_sword_mesh)
 
 	muzzle_light = OmniLight3D.new()
 	muzzle_light.light_color = Color(1.0, 0.92, 0.42)
@@ -239,7 +309,8 @@ func _attach_trenchcoat_and_shades(skel: Skeleton3D) -> void:
 		shades_mat.emission = Color(0.45, 0.92, 0.68)
 		shades_mat.emission_energy_multiplier = 0.48
 		shades_mat.rim_enabled = true
-		shades_mat.rim = 1.0
+		shades_mat.rim = 0.22
+		shades_mat.rim_tint = 0.5
 		var shades := MeshInstance3D.new()
 		var sbm := BoxMesh.new()
 		sbm.size = Vector3(0.18, 0.042, 0.045)
@@ -250,15 +321,16 @@ func _attach_trenchcoat_and_shades(skel: Skeleton3D) -> void:
 
 	# Draped dark-green trenchcoat skirt with vertical folds attached to hips
 	var coat_mat := StandardMaterial3D.new()
-	coat_mat.albedo_color = Color(0.025, 0.09, 0.055)
-	coat_mat.metallic = 0.32
-	coat_mat.roughness = 0.38
+	coat_mat.albedo_color = Color(0.12, 0.14, 0.13)
+	coat_mat.metallic = 0.05
+	coat_mat.roughness = 0.78
+	coat_mat.clearcoat_enabled = false
 	coat_mat.normal_enabled = true
 	coat_mat.normal_texture = _build_coat_fold_normal()
-	coat_mat.normal_scale = 0.95
+	coat_mat.normal_scale = 0.65
 	coat_mat.rim_enabled = true
-	coat_mat.rim = 1.0
-	coat_mat.rim_tint = 0.85
+	coat_mat.rim = 0.36
+	coat_mat.rim_tint = 0.55
 	coat_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 
 	if skel.find_bone("mixamorig_Hips") >= 0:
@@ -298,23 +370,28 @@ func _tint_player_meshes(n: Node) -> void:
 func _tint_player_meshes_rec(n: Node, fold_norm: ImageTexture) -> void:
 	if n is MeshInstance3D:
 		var mi: MeshInstance3D = n
-		var mat := StandardMaterial3D.new()
-		mat.albedo_color = Color(0.025, 0.13, 0.07) # Deep dark emerald-charcoal coat
-		mat.metallic = 0.56
-		mat.roughness = 0.28
-		mat.clearcoat_enabled = true
-		mat.clearcoat = 0.35
-		mat.clearcoat_roughness = 0.22
-		mat.normal_enabled = true
-		mat.normal_texture = fold_norm
-		mat.normal_scale = 0.65
-		mat.emission_enabled = true
-		mat.emission = Color(0.06, 0.38, 0.2) # Crisp dark-green silhouette glow
-		mat.emission_energy_multiplier = 0.42
-		mat.rim_enabled = true
-		mat.rim = 1.0
-		mat.rim_tint = 0.92
-		mi.material_override = mat
+		var mesh := mi.mesh
+		if mesh != null:
+			for s_idx in range(mesh.get_surface_count()):
+				var orig_m: Material = mesh.surface_get_material(s_idx)
+				var mat: StandardMaterial3D = (orig_m.duplicate() if orig_m is StandardMaterial3D else StandardMaterial3D.new())
+				# Keep real tactical gear/strap/jacket textures dark anthracite!
+				mat.albedo_color = Color(0.12, 0.14, 0.13)
+				mat.metallic = 0.08
+				mat.roughness = 0.76
+				mat.clearcoat_enabled = false
+				mat.clearcoat = 0.0
+				mat.normal_enabled = true
+				if mat.normal_texture == null:
+					mat.normal_texture = fold_norm
+				mat.normal_scale = 0.5
+				mat.emission_enabled = true
+				mat.emission = Color(0.09, 0.26, 0.18)
+				mat.emission_energy_multiplier = 0.16
+				mat.rim_enabled = true
+				mat.rim = 0.38
+				mat.rim_tint = 0.55
+				mi.set_surface_override_material(s_idx, mat)
 	for c in n.get_children():
 		_tint_player_meshes_rec(c, fold_norm)
 
@@ -409,18 +486,65 @@ func select_weapon(w: String) -> void:
 	elif w == "nailgun":
 		col = Color(0.35, 0.94, 1.0)
 		sc = Vector3(1.3, 1.3, 1.6)
+	elif w == "shotgun":
+		col = Color(0.98, 0.52, 0.16)
+		sc = Vector3(1.5, 1.3, 1.8)
+	elif w == "harpoon":
+		col = Color(0.98, 0.84, 0.22)
+		sc = Vector3(1.2, 1.2, 2.0)
+	elif w == "gravity":
+		col = Color(1.0, 0.65, 0.14)
+		sc = Vector3(1.8, 1.6, 1.6)
+	elif w == "saw":
+		col = Color(0.98, 0.28, 0.22)
+		sc = Vector3(1.4, 1.1, 1.6)
+	elif w == "uzi":
+		col = Color(0.45, 0.95, 0.85)
+		sc = Vector3(0.95, 0.95, 1.1)
+	elif w == "emp":
+		col = Color(0.28, 0.82, 1.0)
+		sc = Vector3(1.3, 1.3, 1.8)
+	elif w == "sticky":
+		col = Color(0.25, 0.98, 0.48)
+		sc = Vector3(1.4, 1.4, 1.5)
+	elif w == "railgun":
+		col = Color(0.25, 1.0, 0.72)
+		sc = Vector3(1.4, 1.4, 2.4)
+	elif w == "shuriken":
+		col = Color(0.88, 0.94, 1.0)
+		sc = Vector3(0.85, 0.85, 0.85)
+	elif w == "flamethrower":
+		col = Color(1.0, 0.42, 0.08)
+		sc = Vector3(1.6, 1.5, 2.1)
+	elif w == "bow":
+		col = Color(0.68, 0.48, 0.24)
+		sc = Vector3(1.2, 1.8, 1.1)
+	elif w == "crossbow":
+		col = Color(1.0, 0.25, 0.18)
+		sc = Vector3(1.7, 1.1, 1.8)
+	elif w == "landshark":
+		col = Color(0.28, 0.78, 1.0)
+		sc = Vector3(1.9, 1.4, 2.2)
+	elif w == "dualswords":
+		col = Color(0.22, 1.0, 0.72)
+		sc = Vector3(1.0, 1.0, 1.0)
 	elif w == "rocket":
 		col = Color(0.18, 0.85, 0.42)
 		sc = Vector3(2.0, 2.0, 3.4)
 	accent_mat.albedo_color = col
 	accent_mat.emission = col
-	var w_is_heavy := (w == "rocket" or w == "mg" or w == "sniper" or w == "nailgun")
+	var w_is_swords := (w == "dualswords")
+	var w_is_heavy := (w in ["rocket", "mg", "sniper", "nailgun", "shotgun", "harpoon", "gravity", "saw", "emp", "sticky", "railgun", "flamethrower", "crossbow", "landshark"])
 	if left_pistol_model != null:
-		left_pistol_model.visible = not w_is_heavy
+		left_pistol_model.visible = (not w_is_heavy and not w_is_swords)
 	if right_pistol_model != null:
-		right_pistol_model.visible = not w_is_heavy
+		right_pistol_model.visible = (not w_is_heavy and not w_is_swords)
 	if rocket_model != null:
 		rocket_model.visible = w_is_heavy
+	if left_sword_mesh != null:
+		left_sword_mesh.visible = w_is_swords
+	if right_sword_mesh != null:
+		right_sword_mesh.visible = w_is_swords
 	left_weapon.scale = sc
 	right_weapon.scale = Vector3.ONE if w_is_heavy else sc
 	if main_ref != null and main_ref.hud != null:
@@ -436,8 +560,13 @@ func _unhandled_input(event: InputEvent) -> void:
 		cam_yaw -= event.relative.x * 0.0024 * sens
 		cam_pitch = clampf(cam_pitch - event.relative.y * 0.0022 * sens, -1.05, 1.05)
 
-	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_MIDDLE:
-		_throw_grenade()
+	if event is InputEventMouseButton and event.pressed:
+		if event.button_index == MOUSE_BUTTON_MIDDLE:
+			_throw_grenade()
+		elif event.button_index == MOUSE_BUTTON_WHEEL_UP:
+			_cycle_weapon(-1)
+		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+			_cycle_weapon(1)
 
 	if event is InputEventKey and event.pressed and not event.echo:
 		match event.keycode:
@@ -463,6 +592,10 @@ func _unhandled_input(event: InputEvent) -> void:
 				select_weapon("sniper")
 			KEY_8:
 				select_weapon("nailgun")
+			KEY_9:
+				select_weapon("shotgun")
+			KEY_0:
+				select_weapon("harpoon")
 			KEY_G:
 				_throw_grenade()
 			KEY_C:
@@ -493,6 +626,13 @@ func _unhandled_input(event: InputEvent) -> void:
 				if main_ref != null and main_ref.hud != null:
 					var on: bool = main_ref.hud.toggle_bodycam()
 					main_ref.show_banner("BODYCAM-LOOK: AN [B]" if on else "BODYCAM-LOOK: AUS [B]", Color(0.95, 0.35, 0.35) if on else Color(0.75, 0.85, 0.92))
+
+func _cycle_weapon(step: int) -> void:
+	var idx := WEAPON_ORDER.find(weapon)
+	if idx < 0:
+		idx = 0
+	var next_idx := posmod(idx + step, WEAPON_ORDER.size())
+	select_weapon(WEAPON_ORDER[next_idx])
 
 func _handle_jump() -> void:
 	if zip_active:
@@ -641,7 +781,7 @@ func _trigger_shootdodge() -> void:
 func _start_reload() -> void:
 	if reload_timer > 0.0 or ammo >= max_ammo:
 		return
-	reload_timer = 1.1
+	reload_timer = 0.55 # -50% faster reload!
 	main_ref.play_sfx("reload")
 	main_ref.show_banner("NACHLADEN...", Color(0.22, 0.74, 0.97))
 
@@ -785,6 +925,104 @@ func _handle_attack() -> void:
 		muzzle_timer = 0.04
 		main_ref.play_sfx("ricochet")
 		main_ref.spawn_nail(origin, (aim - origin).normalized() * 118.0) # Laser-precise center trajectory!
+	elif weapon == "shotgun":
+		fire_cooldown = 0.36 if infinite_fire else 0.58
+		recoil = 0.65
+		shake = maxf(shake, 0.22)
+		muzzle_light.position = Vector3(0.22, 1.48, -1.1)
+		muzzle_light.light_energy = 6.5
+		muzzle_timer = 0.06
+		main_ref.play_sfx("rocket")
+		for i in range(8):
+			var sp := Vector3(randf_range(-0.065, 0.065), randf_range(-0.045, 0.045), randf_range(-0.065, 0.065))
+			main_ref.spawn_bullet(origin, (dir + sp).normalized(), true, 18.0, 88.0, 3.8)
+	elif weapon == "harpoon":
+		fire_cooldown = 0.48 if infinite_fire else 0.72
+		recoil = 0.42
+		main_ref.fire_harpoon(origin, dir)
+	elif weapon == "gravity":
+		fire_cooldown = 0.32 if infinite_fire else 0.48
+		recoil = 0.55
+		shake = maxf(shake, 0.22)
+		if gravity_held_body != null and is_instance_valid(gravity_held_body):
+			# Half-Life 2 Launch: fire held object at 48 m/s straight down crosshair!
+			var rb := gravity_held_body
+			gravity_held_body = null
+			rb.freeze = false
+			rb.gravity_scale = 1.0
+			rb.linear_velocity = dir * 48.0
+			main_ref.play_sfx("explosion")
+			main_ref.spawn_shockwave(rb.global_position, Color(1.0, 0.72, 0.18), 3.0)
+			main_ref.show_banner("GRAVITY LAUNCH!", Color(1.0, 0.72, 0.18))
+		else:
+			main_ref.fire_gravity_gun(origin, dir)
+	elif weapon == "saw":
+		fire_cooldown = 0.28 if infinite_fire else 0.44
+		recoil = 0.38
+		main_ref.play_sfx("claw")
+		main_ref.spawn_saw(origin, dir * 48.0)
+	elif weapon == "uzi":
+		fire_cooldown = 0.035 if infinite_fire else 0.048
+		recoil = 0.16
+		shake = maxf(shake, 0.04)
+		gun_hand = -gun_hand
+		var usp := Vector3(randf_range(-0.018, 0.018), randf_range(-0.014, 0.014), randf_range(-0.018, 0.018))
+		var u_orig := origin + global_transform.basis.x * (gun_hand * 0.18)
+		main_ref.play_sfx("shoot")
+		main_ref.spawn_bullet(u_orig, (dir + usp).normalized(), true, 16.0, 96.0, 2.8)
+		main_ref.spawn_shell_casing(u_orig, global_transform.basis.x * gun_hand)
+	elif weapon == "emp":
+		fire_cooldown = 0.42 if infinite_fire else 0.65
+		recoil = 0.32
+		main_ref.fire_emp_arc(origin, dir)
+	elif weapon == "sticky":
+		fire_cooldown = 0.38 if infinite_fire else 0.62
+		recoil = 0.36
+		main_ref.play_sfx("jump")
+		main_ref.spawn_sticky(origin, dir * 34.0 + Vector3(0, 2.8, 0))
+	elif weapon == "railgun":
+		fire_cooldown = 0.65 if infinite_fire else 1.15
+		recoil = 0.85
+		shake = maxf(shake, 0.35)
+		main_ref.fire_railgun_beam(origin, dir)
+	elif weapon == "shuriken":
+		fire_cooldown = 0.42 if infinite_fire else 0.56
+		recoil = 0.22
+		main_ref.play_sfx("claw")
+		main_ref.spawn_shuriken(origin, dir * 72.0) # 1st star immediately, 2 more follow in rapid line!
+		shuriken_burst_left = 2
+		shuriken_burst_timer = 0.09
+	elif weapon == "flamethrower":
+		fire_cooldown = 0.055
+		recoil = 0.08
+		var fsp := Vector3(randf_range(-0.06, 0.06), randf_range(-0.04, 0.04), randf_range(-0.06, 0.06))
+		main_ref.spawn_flame(origin + dir * 0.8, (dir + fsp).normalized() * 24.0)
+	elif weapon == "bow":
+		fire_cooldown = 0.34 if infinite_fire else 0.52
+		recoil = 0.28
+		shake = maxf(shake, 0.05)
+		main_ref.play_sfx("claw")
+		main_ref.spawn_arrow(origin, (aim - origin).normalized() * 78.0 + Vector3(0, 1.2, 0))
+	elif weapon == "crossbow":
+		fire_cooldown = 0.48 if infinite_fire else 0.78
+		recoil = 0.42
+		shake = maxf(shake, 0.14)
+		main_ref.play_sfx("ricochet")
+		main_ref.spawn_explosive_bolt(origin, (aim - origin).normalized() * 92.0 + Vector3(0, 0.6, 0))
+	elif weapon == "landshark":
+		fire_cooldown = 0.65 if infinite_fire else 1.2
+		recoil = 0.48
+		shake = maxf(shake, 0.16)
+		main_ref.spawn_land_shark(origin, dir)
+	elif weapon == "dualswords":
+		fire_cooldown = 0.24
+		recoil = 0.48
+		shake = maxf(shake, 0.12)
+		var fwd := -global_transform.basis.z
+		velocity += fwd * 7.5
+		main_ref.play_sfx("claw")
+		main_ref.spawn_shockwave(origin + fwd * 1.9, Color(0.22, 1.0, 0.72), 3.6)
+		main_ref.melee_damage(global_position, 4.6, 95.0)
 	elif weapon == "rocket":
 		if not infinite_fire:
 			if rockets <= 0:
@@ -853,7 +1091,8 @@ func _physics_process(delta: float) -> void:
 		return
 
 	# Bullet Time intent passed to centralized BulletTimeManager in Main.gd!
-	var want_bt := infinite_bt or ((Input.is_key_pressed(KEY_SHIFT) or Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) or shootdodge_timer > 0.0) and bullet_time > 1.0)
+	var rmb_bt := Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) and weapon != "sniper" and weapon != "gravity"
+	var want_bt := infinite_bt or ((Input.is_key_pressed(KEY_SHIFT) or rmb_bt or shootdodge_timer > 0.0) and bullet_time > 1.0)
 	bt_active = want_bt
 
 	# Real-time delta compensating for Engine.time_scale so player moves crisply at 0.464x in BT
@@ -891,6 +1130,15 @@ func _physics_process(delta: float) -> void:
 	wall_kick_lock = maxf(0.0, wall_kick_lock - raw_dt)
 	gunfu_cooldown = maxf(0.0, gunfu_cooldown - raw_dt)
 	throw_cooldown = maxf(0.0, throw_cooldown - raw_dt)
+	if shuriken_burst_left > 0:
+		shuriken_burst_timer -= player_dt
+		if shuriken_burst_timer <= 0.0:
+			shuriken_burst_left -= 1
+			shuriken_burst_timer = 0.09
+			var b_orig := global_position + Vector3(0, 1.48, 0)
+			var b_dir := (_get_aim_point() - b_orig).normalized()
+			main_ref.play_sfx("claw")
+			main_ref.spawn_shuriken(b_orig, b_dir * 72.0)
 
 	# Movement
 	var move_dir := _get_move_input_dir()
@@ -923,18 +1171,34 @@ func _physics_process(delta: float) -> void:
 			velocity.x = lerpf(velocity.x, 0.0, minf(1.0, player_dt * 2.2))
 			velocity.z = lerpf(velocity.z, 0.0, minf(1.0, player_dt * 2.2))
 		elif wall_kick_lock <= 0.0:
-			var spd := 15.5 if wall_running else 11.5
-			velocity.x = lerpf(velocity.x, move_dir.x * spd, minf(1.0, player_dt * 12.0))
-			velocity.z = lerpf(velocity.z, move_dir.z * spd, minf(1.0, player_dt * 12.0))
+			# Snappy inertia: crisp acceleration, strong ground friction & clean air_control!
+			var target_spd := 16.5 if wall_running else 13.0
+			var accel := 72.0
+			var friction := 56.0
+			var air_control := 18.0
+			var target_vel := move_dir * target_spd
+			if is_on_floor() or wall_running:
+				var rate := accel if move_dir.length_squared() > 0.01 else friction
+				velocity.x = move_toward(velocity.x, target_vel.x, rate * player_dt)
+				velocity.z = move_toward(velocity.z, target_vel.z, rate * player_dt)
+			else:
+				velocity.x = move_toward(velocity.x, target_vel.x, air_control * player_dt)
+				velocity.z = move_toward(velocity.z, target_vel.z, air_control * player_dt)
 
 		if wall_running:
 			velocity.y = maxf(-1.6, velocity.y - 8.0 * grav_mult * player_dt)
 		else:
-			velocity.y -= 32.0 * grav_mult * player_dt
+			# Asymmetric Jump Gravity: 1.7x heavier while falling so jumps & dives feel weighty!
+			var grav_val := 28.0 if velocity.y > 0.0 else 47.6
+			velocity.y -= grav_val * grav_mult * player_dt
 
 	move_and_slide()
 
 	if is_on_floor():
+		if not was_on_floor:
+			# Heavy landing squash + camera dip!
+			squash_y = 0.76
+			cam_pivot.position.y = 1.48
 		jumps_left = 2
 		wall_running = false
 	elif is_on_wall() and move_dir.length_squared() > 0.05:
@@ -957,10 +1221,22 @@ func _physics_process(delta: float) -> void:
 	var aim_up := maxf(0.0, cam_pitch)
 	var target_len := 0.25 if sniper_scoped else maxf(1.75, (2.5 if want_bt else 3.7) - aim_up * 1.45)
 	spring_arm.spring_length = lerpf(spring_arm.spring_length, target_len, 0.26 if sniper_scoped else 0.16)
-	camera.fov = lerpf(camera.fov, 16.0 if sniper_scoped else (76.0 if zip_active else (44.0 if weapon == "sniper" else (52.0 if want_bt else 68.0))), 0.26 if sniper_scoped else 0.16)
+	var dive_fov_kick := 8.0 if (shootdodge_timer > 0.0 or roll_timer > 0.0) else 0.0
+	camera.fov = lerpf(camera.fov, 16.0 if sniper_scoped else (76.0 if zip_active else (44.0 if weapon == "sniper" else ((52.0 if want_bt else 68.0) + dive_fov_kick))), 0.26 if sniper_scoped else 0.18)
 
-	# Realistic head-bob + marble bootstep audio + wallrun boot dust!
+	# Realistic head-bob + braking/recoil squash & stretch (volume-preserving weight!)
 	var move_spd := Vector2(velocity.x, velocity.z).length()
+	if was_on_floor and not is_on_floor() and velocity.y > 4.0:
+		squash_y = 1.18 # Launch stretch!
+	elif is_on_floor() and prev_move_spd - move_spd > 4.2:
+		squash_y = minf(squash_y, 0.88) # Braking weight compression!
+	if recoil > 0.25:
+		squash_y = minf(squash_y, 0.91)
+	was_on_floor = is_on_floor()
+	prev_move_spd = move_spd
+	squash_y = lerpf(squash_y, 1.0, minf(1.0, raw_dt * 11.0))
+	var sq_xz := 1.0 / sqrt(maxf(0.5, squash_y))
+	rig_root.scale = Vector3(sq_xz, squash_y, sq_xz)
 	if slide_timer > 0.0:
 		cam_pivot.position.y = lerpf(cam_pivot.position.y, 0.92, 0.28)
 	elif is_on_floor() and move_spd > 1.8:
@@ -990,14 +1266,19 @@ func _physics_process(delta: float) -> void:
 		camera.h_offset = 0.0
 		camera.v_offset = 0.0
 
-	# Skeletal animation switching (Xbot.glb: idle / run) + Shootdodge/Wallrun tilt!
+	# Speed-locked Skeletal Animation (snappy 0.09s crossfade, no double BT slowdown!)
 	var mspd := Vector2(velocity.x, velocity.z).length()
 	if anim_player != null:
-		var target_anim := "run" if mspd > 1.2 else "idle"
+		var run_name := "Run" if anim_player.has_animation("Run") else "run"
+		var idle_name := "Idle" if anim_player.has_animation("Idle") else "idle"
+		var target_anim := run_name if mspd > 0.85 else idle_name
 		if target_anim != current_anim and anim_player.has_animation(target_anim):
-			anim_player.play(target_anim, 0.18)
+			anim_player.play(target_anim, 0.09)
 			current_anim = target_anim
-		anim_player.speed_scale = 1.0 if want_bt else 1.2
+		if target_anim == run_name:
+			anim_player.speed_scale = clampf(mspd / 6.2, 0.55, 2.2)
+		else:
+			anim_player.speed_scale = 1.0
 	if roll_timer > 0.0:
 		roll_timer = maxf(0.0, roll_timer - player_dt)
 		# Smooth Max-Payne-style horizontal directional dive (ease in -> hold outstretched mid-air -> smooth recovery!)
@@ -1015,16 +1296,51 @@ func _physics_process(delta: float) -> void:
 			if hidx >= 0:
 				player_skel.set_bone_pose_rotation(hidx, Quaternion.from_euler(Vector3(-target_x * 0.45, 0.0, -target_z * 0.35)))
 	else:
+		# Momentum-driven lean/tilt into turns & strafes (no stiff upright sliding!)
+		var lvel := global_transform.basis.inverse() * Vector3(velocity.x, 0.0, velocity.z)
+		var lean_z := clampf(-lvel.x * 0.02, -0.18, 0.18)
+		var lean_x := clampf(lvel.z * 0.015, -0.16, 0.16)
 		rig_root.position.y = lerpf(rig_root.position.y, 0.0, 0.22)
-		rig_root.rotation.z = lerpf(rig_root.rotation.z, 0.0, 0.22)
-		var base_rx := deg_to_rad(-66) if shootdodge_timer > 0.0 else (deg_to_rad(-42) if slide_timer > 0.0 else (deg_to_rad(-12) if wall_running else 0.0))
-		rig_root.rotation.x = lerpf(rig_root.rotation.x, base_rx, 0.22)
+		rig_root.rotation.z = lerpf(rig_root.rotation.z, lean_z, 0.18)
+		var base_rx := deg_to_rad(-66) if shootdodge_timer > 0.0 else (deg_to_rad(-42) if slide_timer > 0.0 else (deg_to_rad(-12) if wall_running else lean_x))
+		rig_root.rotation.x = lerpf(rig_root.rotation.x, base_rx, 0.18)
 	if left_hand_attach != null and right_hand_attach != null:
 		left_weapon.position = weapon_base_offset + Vector3(0.0, recoil * 0.04, 0.0)
 		right_weapon.position = weapon_base_offset + Vector3(0.0, recoil * 0.04, 0.0)
 	else:
 		left_weapon.position.y = 1.08 + sin(anim_time * 4.0) * 0.02 + recoil * 0.08
 		right_weapon.position.y = 1.08 + sin(anim_time * 4.0) * 0.02 + recoil * 0.08
+
+	# Half-Life 2 Gravity Gun: Hold RMB to pull & levitate debris/ragdolls/shells right in front of you!
+	if weapon == "gravity" and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		var g_orig := global_position + Vector3(0, 1.48, 0)
+		var g_dir := (_get_aim_point() - g_orig).normalized()
+		if gravity_held_body == null or not is_instance_valid(gravity_held_body):
+			var best_rb: RigidBody3D = null
+			var best_d := 22.0
+			for arr in [main_ref.ragdolls, main_ref.rigid_debris, main_ref.shell_casings]:
+				for cand in arr:
+					if is_instance_valid(cand):
+						var cd: float = cand.global_position.distance_to(g_orig)
+						if cd < best_d:
+							var to_c: Vector3 = (cand.global_position - g_orig).normalized()
+							if to_c.dot(g_dir) > 0.65:
+								best_d = cd
+								best_rb = cand
+			if best_rb != null:
+				gravity_held_body = best_rb
+				gravity_held_body.freeze = false
+				gravity_held_body.gravity_scale = 0.0
+				main_ref.play_sfx("consume")
+		if gravity_held_body != null and is_instance_valid(gravity_held_body):
+			var hold_pt := g_orig + g_dir * 3.8
+			var pull := hold_pt - gravity_held_body.global_position
+			gravity_held_body.linear_velocity = pull * 14.0
+			gravity_held_body.angular_velocity *= 0.85
+	elif gravity_held_body != null:
+		if is_instance_valid(gravity_held_body):
+			gravity_held_body.gravity_scale = 1.0
+		gravity_held_body = null
 
 	if (infinite_fire or Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)) and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		_handle_attack()

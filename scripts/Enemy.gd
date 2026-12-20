@@ -23,6 +23,9 @@ var max_mag_ammo: int = 6
 var reload_timer: float = 0.0
 var suppression: float = 0.0
 var telegraph_timer: float = 0.0
+var recoil_follow_timer: float = 0.0
+var turn_lag: float = 0.0
+var prev_yaw: float = 0.0
 var telegraph_target: Vector3 = Vector3.ZERO
 var laser_mesh: MeshInstance3D = null
 var radio_cooldown: float = 0.0
@@ -32,6 +35,10 @@ var cover_pillar: Node3D = null
 var peek_side: float = 1.0
 var hit_flash: float = 0.0
 var hit_recoil_timer: float = 0.0
+var hit_overlay_timer: float = 0.0
+var hit_overlay_side: float = 1.0
+var squash_y: float = 1.0
+var was_on_floor_e: bool = true
 var hit_recoil_bone: String = ""
 var hit_recoil_euler: Vector3 = Vector3.ZERO
 var hit_recoil_base: Quaternion = Quaternion.IDENTITY
@@ -132,25 +139,25 @@ func _build_coat_fold_normal() -> ImageTexture:
 
 func _build_humanoid_rig(s: float) -> void:
 	rig_root.scale = Vector3.ONE * s
-	# Desaturated cool charcoal/slate-green palette with hard crimson/amber rim contrast!
-	var coat_col := Color(0.19, 0.21, 0.2) if enemy_type == "heavy" else Color(0.22, 0.25, 0.26)
+	# Brighter cool tactical slate / amber palette so enemies read clearly against the dark lobby!
+	var coat_col := Color(0.48, 0.44, 0.36) if enemy_type == "heavy" else Color(0.42, 0.46, 0.48)
 	var emis_col := Color(0.95, 0.48, 0.1) if enemy_type == "heavy" else Color(0.88, 0.14, 0.24)
 
 	body_mat = StandardMaterial3D.new()
 	body_mat.albedo_color = coat_col
 	body_mat.emission_enabled = true
-	body_mat.emission = emis_col * 0.45
-	body_mat.emission_energy_multiplier = 1.05
-	body_mat.roughness = 0.34
-	body_mat.metallic = 0.48
-	body_mat.clearcoat_enabled = true
-	body_mat.clearcoat = 0.28
+	body_mat.emission = emis_col * 0.35
+	body_mat.emission_energy_multiplier = 0.55
+	body_mat.roughness = 0.80
+	body_mat.metallic = 0.06
+	body_mat.clearcoat_enabled = false
+	body_mat.clearcoat = 0.0
 	body_mat.normal_enabled = true
 	body_mat.normal_texture = _build_coat_fold_normal()
-	body_mat.normal_scale = 0.72
+	body_mat.normal_scale = 0.65
 	body_mat.rim_enabled = true
-	body_mat.rim = 1.0
-	body_mat.rim_tint = 0.85
+	body_mat.rim = 0.55
+	body_mat.rim_tint = 0.65
 
 	# Real rigged & animated tactical soldier (Soldier.glb: Idle / Walk / Run!)
 	var sol_scene: PackedScene = load("res://assets/models/Soldier.glb")
@@ -177,7 +184,7 @@ func _build_humanoid_rig(s: float) -> void:
 			vmat.roughness = 0.05
 			vmat.emission_enabled = true
 			vmat.emission = emis_col
-			vmat.emission_energy_multiplier = 2.4
+			vmat.emission_energy_multiplier = 3.0
 			visor.material_override = vmat
 			h_att.add_child(visor)
 			head_node = h_att # Track exact animated mixamorig_Head bone for precise headshots!
@@ -206,18 +213,18 @@ func _apply_enemy_mat(n: Node) -> void:
 				var orig_m: Material = mesh.surface_get_material(s_idx)
 				if orig_m is StandardMaterial3D:
 					var m: StandardMaterial3D = orig_m.duplicate()
-					# Preserve Soldier.glb's real diffuse/armor/pouch textures while tinting for cool Schwarz contrast!
-					m.albedo_color = Color(0.76, 0.84, 0.82) if enemy_type == "trooper" else Color(0.88, 0.78, 0.62)
-					m.roughness = 0.38
-					m.metallic = 0.42
-					m.clearcoat_enabled = true
-					m.clearcoat = 0.25
+					# Preserve Soldier.glb's real textures at full brightness with matte roughness & clear rim!
+					m.albedo_color = Color(0.95, 0.98, 0.98) if enemy_type == "trooper" else Color(1.0, 0.92, 0.78)
+					m.roughness = 0.76
+					m.metallic = 0.08
+					m.clearcoat_enabled = false
+					m.clearcoat = 0.0
 					m.rim_enabled = true
-					m.rim = 1.0
-					m.rim_tint = 0.88
+					m.rim = 0.55
+					m.rim_tint = 0.65
 					m.emission_enabled = true
-					m.emission = Color(0.88, 0.14, 0.24) * 0.28 if enemy_type == "trooper" else Color(0.95, 0.48, 0.1) * 0.32
-					m.emission_energy_multiplier = 0.65
+					m.emission = Color(0.88, 0.22, 0.28) * 0.28 if enemy_type == "trooper" else Color(0.98, 0.55, 0.18) * 0.30
+					m.emission_energy_multiplier = 0.62
 					mi.set_surface_override_material(s_idx, m)
 					enemy_mats.append(m)
 				else:
@@ -335,6 +342,9 @@ func take_damage(amount: float, is_headshot: bool = false, hit_pos: Vector3 = Ve
 		return
 	hp -= amount
 	hit_flash = 0.14
+	hit_overlay_timer = 0.34 # Instant full upper-body hit-reaction overlay!
+	hit_overlay_side = 1.0 if randf() > 0.5 else -1.0
+	squash_y = 0.82 # Crisp impact compression!
 	cond_heavy_damage = true
 	stun_timer = max(stun_timer, 0.28 if is_headshot else 0.15)
 	# Realistic hit stagger flinch backward (extra strong knockback for Nailgun!)
@@ -436,7 +446,7 @@ func _sever_limb(limb_key: String, bone_name: String, hit_pos: Vector3, hit_dir:
 
 	# Spawn flying physics severed limb chunk (Jolt Physics!)
 	var rb := RigidBody3D.new()
-	rb.collision_layer = 0
+	rb.collision_layer = 8 # Shootable severed limb chunk!
 	rb.collision_mask = 1
 	rb.mass = 0.55
 	rb.position = hit_pos if hit_pos != Vector3.ZERO else global_position + Vector3(0, 1.3, 0)
@@ -468,9 +478,11 @@ func _spawn_ragdoll(hit_pos: Vector3, hit_dir: Vector3 = Vector3.ZERO, is_headsh
 		anim_player.stop()
 	# Transfer enemy mesh into a real physics RigidBody3D driven by the EXACT bullet impact point & direction!
 	var rb := RigidBody3D.new()
-	rb.collision_layer = 0
+	rb.collision_layer = 8 # Shootable ragdoll layer so bullets push dead bodies!
 	rb.collision_mask = 1 # World floor, columns & walls
 	rb.mass = 1.8 if enemy_type == "heavy" else 1.2
+	if main_ref != null and "debris_phys" in main_ref and main_ref.debris_phys != null:
+		rb.physics_material_override = main_ref.debris_phys
 	rb.position = global_position + Vector3(0, 1.0, 0)
 	var cs := CollisionShape3D.new()
 	var cap := CapsuleShape3D.new()
@@ -675,18 +687,83 @@ func _physics_process(delta: float) -> void:
 			for lk in severed_limbs.keys():
 				sskel.set_bone_pose_scale(int(severed_limbs[lk]), Vector3.ONE * 0.001)
 
-	# Leg-hit loss of balance: enemy leans sharply, wobbles (synced to Bullet-Time!), and drops movement speed!
+	# Instant Hit-Reaction Overlay (physically overrides Idle/Run so every shot reads immediately!)
+	if hit_overlay_timer > 0.0 and enemy_type != "drone" and rig_root != null:
+		hit_overlay_timer = maxf(0.0, hit_overlay_timer - delta)
+		var ov_w := pow(hit_overlay_timer / 0.34, 0.7)
+		rig_root.rotation.x = maxf(rig_root.rotation.x, 0.52 * ov_w)
+		rig_root.rotation.z = lerpf(rig_root.rotation.z, 0.24 * hit_overlay_side * ov_w, 0.45)
+		rig_root.position.y = lerpf(rig_root.position.y, -0.18 * ov_w, 0.45)
+		var ov_skel := _find_skeleton(rig_root)
+		if ov_skel != null:
+			for bn in ["mixamorig_Spine", "mixamorig_Spine2"]:
+				var sbi := ov_skel.find_bone(bn)
+				if sbi >= 0:
+					ov_skel.set_bone_pose_rotation(sbi, ov_skel.get_bone_pose_rotation(sbi) * Quaternion.from_euler(Vector3(0.42 * ov_w, 0.14 * hit_overlay_side * ov_w, 0.0)))
+
+	# Volume-preserving Squash & Stretch weight on enemy landing/impact
+	var cur_on_floor := is_on_floor()
+	if cur_on_floor and not was_on_floor_e:
+		squash_y = 0.78
+	was_on_floor_e = cur_on_floor
+	squash_y = lerpf(squash_y, 1.0, minf(1.0, delta * 10.0))
+	if rig_root != null and enemy_type != "drone":
+		var es_base: float = 1.18 if enemy_type == "heavy" else 1.0
+		var es_xz: float = es_base / sqrt(maxf(0.5, squash_y))
+		rig_root.scale = Vector3(es_xz, es_base * squash_y, es_xz)
+
+	# Clear Silhouette Readability + Cubic Easing + Secondary Motion + Anticipation/Follow-Through!
 	anim_phase += delta
+	if recoil_follow_timer > 0.0:
+		recoil_follow_timer = maxf(0.0, recoil_follow_timer - delta)
+	var ease_w := 1.0 - pow(1.0 - clampf(delta * 10.0, 0.0, 1.0), 3.0) # Smooth TRANS_CUBIC EASE_OUT!
+	var move_spd_pre := Vector2(velocity.x, velocity.z).length()
+	var run_bob := sin(anim_phase * 11.5) * 0.045 if move_spd_pre > 1.0 else 0.0
+	var run_sway := sin(anim_phase * 5.75) * 0.032 if move_spd_pre > 1.0 else 0.0
+
 	if stumble_timer > 0.0 and enemy_type != "drone" and rig_root != null:
 		stumble_timer = maxf(0.0, stumble_timer - delta)
 		var st_w := stumble_timer / 1.15
-		rig_root.rotation.x = 0.48 * st_w + sin(anim_phase * 18.0) * 0.14 * st_w
-		rig_root.rotation.z = 0.42 * stumble_side * st_w
-		rig_root.position.y = -0.28 * st_w
+		rig_root.rotation.x = lerpf(rig_root.rotation.x, 0.48 * st_w + sin(anim_phase * 18.0) * 0.14 * st_w, ease_w)
+		rig_root.rotation.z = lerpf(rig_root.rotation.z, 0.42 * stumble_side * st_w, ease_w)
+		rig_root.position.y = lerpf(rig_root.position.y, -0.28 * st_w, ease_w)
 	elif rig_root != null and enemy_type != "drone":
-		rig_root.rotation.x = lerpf(rig_root.rotation.x, 0.0, 0.2)
-		rig_root.rotation.z = lerpf(rig_root.rotation.z, 0.0, 0.2)
-		rig_root.position.y = lerpf(rig_root.position.y, 0.0, 0.2)
+		var tgt_rx := 0.0
+		var tgt_rz := run_sway + clampf(turn_lag * 0.12, -0.14, 0.14)
+		var tgt_y := run_bob
+		if telegraph_timer > 0.0:
+			# Anticipation: braced upright aim stance leaning slightly back before shot!
+			tgt_rx = -0.12
+			tgt_y = 0.04
+		elif recoil_follow_timer > 0.0:
+			# Follow-through: damped backward recoil kick after shot!
+			var rf := recoil_follow_timer / 0.28
+			tgt_rx = 0.26 * rf * rf
+			tgt_y = -0.05 * rf
+		elif schedule == "SCHED_RELOAD":
+			# Clear readability: deep crouch while reloading!
+			tgt_rx = 0.42
+			tgt_y = -0.34
+		elif ai_state == "suppressed" or schedule == "SCHED_EVADE_DANGER":
+			# Deep ducked cover silhouette under suppression!
+			tgt_rx = 0.34
+			tgt_y = -0.38
+		elif schedule == "SCHED_FLANK":
+			# Aggressive forward sprint lean!
+			tgt_rx = -0.2
+		rig_root.rotation.x = lerpf(rig_root.rotation.x, tgt_rx, ease_w)
+		rig_root.rotation.z = lerpf(rig_root.rotation.z, tgt_rz, ease_w)
+		rig_root.position.y = lerpf(rig_root.position.y, tgt_y, ease_w)
+
+		# Secondary motion on upper body / right weapon arm during anticipation & recoil!
+		var pskel := _find_skeleton(rig_root)
+		if pskel != null:
+			var sp_idx := pskel.find_bone("mixamorig_Spine2")
+			if sp_idx >= 0:
+				var sq := pskel.get_bone_pose_rotation(sp_idx)
+				var sp_twist := clampf(-turn_lag * 0.22, -0.28, 0.28)
+				var sp_pitch := -0.16 if telegraph_timer > 0.0 else (0.28 * (recoil_follow_timer / 0.28) if recoil_follow_timer > 0.0 else 0.0)
+				pskel.set_bone_pose_rotation(sp_idx, sq * Quaternion.from_euler(Vector3(sp_pitch, sp_twist, 0.0)))
 
 	if stun_timer > 0.0:
 		stun_timer -= delta
@@ -700,9 +777,13 @@ func _physics_process(delta: float) -> void:
 	var flat_dist := flat.length()
 	var move_dir := flat.normalized() if flat_dist > 0.01 else Vector3.ZERO
 
-	# Look horizontally toward player
+	# Smooth cubic yaw turning (no jerky snapping!) + secondary turn_lag for arms/torso
 	if flat_dist > 0.1:
-		look_at(Vector3(player_ref.global_position.x, global_position.y, player_ref.global_position.z), Vector3.UP)
+		var target_yaw := atan2(to_player.x, to_player.z) + PI
+		var new_yaw := lerp_angle(rotation.y, target_yaw, minf(1.0, delta * 6.5))
+		turn_lag = lerpf(turn_lag, wrapf(new_yaw - prev_yaw, -PI, PI) * 8.0, minf(1.0, delta * 7.0))
+		prev_yaw = new_yaw
+		rotation.y = new_yaw
 
 	if enemy_type == "drone":
 		for r in rotors:
@@ -862,13 +943,14 @@ func _physics_process(delta: float) -> void:
 			velocity.y = 0.0
 		move_and_slide()
 
-		# Skeletal Animation switching (Soldier.glb: Run / Idle!)
+		# Smooth crossfade Skeletal Animation switching (0.35s blend!)
 		var move_spd := Vector2(velocity.x, velocity.z).length()
 		if anim_player != null:
 			var target_a := "Run" if move_spd > 0.6 else "Idle"
 			if target_a != current_anim and anim_player.has_animation(target_a):
-				anim_player.play(target_a, 0.2)
+				anim_player.play(target_a, 0.35)
 				current_anim = target_a
+			anim_player.speed_scale = clampf(move_spd / 4.2, 0.72, 1.35) if target_a == "Run" else 1.0
 
 	# Half-Life: Alyx red laser telegraph (0.38s aim warning) before firing!
 	var gun_pos := global_position + Vector3(0, 0.0 if enemy_type == "drone" else 1.45, 0)
@@ -896,6 +978,7 @@ func _physics_process(delta: float) -> void:
 			var flight_t := dist_t / e_speed
 			var comp_target := telegraph_target + Vector3(0, 0.5 * e_drop * gscale * flight_t * flight_t, 0)
 			main_ref.spawn_bullet(gun_pos, (comp_target - gun_pos).normalized(), false, dmg, e_speed, e_drop)
+			recoil_follow_timer = 0.28 # Smooth damped follow-through recoil settle!
 			fire_timer = 1.2 if enemy_type == "heavy" else 1.7
 	else:
 		if laser_mesh != null:
