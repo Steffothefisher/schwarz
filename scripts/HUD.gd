@@ -713,7 +713,12 @@ func _process(delta: float) -> void:
 		if crosshair_dot != null:
 			crosshair_dot.visible = not show_scope
 	bt_vig.color.a = lerpf(bt_vig.color.a, 0.18 if p.bt_active else 0.0, 0.14)
-	hp_bar.value = (p.hp / p.max_hp) * 100.0
+	var hp_pct := clampf(p.hp / maxf(1.0, p.max_hp), 0.0, 1.0)
+	hp_bar.value = hp_pct * 100.0
+	var hp_fill_style: StyleBoxFlat = hp_bar.get_theme_stylebox("fill") as StyleBoxFlat
+	if hp_fill_style != null:
+		var hp_col := Color(0.95, 0.18, 0.18).lerp(Color(0.98, 0.80, 0.12), clampf(hp_pct * 2.0, 0.0, 1.0)) if hp_pct < 0.5 else Color(0.98, 0.80, 0.12).lerp(Color(0.20, 0.88, 0.36), clampf((hp_pct - 0.5) * 2.0, 0.0, 1.0))
+		hp_fill_style.bg_color = Color(hp_col.r, hp_col.g, hp_col.b, 0.78)
 	bt_bar.value = (p.bullet_time / p.max_bullet_time) * 100.0
 	if bt_lbl != null:
 		bt_lbl.text = "BULLET TIME ∞ [P]" if p.infinite_bt else "FOCUS // BULLET TIME"

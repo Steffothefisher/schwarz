@@ -68,6 +68,7 @@ var player_ragdoll: RigidBody3D = null
 var gunfu_cooldown: float = 0.0
 var shuriken_burst_left: int = 0
 var shuriken_burst_timer: float = 0.0
+var shuriken_burst_dir: Vector3 = Vector3.FORWARD
 var throw_cooldown: float = 0.0
 var fire_cooldown: float = 0.0
 var recoil: float = 0.0
@@ -96,6 +97,8 @@ var spring_arm: SpringArm3D = null
 var camera: Camera3D = null
 var rig_root: Node3D = null
 var anim_player: AnimationPlayer = null
+var anim_tree: AnimationTree = null
+var current_blend_pos: Vector2 = Vector2.ZERO
 var current_anim: String = ""
 var pelvis: Node3D = null
 var left_arm: Node3D = null
@@ -167,8 +170,8 @@ func _build_articulated_rig() -> void:
 						a.loop_mode = Animation.LOOP_LINEAR
 			var start_a := "Idle" if anim_player.has_animation("Idle") else "idle"
 			if anim_player.has_animation(start_a):
-				anim_player.play(start_a)
 				current_anim = start_a
+			_setup_animation_tree(model, anim_player)
 
 	# Subtle contact blob shadow decal beneath player (inspired by tps-demo effects_shared/blob_shadow.tres)
 	if main_ref != null and "blob_shadow_tex" in main_ref and main_ref.blob_shadow_tex != null:
@@ -411,6 +414,68 @@ func _tint_player_meshes_rec(n: Node, fold_norm: ImageTexture) -> void:
 				mi.set_surface_override_material(s_idx, mat)
 	for c in n.get_children():
 		_tint_player_meshes_rec(c, fold_norm)
+
+func _setup_animation_tree(model: Node3D, ap: AnimationPlayer) -> void:
+	# Godot 4 TPS-Demo AnimationTree: BlendSpace2D (Continuous) -> TimeScale (BT-compensated) -> output
+	# Root motion stays disabled for snappy shooter responsiveness.
+	var has_idle := ap.has_animation("Idle")
+	var has_walk := ap.has_animation("Walk")
+	var has_run := ap.has_animation("Run")
+	if not (has_idle and (has_walk or has_run)):
+		return
+
+	var tree := AnimationTree.new()
+	tree.name = "AnimationTree"
+	var root_node := model.get_node_or_null(".")
+	model.add_child(tree)
+	tree.anim_player = tree.get_path_to(ap)
+	if root_node != null:
+		tree.root_node = tree.get_path_to(root_node)
+
+	var blend_tree := AnimationNodeBlendTree.new()
+
+	var bs := AnimationNodeBlendSpace2D.new()
+	bs.blend_mode = AnimationNodeBlendSpace2D.BLEND_MODE_INTERPOLATED
+	bs.min_space = Vector2(-1.0, -1.0)
+	bs.max_space = Vector2(1.0, 1.0)
+	bs.auto_triangles = true
+
+	var n_idle := AnimationNodeAnimation.new()
+	n_idle.animation = &"Idle"
+	bs.add_blend_point(n_idle, Vector2(0.0, 0.0), -1, &"idle")
+
+	if has_walk:
+		var n_walk_f := AnimationNodeAnimation.new()
+		n_walk_f.animation = &"Walk"
+		bs.add_blend_point(n_walk_f, Vector2(0.0, 0.45), -1, &"walk_forward")
+		var n_back := AnimationNodeAnimation.new()
+		n_back.animation = &"Walk"
+		bs.add_blend_point(n_back, Vector2(0.0, -1.0), -1, &"run_back")
+		var n_left := AnimationNodeAnimation.new()
+		n_left.animation = &"Walk"
+		bs.add_blend_point(n_left, Vector2(-1.0, 0.0), -1, &"strafe_left")
+		var n_right := AnimationNodeAnimation.new()
+		n_right.animation = &"Walk"
+		bs.add_blend_point(n_right, Vector2(1.0, 0.0), -1, &"strafe_right")
+
+	if has_run:
+		var n_run := AnimationNodeAnimation.new()
+		n_run.animation = &"Run"
+		bs.add_blend_point(n_run, Vector2(0.0, 1.0), -1, &"run_forward")
+
+	blend_tree.add_node(&"movement_blend", bs)
+
+	var ts := AnimationNodeTimeScale.new()
+	blend_tree.add_node(&"TimeScale", ts)
+
+	blend_tree.connect_node(&"TimeScale", 0, &"movement_blend")
+	blend_tree.connect_node(&"output", 0, &"TimeScale")
+
+	tree.tree_root = blend_tree
+	tree.active = true
+	tree.set("parameters/movement_blend/blend_position", Vector2.ZERO)
+	tree.set("parameters/TimeScale/scale", 1.0)
+	anim_tree = tree
 
 func _find_anim_player(n: Node) -> AnimationPlayer:
 	if n is AnimationPlayer:
@@ -1007,9 +1072,10 @@ func _handle_attack() -> void:
 		fire_cooldown = 0.42 if infinite_fire else 0.56
 		recoil = 0.22
 		main_ref.play_sfx("claw")
-		main_ref.spawn_shuriken(origin, dir * 72.0) # 1st star immediately, 2 more follow in rapid line!
+		shuriken_burst_dir = dir
+		main_ref.spawn_shuriken(origin + dir * 0.9, dir * 78.0 + Vector3(0, 0.55, 0)) # Tight 3-star forward line like throwing knife!
 		shuriken_burst_left = 2
-		shuriken_burst_timer = 0.09
+		shuriken_burst_timer = 0.065
 	elif weapon == "flamethrower":
 		fire_cooldown = 0.055
 		recoil = 0.08
@@ -1093,6 +1159,8 @@ func _spawn_death_ragdoll(hit_dir: Vector3) -> void:
 	rb.collision_layer = 0
 	rb.collision_mask = 1
 	rb.mass = 1.3
+	rb.angular_damp = 2.0 # Prevent wild ragdoll spinning (>= 1.5 per spec)
+	rb.linear_damp = 0.6
 	rb.position = global_position + Vector3(0, 1.0, 0)
 	var cs := CollisionShape3D.new()
 	var cap := CapsuleShape3D.new()
@@ -1157,11 +1225,11 @@ func _physics_process(delta: float) -> void:
 		shuriken_burst_timer -= player_dt
 		if shuriken_burst_timer <= 0.0:
 			shuriken_burst_left -= 1
-			shuriken_burst_timer = 0.09
-			var b_orig := global_position + Vector3(0, 1.48, 0)
-			var b_dir := (_get_aim_point() - b_orig).normalized()
+			shuriken_burst_timer = 0.065
+			var b_dir := shuriken_burst_dir.normalized()
+			var b_orig := global_position + Vector3(0, 1.48, 0) + b_dir * 0.9
 			main_ref.play_sfx("claw")
-			main_ref.spawn_shuriken(b_orig, b_dir * 72.0)
+			main_ref.spawn_shuriken(b_orig, b_dir * 78.0 + Vector3(0, 0.55, 0))
 
 	# Gamepad Right Stick camera look (axis 2 = X, axis 3 = Y)
 	var rx := Input.get_joy_axis(0, JOY_AXIS_RIGHT_X)
@@ -1315,19 +1383,25 @@ func _physics_process(delta: float) -> void:
 		camera.h_offset = 0.0
 		camera.v_offset = 0.0
 
-	# Speed-locked Skeletal Animation (snappy 0.09s crossfade, no double BT slowdown!)
+	# AnimationTree BlendSpace2D (Continuous) + Bullet-Time TimeScale compensation!
 	var mspd := Vector2(velocity.x, velocity.z).length()
-	if anim_player != null:
+	if anim_tree != null and anim_tree.active:
+		var local_vel_anim: Vector3 = global_transform.basis.inverse() * Vector3(velocity.x, 0.0, velocity.z)
+		var move_norm := Vector2(local_vel_anim.x, -local_vel_anim.z) / maxf(1.0, 8.2)
+		if move_norm.length() > 1.0:
+			move_norm = move_norm.normalized()
+		current_blend_pos = current_blend_pos.lerp(move_norm, minf(1.0, raw_dt * 10.0))
+		anim_tree.set("parameters/movement_blend/blend_position", current_blend_pos)
+		var ts_comp: float = (1.0 / maxf(Engine.time_scale, 0.2)) * 0.85
+		var speed_factor: float = clampf(mspd / 6.2, 0.72, 1.85) if mspd > 0.85 else 1.0
+		anim_tree.set("parameters/TimeScale/scale", ts_comp * speed_factor)
+	elif anim_player != null:
 		var run_name := "Run" if anim_player.has_animation("Run") else "run"
 		var idle_name := "Idle" if anim_player.has_animation("Idle") else "idle"
 		var target_anim := run_name if mspd > 0.85 else idle_name
 		if target_anim != current_anim and anim_player.has_animation(target_anim):
-			anim_player.play(target_anim, 0.09)
+			anim_player.play(target_anim, 0.15)
 			current_anim = target_anim
-		if target_anim == run_name:
-			anim_player.speed_scale = clampf(mspd / 6.2, 0.55, 2.2)
-		else:
-			anim_player.speed_scale = 1.0
 	if roll_timer > 0.0:
 		roll_timer = maxf(0.0, roll_timer - player_dt)
 		# Smooth Max-Payne-style horizontal directional dive (ease in -> hold outstretched mid-air -> smooth recovery!)

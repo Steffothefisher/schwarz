@@ -324,7 +324,7 @@ func _build_hp_bar() -> void:
 	hp_mat = StandardMaterial3D.new()
 	hp_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	hp_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-	hp_mat.albedo_color = Color(0.29, 0.87, 0.5)
+	hp_mat.albedo_color = Color(0.20, 0.88, 0.36)
 	hp_fill.material_override = hp_mat
 	hp_fill.position = Vector3(0, 0, 0.01)
 	hp_bar_root.add_child(hp_fill)
@@ -420,9 +420,11 @@ func take_damage(amount: float, is_headshot: bool = false, hit_pos: Vector3 = Ve
 				hit_recoil_timer = 0.42 if is_leg_hit else 0.28
 
 	if hp_fill != null:
-		var pct: float = clampf(hp / max_hp, 0.01, 1.0)
-		hp_fill.scale.x = pct
-		hp_mat.albedo_color = Color(0.29, 0.87, 0.5) if pct > 0.5 else (Color(0.98, 0.8, 0.08) if pct > 0.25 else Color(0.94, 0.27, 0.27))
+		var pct: float = clampf(hp / max_hp, 0.0, 1.0)
+		hp_fill.scale.x = maxf(0.01, pct)
+		hp_fill.position.x = -(1.0 - pct) * 0.61 # Drain smoothly from right to left (half of 1.22 width)
+		var bar_col := Color(0.95, 0.18, 0.18).lerp(Color(0.98, 0.80, 0.12), clampf(pct * 2.0, 0.0, 1.0)) if pct < 0.5 else Color(0.98, 0.80, 0.12).lerp(Color(0.20, 0.88, 0.36), clampf((pct - 0.5) * 2.0, 0.0, 1.0))
+		hp_mat.albedo_color = bar_col
 
 	var burst_pos := hit_pos if hit_pos != Vector3.ZERO else global_position + Vector3(0, 1.3, 0)
 	if main_ref != null:
