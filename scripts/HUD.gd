@@ -35,6 +35,8 @@ var crosshair_style: int = 1 # Default: 1=Minimal (Red Dot)
 var crosshair_dropdowns: Array[OptionButton] = []
 var weather_dropdowns: Array[OptionButton] = []
 var weather_idx: int = 0
+var controller_panel: PanelContainer = null
+var controller_dropdowns: Dictionary = {}
 const WEATHER_IDS := ["auto", "sun", "rain", "fog", "night", "sunrise"]
 const WEATHER_NAMES := [
 	"Zufall (Offene Maps)",
@@ -705,6 +707,12 @@ func _make_overlay(title: String, desc: String, btn_text: String, cb: Callable, 
 	wt_row.add_child(wt_opt)
 	weather_dropdowns.append(wt_opt)
 
+	var ctrl_btn := Button.new()
+	ctrl_btn.text = "CONTROLLER-TASTEN"
+	ctrl_btn.custom_minimum_size = Vector2(220, 34)
+	ctrl_btn.pressed.connect(func(): open_controller_panel())
+	vb.add_child(ctrl_btn)
+
 	if is_pause:
 		var lbtn := Button.new()
 		lbtn.text = "MAP WECHSELN"
@@ -751,6 +759,123 @@ func set_weather_style(idx: int) -> void:
 		main_ref.set_weather_preference(WEATHER_IDS[weather_idx])
 		if main_ref.current_level in ["castle", "forest", "city", "spiral"]:
 			main_ref.show_banner("WETTER: " + WEATHER_NAMES[weather_idx].to_upper(), Color(0.65, 0.88, 1.0))
+
+func open_controller_panel() -> void:
+	if controller_panel == null:
+		_build_controller_panel()
+	_sync_controller_dropdowns()
+	controller_panel.visible = true
+
+func _build_controller_panel() -> void:
+	var p := PanelContainer.new()
+	p.set_anchors_preset(Control.PRESET_CENTER)
+	p.offset_left = -340
+	p.offset_right = 340
+	p.offset_top = -270
+	p.offset_bottom = 270
+	p.visible = false
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.05, 0.08, 0.07, 0.96)
+	sb.border_color = Color(0.28, 0.96, 0.72, 0.85)
+	sb.set_border_width_all(2)
+	sb.set_corner_radius_all(8)
+	sb.set_content_margin_all(20)
+	p.add_theme_stylebox_override("panel", sb)
+	add_child(p)
+	controller_panel = p
+
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 12)
+	p.add_child(vb)
+
+	var title := Label.new()
+	title.text = "XBOX CONTROLLER — TASTENBELEGUNG"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 18)
+	title.add_theme_color_override("font_color", Color(0.28, 1.0, 0.72))
+	vb.add_child(title)
+
+	var sub := Label.new()
+	sub.text = "Stick L: Laufen | Stick R: Zielen | RT: Feuern | LT: Bullet-Time/Aim | Start: Pause"
+	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	sub.add_theme_font_size_override("font_size", 11)
+	sub.add_theme_color_override("font_color", Color(0.72, 0.82, 0.80))
+	vb.add_child(sub)
+
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 24)
+	grid.add_theme_constant_override("v_separation", 8)
+	vb.add_child(grid)
+
+	var p_script: GDScript = load("res://scripts/Player.gd")
+	controller_dropdowns.clear()
+	for pair in p_script.JOY_ACTIONS:
+		var act_id: String = pair[0]
+		var act_lbl: String = pair[1]
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		grid.add_child(row)
+		var lbl := Label.new()
+		lbl.text = act_lbl
+		lbl.custom_minimum_size = Vector2(165, 28)
+		lbl.add_theme_font_size_override("font_size", 12)
+		lbl.add_theme_color_override("font_color", Color(0.88, 0.94, 0.92))
+		row.add_child(lbl)
+		var opt := OptionButton.new()
+		opt.custom_minimum_size = Vector2(126, 28)
+		for bpair in p_script.JOY_BUTTON_OPTIONS:
+			opt.add_item(str(bpair[1]), int(bpair[0]))
+		row.add_child(opt)
+		controller_dropdowns[act_id] = opt
+
+	var btn_row := HBoxContainer.new()
+	btn_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	btn_row.add_theme_constant_override("separation", 14)
+	vb.add_child(btn_row)
+
+	var save_btn := Button.new()
+	save_btn.text = "SPEICHERN"
+	save_btn.custom_minimum_size = Vector2(140, 38)
+	save_btn.pressed.connect(func():
+		if main_ref != null and main_ref.player != null:
+			for act_id in controller_dropdowns.keys():
+				var opt: OptionButton = controller_dropdowns[act_id]
+				main_ref.player.joy_bindings[act_id] = opt.get_selected_id()
+			main_ref.player.save_joy_bindings()
+			main_ref.show_banner("CONTROLLER-BELEGUNG GESPEICHERT!", Color(0.28, 1.0, 0.72))
+		controller_panel.visible = false
+	)
+	btn_row.add_child(save_btn)
+
+	var reset_btn := Button.new()
+	reset_btn.text = "STANDARD"
+	reset_btn.custom_minimum_size = Vector2(120, 38)
+	reset_btn.pressed.connect(func():
+		if main_ref != null and main_ref.player != null:
+			main_ref.player.reset_joy_bindings()
+			_sync_controller_dropdowns()
+			main_ref.show_banner("STANDARD-BELEGUNG GELADEN", Color(0.95, 0.78, 0.25))
+	)
+	btn_row.add_child(reset_btn)
+
+	var close_btn := Button.new()
+	close_btn.text = "SCHLIESSEN"
+	close_btn.custom_minimum_size = Vector2(120, 38)
+	close_btn.pressed.connect(func(): controller_panel.visible = false)
+	btn_row.add_child(close_btn)
+
+func _sync_controller_dropdowns() -> void:
+	if main_ref == null or main_ref.player == null:
+		return
+	var p_script: GDScript = load("res://scripts/Player.gd")
+	for act_id in controller_dropdowns.keys():
+		var opt: OptionButton = controller_dropdowns[act_id]
+		var target_id: int = int(main_ref.player.joy_bindings.get(act_id, p_script.DEFAULT_JOY_BINDINGS[act_id]))
+		for i in range(opt.item_count):
+			if opt.get_item_id(i) == target_id:
+				opt.selected = i
+				break
 
 func _draw_crosshair() -> void:
 	if crosshair_canvas == null:

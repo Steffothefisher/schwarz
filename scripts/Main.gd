@@ -121,6 +121,7 @@ func _ready() -> void:
 	add_child(player)
 	player.global_position = Vector3(0, 0.2, (42.0 if current_level == "warehouse" else (44.0 if current_level == "castle" else 51.0)) * MAP_SCALE_Z)
 	player.setup(self)
+	player.load_joy_bindings()
 
 	hud = HUD.new()
 	add_child(hud)
@@ -1326,6 +1327,11 @@ func trigger_game_over() -> void:
 	hud.show_gameover(wave, score, headshots, best_score)
 
 func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventJoypadButton and event.pressed:
+		if event.button_index == JOY_BUTTON_START:
+			if is_running and not is_game_over:
+				set_paused(not is_paused)
+			return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_ESCAPE:
 			if is_running and not is_game_over:

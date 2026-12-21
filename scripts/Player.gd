@@ -941,8 +941,114 @@ func select_weapon(w: String) -> void:
 	if main_ref != null and main_ref.hud != null:
 		main_ref.hud.set_active_weapon(w)
 
+const JOY_CONFIG_PATH := "user://controller_map.cfg"
+const JOY_ACTIONS := [
+	["jump", "Springen / Double Jump"],
+	["crouch", "Ducken / Slide (halten)"],
+	["reload", "Nachladen"],
+	["grenade", "Granate werfen"],
+	["prev_weapon", "Vorherige Waffe"],
+	["next_weapon", "Nächste Waffe"],
+	["shootdodge", "Shootdodge / Dive"],
+	["quick_melee", "Quick-Melee"],
+	["heal", "Painkiller / Heilen"],
+	["zipline", "Zipline-Hook"],
+	["shoulder", "Schulter wechseln"],
+	["gunfu", "Gun-Fu"],
+]
+const JOY_BUTTON_OPTIONS := [
+	[JOY_BUTTON_A, "A"],
+	[JOY_BUTTON_B, "B"],
+	[JOY_BUTTON_X, "X"],
+	[JOY_BUTTON_Y, "Y"],
+	[JOY_BUTTON_LEFT_SHOULDER, "LB"],
+	[JOY_BUTTON_RIGHT_SHOULDER, "RB"],
+	[JOY_BUTTON_LEFT_STICK, "L3 (Stick L)"],
+	[JOY_BUTTON_RIGHT_STICK, "R3 (Stick R)"],
+	[JOY_BUTTON_DPAD_UP, "D-Pad ↑"],
+	[JOY_BUTTON_DPAD_DOWN, "D-Pad ↓"],
+	[JOY_BUTTON_DPAD_LEFT, "D-Pad ←"],
+	[JOY_BUTTON_DPAD_RIGHT, "D-Pad →"],
+	[JOY_BUTTON_BACK, "View / Back"],
+	[-1, "— Keine —"],
+]
+const DEFAULT_JOY_BINDINGS := {
+	"jump": JOY_BUTTON_A,
+	"crouch": JOY_BUTTON_B,
+	"reload": JOY_BUTTON_X,
+	"grenade": JOY_BUTTON_Y,
+	"prev_weapon": JOY_BUTTON_LEFT_SHOULDER,
+	"next_weapon": JOY_BUTTON_RIGHT_SHOULDER,
+	"shootdodge": JOY_BUTTON_LEFT_STICK,
+	"quick_melee": JOY_BUTTON_RIGHT_STICK,
+	"heal": JOY_BUTTON_DPAD_UP,
+	"zipline": JOY_BUTTON_DPAD_DOWN,
+	"shoulder": JOY_BUTTON_DPAD_LEFT,
+	"gunfu": JOY_BUTTON_DPAD_RIGHT,
+}
+var joy_bindings: Dictionary = DEFAULT_JOY_BINDINGS.duplicate()
+
+func load_joy_bindings() -> void:
+	joy_bindings = DEFAULT_JOY_BINDINGS.duplicate()
+	var cfg := ConfigFile.new()
+	if cfg.load(JOY_CONFIG_PATH) == OK:
+		for pair in JOY_ACTIONS:
+			var act: String = pair[0]
+			if cfg.has_section_key("xbox", act):
+				joy_bindings[act] = int(cfg.get_value("xbox", act, DEFAULT_JOY_BINDINGS[act]))
+
+func save_joy_bindings() -> void:
+	var cfg := ConfigFile.new()
+	for pair in JOY_ACTIONS:
+		var act: String = pair[0]
+		cfg.set_value("xbox", act, int(joy_bindings.get(act, DEFAULT_JOY_BINDINGS[act])))
+	cfg.save(JOY_CONFIG_PATH)
+
+func reset_joy_bindings() -> void:
+	joy_bindings = DEFAULT_JOY_BINDINGS.duplicate()
+	save_joy_bindings()
+
+func _is_fire_held() -> bool:
+	return (Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED) or Input.get_joy_axis(0, JOY_AXIS_TRIGGER_RIGHT) > 0.35
+
+func _is_alt_held() -> bool:
+	return (Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED) or Input.get_joy_axis(0, JOY_AXIS_TRIGGER_LEFT) > 0.35
+
+func _rumble(weak: float = 0.25, strong: float = 0.45, dur: float = 0.12) -> void:
+	if Input.get_connected_joypads().size() > 0:
+		Input.start_joy_vibration(0, weak, strong, dur)
+
 func _unhandled_input(event: InputEvent) -> void:
 	if main_ref == null or not main_ref.is_running or main_ref.is_paused or main_ref.is_game_over:
+		return
+
+	# Full Xbox Controller (XInput) remappable button mapping
+	if event is InputEventJoypadButton and event.pressed:
+		var b: int = int(event.button_index)
+		if b == int(joy_bindings.get("jump", -1)):
+			_handle_jump()
+		elif b == int(joy_bindings.get("reload", -1)):
+			_start_reload()
+		elif b == int(joy_bindings.get("grenade", -1)):
+			_throw_grenade()
+		elif b == int(joy_bindings.get("prev_weapon", -1)):
+			_cycle_weapon(-1)
+		elif b == int(joy_bindings.get("next_weapon", -1)):
+			_cycle_weapon(1)
+		elif b == int(joy_bindings.get("shootdodge", -1)):
+			_trigger_shootdodge()
+		elif b == int(joy_bindings.get("quick_melee", -1)):
+			_trigger_quick_melee()
+		elif b == int(joy_bindings.get("heal", -1)):
+			_use_painkiller()
+		elif b == int(joy_bindings.get("zipline", -1)):
+			_toggle_zipline()
+		elif b == int(joy_bindings.get("shoulder", -1)):
+			shoulder_side *= -1.0
+			if main_ref != null:
+				main_ref.show_banner("RECHTE SCHULTER" if shoulder_side > 0.0 else "LINKE SCHULTER", Color(0.75, 0.88, 0.96))
+		elif b == int(joy_bindings.get("gunfu", -1)):
+			_trigger_gunfu()
 		return
 
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
@@ -1761,7 +1867,7 @@ func _physics_process(delta: float) -> void:
 		return
 
 	# Bullet Time intent passed to centralized BulletTimeManager in Main.gd!
-	var rmb_bt := Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) and weapon != "sniper" and weapon != "gravity"
+	var rmb_bt := _is_alt_held() and weapon != "sniper" and weapon != "gravity" and weapon != "riot_shield"
 	var want_bt := infinite_bt or ((Input.is_key_pressed(KEY_SHIFT) or rmb_bt or shootdodge_timer > 0.0) and bullet_time > 1.0)
 	bt_active = want_bt
 
@@ -1901,7 +2007,7 @@ func _physics_process(delta: float) -> void:
 	cam_pivot.rotation.x = cam_pitch
 
 	# Sniper Scope Zoom (Right Mouse Button while Sniper [7] is equipped!)
-	sniper_scoped = (weapon == "sniper" and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and not main_ref.bullet_cam_active)
+	sniper_scoped = (weapon == "sniper" and _is_alt_held() and not main_ref.bullet_cam_active)
 
 	# Over-the-Shoulder Camera (+0.75 / -0.75 toggled with [Q], y=1.65, length=3.0 -> zooms to 0.95 / 2.2 in BT!)
 	var aim_up := maxf(0.0, cam_pitch)
@@ -2007,7 +2113,8 @@ func _physics_process(delta: float) -> void:
 	# Smooth direct Idle / Walk / Run speed mapping (no sideways Mixamo Hips twist during blend!)
 	var mspd := Vector2(velocity.x, velocity.z).length()
 	if anim_tree != null and anim_tree.active:
-		var is_crouching := Input.is_key_pressed(KEY_CTRL)
+		var crouch_btn: int = int(joy_bindings.get("crouch", -1))
+		var is_crouching := Input.is_key_pressed(KEY_CTRL) or (crouch_btn >= 0 and Input.is_joy_button_pressed(0, crouch_btn as JoyButton))
 		var target_state := "walk"
 		if roll_timer > 0.0:
 			target_state = "roll"
@@ -2072,7 +2179,7 @@ func _physics_process(delta: float) -> void:
 		var rest_y: float = -0.68 if current_anim_state == "slide" else (-0.28 if current_anim_state == "crouch" else 0.0)
 		rig_root.position.y = lerpf(rig_root.position.y, rest_y, minf(1.0, raw_dt * 14.0))
 	# Smooth blue 5-sided Riot Shield raise (RMB) & 3m dash (LMB)
-	shield_raised = (weapon == "riot_shield" and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT))
+	shield_raised = (weapon == "riot_shield" and _is_alt_held())
 	if riot_shield_mesh != null:
 		riot_shield_mesh.visible = (weapon == "riot_shield")
 		if riot_shield_mesh.visible:
@@ -2115,7 +2222,7 @@ func _physics_process(delta: float) -> void:
 	gravity_claw_kick = maxf(0.0, gravity_claw_kick - raw_dt * 4.5)
 	var grav_holding := (gravity_held_body != null and is_instance_valid(gravity_held_body))
 	var grav_can_grab := false
-	if weapon == "gravity" and gravity_grab_cooldown <= 0.0 and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+	if weapon == "gravity" and gravity_grab_cooldown <= 0.0 and _is_alt_held():
 		var g_orig := global_position + Vector3(0, 1.48, 0)
 		var g_dir := (_get_aim_point() - g_orig).normalized()
 		if not grav_holding:
@@ -2157,5 +2264,6 @@ func _physics_process(delta: float) -> void:
 		if gravity_core_light != null:
 			gravity_core_light.light_energy = 6.5 if (grav_holding or gravity_claw_kick > 0.1) else (3.0 if grav_can_grab else 1.4)
 
-	if (infinite_fire or Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)) and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+	if infinite_fire or _is_fire_held():
+		_rumble(0.14, 0.22, 0.06)
 		_handle_attack()
