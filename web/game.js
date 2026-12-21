@@ -572,10 +572,10 @@ function selectWeapon(w) {
   document.querySelectorAll('.morph-btn').forEach(btn => {
     btn.classList.toggle('active', btn.dataset.weapon === w);
   });
-  const col = w === 'claws' ? 0xef4444 : w === 'hammer' ? 0xf97316 : w === 'rocket' ? 0x22c55e : 0x38bdf8;
+  const col = w === 'claws' ? 0xef4444 : w === 'hammer' ? 0xf97316 : w === 'rocket' ? 0x22c55e : w === 'landshark_sticky' ? 0x4ade80 : 0x38bdf8;
   playerRig.accentMat.color.setHex(col);
   playerRig.accentMat.emissive.setHex(col);
-  const wScale = w === 'claws' ? [1.1, 0.7, 2.2] : w === 'hammer' ? [2.8, 2.8, 1.4] : w === 'rocket' ? [2.0, 2.0, 3.4] : [1, 1, 1];
+  const wScale = w === 'claws' ? [1.1, 0.7, 2.2] : w === 'hammer' ? [2.8, 2.8, 1.4] : w === 'rocket' ? [2.0, 2.0, 3.4] : w === 'landshark_sticky' ? [1.6, 1.2, 2.1] : [1, 1, 1];
   playerRig.leftArm.weapon.scale.set(...wScale);
   playerRig.rightArm.weapon.scale.set(...wScale);
 }
@@ -688,46 +688,20 @@ const hpColorForPct = (pct) => {
   return c;
 };
 
-// TPS-Demo Red Robot mech rig (spawns at Wave 5, 10, 15, ...)
-function createRedRobotRig() {
-  const root = new THREE.Group();
-  const armorMat = new THREE.MeshStandardMaterial({ color: 0xc21f24, metalness: 0.55, roughness: 0.36 });
-  const frameMat = new THREE.MeshStandardMaterial({ color: 0x262b30, metalness: 0.72, roughness: 0.44 });
-  const eyeMat = new THREE.MeshBasicMaterial({ color: 0xff4418 });
-  const addBox = (w, h, d, x, y, z, mat) => {
-    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
-    m.position.set(x, y, z);
-    root.add(m);
-    return m;
-  };
-  addBox(0.32, 0.96, 0.36, -0.34, 0.48, 0, frameMat);
-  addBox(0.32, 0.96, 0.36, 0.34, 0.48, 0, frameMat);
-  addBox(1.12, 0.98, 0.74, 0, 1.56, 0, armorMat);
-  addBox(0.32, 0.86, 0.88, -0.78, 1.88, 0, armorMat);
-  addBox(0.32, 0.86, 0.88, 0.78, 1.88, 0, armorMat);
-  const head = addBox(0.56, 0.44, 0.56, 0, 2.28, 0.04, armorMat);
-  const eye = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.14, 0.12), eyeMat);
-  eye.position.set(0, 0.04, -0.26);
-  head.add(eye);
-  const leftArm = new THREE.Group(); leftArm.position.set(-0.78, 1.48, 0); root.add(leftArm);
-  const rightArm = new THREE.Group(); rightArm.position.set(0.78, 1.48, 0); root.add(rightArm);
-  const leftLeg = new THREE.Group(); leftLeg.position.set(-0.34, 0.96, 0); root.add(leftLeg);
-  const rightLeg = new THREE.Group(); rightLeg.position.set(0.34, 0.96, 0); root.add(rightLeg);
-  return { root, head, leftArm, rightArm, leftLeg, rightLeg, torso: head };
-}
-
-// ─── Map Atmosphere Switching (Lobby / Lagerraum / Schloss Neuschwanstein) ─
+// ─── Map Atmosphere Switching (All 8 Maps) ────────────────────────────────
 let currentMap = 'lobby';
 let debugVisible = false;
 const debugEl = document.getElementById('debugOverlay');
 let castleGroup = null;
+const landSharks = [];
+const bloodDecals = [];
 
 function applyMapTheme(mapName) {
   currentMap = mapName;
   if (castleGroup) { scene.remove(castleGroup); castleGroup = null; }
   if (mapName === 'warehouse') {
-    scene.background = new THREE.Color(0x6b7073);
-    if (scene.fog) { scene.fog.color.setHex(0x6b7073); scene.fog.density = 0.004; }
+    scene.background = new THREE.Color(0x3a3e41);
+    if (scene.fog) { scene.fog.color.setHex(0x3a3e41); scene.fog.density = 0.0045; }
     showBanner('MAP: LAGERRAUM', '#94a3b8');
   } else if (mapName === 'castle') {
     scene.background = new THREE.Color(0x80b3eb);
@@ -753,6 +727,88 @@ function applyMapTheme(mapName) {
     }
     scene.add(castleGroup);
     showBanner('MAP: SCHLOSS NEUSCHWANSTEIN', '#facc15');
+  } else if (mapName === 'cave') {
+    scene.background = new THREE.Color(0x16191f);
+    if (scene.fog) { scene.fog.color.setHex(0x16191f); scene.fog.density = 0.008; }
+    castleGroup = new THREE.Group();
+    const rockMat = new THREE.MeshStandardMaterial({ color: 0x3b3835, roughness: 0.94 });
+    const glowMat = new THREE.MeshBasicMaterial({ color: 0x22d3ee });
+    for (const [x, z, r, h] of [[-22, -32, 3.2, 14], [22, -34, 3.6, 16], [-18, -10, 2.4, 11], [19, -8, 2.6, 12], [-26, 14, 3.0, 15], [26, 16, 3.2, 13]]) {
+      const stal = new THREE.Mesh(new THREE.ConeGeometry(r, h, 7), rockMat);
+      stal.position.set(x, h * 0.45, z);
+      castleGroup.add(stal);
+      const crystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.75, 0), glowMat);
+      crystal.position.set(x * 0.85, 2.6, z);
+      castleGroup.add(crystal);
+    }
+    scene.add(castleGroup);
+    showBanner('MAP: HÖHLE', '#22d3ee');
+  } else if (mapName === 'forest') {
+    scene.background = new THREE.Color(0x1d3428);
+    if (scene.fog) { scene.fog.color.setHex(0x1d3428); scene.fog.density = 0.006; }
+    castleGroup = new THREE.Group();
+    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x4b3322, roughness: 0.95 });
+    const leafMat = new THREE.MeshStandardMaterial({ color: 0x1e5c31, roughness: 0.85 });
+    for (const [x, z, h] of [[-20, -34, 18], [20, -32, 20], [-25, -12, 16], [24, -10, 19], [-22, 12, 17], [22, 14, 21], [0, -44, 22]]) {
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 1.0, h * 0.55, 8), trunkMat);
+      trunk.position.set(x, h * 0.275, z);
+      castleGroup.add(trunk);
+      const crown = new THREE.Mesh(new THREE.ConeGeometry(4.4, h * 0.65, 8), leafMat);
+      crown.position.set(x, h * 0.68, z);
+      castleGroup.add(crown);
+    }
+    scene.add(castleGroup);
+    showBanner('MAP: WALD', '#4ade80');
+  } else if (mapName === 'city') {
+    scene.background = new THREE.Color(0x1c2432);
+    if (scene.fog) { scene.fog.color.setHex(0x1c2432); scene.fog.density = 0.0045; }
+    castleGroup = new THREE.Group();
+    const bMat = new THREE.MeshStandardMaterial({ color: 0x333c4a, roughness: 0.72, metalness: 0.2 });
+    const neonMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+    for (const [x, z, w, h, d] of [[-32, -46, 14, 38, 12], [32, -46, 14, 44, 12], [0, -56, 20, 48, 14], [-38, -10, 10, 32, 18], [38, -10, 10, 36, 18]]) {
+      const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), bMat);
+      b.position.set(x, h * 0.5, z);
+      castleGroup.add(b);
+      const sign = new THREE.Mesh(new THREE.BoxGeometry(w * 0.65, 0.5, 0.35), neonMat);
+      sign.position.set(x, 12, z + d * 0.52);
+      castleGroup.add(sign);
+    }
+    scene.add(castleGroup);
+    showBanner('MAP: STADT', '#38bdf8');
+  } else if (mapName === 'cellar') {
+    scene.background = new THREE.Color(0x1c140e);
+    if (scene.fog) { scene.fog.color.setHex(0x1c140e); scene.fog.density = 0.007; }
+    castleGroup = new THREE.Group();
+    const woodMat = new THREE.MeshStandardMaterial({ color: 0x5c381f, roughness: 0.88 });
+    const hoopMat = new THREE.MeshStandardMaterial({ color: 0x262626, metalness: 0.7, roughness: 0.4 });
+    for (const [x, z] of [[-24, -26], [-24, -14], [-24, 6], [24, -26], [24, -14], [24, 6]]) {
+      const barrel = new THREE.Mesh(new THREE.CylinderGeometry(1.9, 1.9, 3.8, 14), woodMat);
+      barrel.rotation.z = Math.PI / 2;
+      barrel.position.set(x, 1.9, z);
+      castleGroup.add(barrel);
+      const hoop = new THREE.Mesh(new THREE.TorusGeometry(1.92, 0.08, 8, 16), hoopMat);
+      hoop.rotation.y = Math.PI / 2;
+      hoop.position.set(x, 1.9, z);
+      castleGroup.add(hoop);
+    }
+    scene.add(castleGroup);
+    showBanner('MAP: RIESENKELLER', '#f59e0b');
+  } else if (mapName === 'subway') {
+    scene.background = new THREE.Color(0x11181c);
+    if (scene.fog) { scene.fog.color.setHex(0x11181c); scene.fog.density = 0.0065; }
+    castleGroup = new THREE.Group();
+    const railMat = new THREE.MeshStandardMaterial({ color: 0x737d85, metalness: 0.8, roughness: 0.3 });
+    const trainMat = new THREE.MeshStandardMaterial({ color: 0xd9a821, roughness: 0.45, metalness: 0.3 });
+    for (const rx of [-2.2, 2.2]) {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.16, 90), railMat);
+      rail.position.set(rx, 0.08, -10);
+      castleGroup.add(rail);
+    }
+    const car = new THREE.Mesh(new THREE.BoxGeometry(3.4, 3.2, 16), trainMat);
+    car.position.set(0, 1.8, -36);
+    castleGroup.add(car);
+    scene.add(castleGroup);
+    showBanner('MAP: U-BAHN', '#eab308');
   } else {
     scene.background = new THREE.Color(0x030605);
     if (scene.fog) { scene.fog.color.setHex(0x030605); scene.fog.density = 0.0; }
@@ -763,9 +819,9 @@ function applyMapTheme(mapName) {
 // ─── ENEMY SPAWNING (Articulated Rigs + Safe Spawn Positions) ────────────
 function spawnWave(waveNum) {
   const count = 4 + waveNum * 2;
-  const redRobotCount = Math.floor(waveNum / 5); // +1 Red Robot at Wave 5, 10, 15, ...
-  if (redRobotCount > 0) {
-    showBanner(`WELLE ${waveNum} — +${redRobotCount} RED ROBOT!`, '#ef4444');
+  const superHeavyCount = Math.floor(waveNum / 5); // +1 Super Heavy (220 HP) at Wave 5, 10, 15, ...
+  if (superHeavyCount > 0) {
+    showBanner(`WELLE ${waveNum} — +${superHeavyCount} SUPER HEAVY!`, '#ef4444');
   } else {
     showBanner(`WELLE ${waveNum} — FEINDKONTAKT`, '#38bdf8');
   }
@@ -824,11 +880,19 @@ function spawnWave(waveNum) {
     });
   }
 
-  // Spawn TPS-Demo Red Robot bosses from Wave 5 onward (+1 every 5 waves!)
-  for (let ri = 0; ri < redRobotCount; ri++) {
-    const rig = createRedRobotRig();
+  // Spawn Super Heavy (220 HP) from Wave 5 onward (+1 every 5 waves!)
+  for (let ri = 0; ri < superHeavyCount; ri++) {
+    const rig = createHumanoidRig({
+      scale: 1.38,
+      coatColor: 0x8a4638,
+      accentColor: 0xff5533,
+      headColor: 0xffb3a0,
+      emissiveColor: 0xcc2918,
+      emissiveIntensity: 0.55,
+      outlineColor: 0xff8a65
+    });
     const hpBg = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 0.18), new THREE.MeshBasicMaterial({ color: 0x05070c, side: THREE.DoubleSide }));
-    hpBg.position.y = 3.25;
+    hpBg.position.y = 3.30;
     rig.root.add(hpBg);
     const hpFillMat = new THREE.MeshBasicMaterial({ color: 0x33e05c, side: THREE.DoubleSide });
     const hpFill = new THREE.Mesh(new THREE.PlaneGeometry(1.52, 0.12), hpFillMat);
@@ -838,14 +902,14 @@ function spawnWave(waveNum) {
     const rz = -28 - Math.floor(ri / 5) * 6;
     rig.root.position.set(rx, 0, rz);
     scene.add(rig.root);
-    const maxHp = 260 + waveNum * 22;
+    const maxHp = 220;
     enemies.push({
       rig, hpBg, hpFill, hpFillMat,
-      type: 'red_robot',
+      type: 'super_heavy',
       hp: maxHp, maxHp,
       vel: new THREE.Vector3(),
-      radius: 0.78, height: 2.65,
-      fireTimer: 1.1 + Math.random() * 1.2,
+      radius: 0.68, height: 2.72,
+      fireTimer: 1.0 + Math.random() * 0.9,
       stunTimer: 0, hitFlash: 0, animPhase: Math.random() * 6.28
     });
   }
@@ -911,6 +975,7 @@ window.addEventListener('keydown', (e) => {
     if (k === '2') selectWeapon('claws');
     if (k === '3') selectWeapon('hammer');
     if (k === '4') selectWeapon('rocket');
+    if (k === '5') selectWeapon('landshark_sticky');
     if (k === 'g') throwGrenade();
     if (k === 'c') triggerConsume();
     if (k === 'x') triggerDevastator();
@@ -1186,6 +1251,18 @@ function handlePlayerAttack(isBT) {
   } else if (player.weapon === 'rocket') {
     const dir = aimPoint.sub(origin).normalize();
     fireRocket(origin, dir);
+  } else if (player.weapon === 'landshark_sticky') {
+    const dir = aimPoint.sub(origin).normalize();
+    player.fireCooldown = 0.75;
+    const g = new THREE.Group();
+    const fin = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.78, 4), new THREE.MeshStandardMaterial({ color: 0x22c55e, emissive: 0x15803d, emissiveIntensity: 0.5 }));
+    fin.position.y = 0.36;
+    fin.rotation.x = -0.35;
+    g.add(fin);
+    g.position.set(player.pos.x + dir.x * 1.2, 0.05, player.pos.z + dir.z * 1.2);
+    scene.add(g);
+    landSharks.push({ mesh: g, dir: new THREE.Vector3(dir.x, 0, dir.z).normalize(), life: 3.5 });
+    showBanner('🦈 LANDSHARK STICKY!', '#4ade80');
   }
 }
 
@@ -1293,16 +1370,33 @@ function spawnDebris(pos, normal, isMarble = true) {
   }
 }
 
-function spawnHitSparks(pos, color = 0xef4444, count = 8) {
+function spawnBloodSplatter(pos, isHeadshot = false) {
+  const sz = (isHeadshot ? 1.15 : 0.78) + Math.random() * 0.45;
+  const decal = new THREE.Mesh(
+    new THREE.CircleGeometry(sz * 0.5, 10),
+    new THREE.MeshStandardMaterial({ color: 0x56060b, roughness: 0.12, metalness: 0.05, transparent: true, opacity: 0.85 })
+  );
+  decal.rotation.x = -Math.PI / 2;
+  decal.position.set(pos.x + (Math.random() - 0.5) * 0.65, 0.025 + Math.random() * 0.008, pos.z + (Math.random() - 0.5) * 0.65);
+  scene.add(decal);
+  bloodDecals.push(decal);
+  if (bloodDecals.length > 90) scene.remove(bloodDecals.shift());
+}
+
+function spawnHitSparks(pos, color = 0x8f0810, count = 12) {
+  const isBlood = color === 0xef4444 || color === 0x8f0810;
   for (let i = 0; i < count; i++) {
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.11, 0.11), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 1 }));
+    const mesh = new THREE.Mesh(
+      isBlood ? new THREE.BoxGeometry(0.05, 0.22, 0.05) : new THREE.BoxGeometry(0.11, 0.11, 0.11),
+      new THREE.MeshStandardMaterial({ color: isBlood ? (Math.random() < 0.6 ? 0x8a070f : 0x450307) : color, roughness: isBlood ? 0.16 : 0.5, transparent: true, opacity: 0.95 })
+    );
     mesh.position.copy(pos);
     scene.add(mesh);
     effects.push({
       debris: true, mesh,
-      vel: new THREE.Vector3((Math.random() - 0.5) * 8, 2 + Math.random() * 5, (Math.random() - 0.5) * 8),
+      vel: new THREE.Vector3((Math.random() - 0.5) * (isBlood ? 9 : 8), (isBlood ? 2.8 : 2) + Math.random() * 5.2, (Math.random() - 0.5) * (isBlood ? 9 : 8)),
       spin: new THREE.Vector3(6, 8, 4),
-      life: 0.45, maxLife: 0.45
+      life: isBlood ? 0.55 : 0.45, maxLife: isBlood ? 0.55 : 0.45
     });
   }
 }
@@ -1329,13 +1423,14 @@ function damageEnemy(idx, dmg, isHeadshot = false) {
   if (e.hpFill) {
     const pct = Math.max(0.01, e.hp / e.maxHp);
     e.hpFill.scale.x = pct;
-    const hw = e.type === 'red_robot' ? 0.76 : 0.61;
+    const hw = e.type === 'super_heavy' ? 0.76 : 0.61;
     e.hpFill.position.x = -(1 - pct) * hw;
     e.hpFillMat.color.copy(hpColorForPct(pct));
   }
 
   const hitPos = e.rig.root.position.clone().add(new THREE.Vector3(0, isHeadshot ? 1.8 : 1.1, 0));
-  spawnHitSparks(hitPos, isHeadshot ? 0xfacc15 : 0xef4444, isHeadshot ? 14 : 7);
+  spawnHitSparks(hitPos, isHeadshot ? 0xfacc15 : 0x8f0810, isHeadshot ? 16 : 10);
+  spawnBloodSplatter(e.rig.root.position, isHeadshot);
 
   if (isHeadshot) {
     headshots++;
@@ -1355,7 +1450,7 @@ function damageEnemy(idx, dmg, isHeadshot = false) {
     combo++;
     comboTimer = 4.5;
     const rankMult = combo >= 10 ? 3 : combo >= 5 ? 2 : 1;
-    const basePts = e.type === 'red_robot' ? 350 : e.type === 'heavy' ? 200 : 100;
+    const basePts = e.type === 'super_heavy' ? 350 : e.type === 'heavy' ? 200 : 100;
     score += (basePts + (isHeadshot ? 75 : 0)) * rankMult;
     player.bulletTime = Math.min(player.maxBulletTime, player.bulletTime + 18);
     player.biomass = Math.min(100, player.biomass + 12);
@@ -1763,6 +1858,37 @@ function update(rawDt) {
       scene.remove(r.mesh);
       rockets.splice(i, 1);
       triggerExplosion(pos, 5.0, 210, 'ROCKET BOOM! 🚀');
+    }
+  }
+
+  // Update Landshark Sticky (races across floor to nearest enemy & plants a live sticky grenade!)
+  for (let i = landSharks.length - 1; i >= 0; i--) {
+    const ls = landSharks[i];
+    ls.life -= worldDt;
+    let target = null, bestD = 999;
+    for (const e of enemies) {
+      if (e.type === 'drone') continue;
+      const d = e.rig.root.position.distanceTo(ls.mesh.position);
+      if (d < bestD) { bestD = d; target = e; }
+    }
+    if (target) {
+      const to = target.rig.root.position.clone().sub(ls.mesh.position);
+      to.y = 0;
+      if (to.lengthSq() > 0.01) ls.dir.lerp(to.normalize(), Math.min(1, worldDt * 7.5)).normalize();
+    }
+    ls.mesh.position.addScaledVector(ls.dir, 18.0 * worldDt);
+    ls.mesh.position.y = 0.05 + Math.sin(ls.life * 22) * 0.06;
+    ls.mesh.rotation.y = Math.atan2(ls.dir.x, ls.dir.z);
+    if (ls.life <= 0 || bestD < 1.55) {
+      const p = ls.mesh.position.clone();
+      scene.remove(ls.mesh);
+      landSharks.splice(i, 1);
+      // Plant a live sticky grenade (no bite damage!)
+      const sm = new THREE.Mesh(new THREE.SphereGeometry(0.18, 10, 10), new THREE.MeshStandardMaterial({ color: 0x22c55e, emissive: 0xef4444, emissiveIntensity: 0.9 }));
+      sm.position.set(p.x, 0.25, p.z);
+      scene.add(sm);
+      grenades.push({ mesh: sm, vel: new THREE.Vector3(0, 0, 0), fuse: 1.6 });
+      showBanner('STICKY PLATZIERT!', '#4ade80');
     }
   }
 

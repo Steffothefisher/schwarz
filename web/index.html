@@ -90,6 +90,9 @@
         <button class="morph-btn" data-weapon="rocket">
           <span class="key-cap">4</span> 🚀 Rocket Launcher
         </button>
+        <button class="morph-btn" data-weapon="landshark_sticky">
+          <span class="key-cap">5</span> 🦈 Landshark Sticky
+        </button>
         <div class="dock-sep"></div>
         <div class="hint-chip"><span class="key-cap">G</span> 💣 Granate</div>
         <div class="hint-chip"><span class="key-cap">WASD</span> Laufen</div>
@@ -120,10 +123,15 @@
             <div><strong>E</strong> · Shootdodge (Hechtsprung)</div>
             <div><strong>1/2/3 · C · X · H · ESC</strong> · Morph / Consume / Devastator / Heal / Menü</div>
           </div>
-          <div style="display:flex; gap:0.5rem; justify-content:center; flex-wrap:wrap; margin-bottom:0.85rem;">
-            <button class="morph-btn" type="button" onclick="window.applyMapTheme?.('lobby')" style="padding:0.45rem 0.9rem; font-size:0.78rem;">LOBBY</button>
-            <button class="morph-btn" type="button" onclick="window.applyMapTheme?.('warehouse')" style="padding:0.45rem 0.9rem; font-size:0.78rem;">LAGERRAUM</button>
-            <button class="morph-btn" type="button" onclick="window.applyMapTheme?.('castle')" style="padding:0.45rem 0.9rem; font-size:0.78rem;">SCHLOSS</button>
+          <div style="display:grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap:0.45rem; justify-content:center; margin-bottom:0.85rem;">
+            <button class="morph-btn" type="button" onclick="window.applyMapTheme?.('lobby')" style="padding:0.42rem 0.6rem; font-size:0.74rem;">LOBBY</button>
+            <button class="morph-btn" type="button" onclick="window.applyMapTheme?.('warehouse')" style="padding:0.42rem 0.6rem; font-size:0.74rem;">LAGER</button>
+            <button class="morph-btn" type="button" onclick="window.applyMapTheme?.('castle')" style="padding:0.42rem 0.6rem; font-size:0.74rem;">SCHLOSS</button>
+            <button class="morph-btn" type="button" onclick="window.applyMapTheme?.('cave')" style="padding:0.42rem 0.6rem; font-size:0.74rem;">HÖHLE</button>
+            <button class="morph-btn" type="button" onclick="window.applyMapTheme?.('forest')" style="padding:0.42rem 0.6rem; font-size:0.74rem;">WALD</button>
+            <button class="morph-btn" type="button" onclick="window.applyMapTheme?.('city')" style="padding:0.42rem 0.6rem; font-size:0.74rem;">STADT</button>
+            <button class="morph-btn" type="button" onclick="window.applyMapTheme?.('cellar')" style="padding:0.42rem 0.6rem; font-size:0.74rem;">KELLER</button>
+            <button class="morph-btn" type="button" onclick="window.applyMapTheme?.('subway')" style="padding:0.42rem 0.6rem; font-size:0.74rem;">U-BAHN</button>
           </div>
           <button class="start-btn" id="startBtn">▶ 3D EINSATZ STARTEN (MAUS FOKUSSIEREN)</button>
         </div>
@@ -148,11 +156,16 @@
             <div><strong>1 / 2 / 3</strong> · Pistols / Claws / Hammer</div>
             <div><strong>C / X / H</strong> · Consume / Devastator / Heal</div>
           </div>
-          <div style="display:flex; gap:0.75rem; justify-content:center; flex-wrap:wrap;">
+          <div style="display:flex; gap:0.55rem; justify-content:center; flex-wrap:wrap;">
             <button class="start-btn" id="resumeBtn">▶ WEITERSPIELEN</button>
-            <button class="morph-btn" type="button" onclick="window.applyMapTheme?.('lobby')" style="padding:0.65rem 0.95rem; font-size:0.78rem;">LOBBY</button>
-            <button class="morph-btn" type="button" onclick="window.applyMapTheme?.('warehouse')" style="padding:0.65rem 0.95rem; font-size:0.78rem;">LAGER</button>
-            <button class="morph-btn" type="button" onclick="window.applyMapTheme?.('castle')" style="padding:0.65rem 0.95rem; font-size:0.78rem;">SCHLOSS</button>
+            <button class="morph-btn" type="button" onclick="window.applyMapTheme?.('lobby')" style="padding:0.5rem 0.8rem; font-size:0.74rem;">LOBBY</button>
+            <button class="morph-btn" type="button" onclick="window.applyMapTheme?.('warehouse')" style="padding:0.5rem 0.8rem; font-size:0.74rem;">LAGER</button>
+            <button class="morph-btn" type="button" onclick="window.applyMapTheme?.('castle')" style="padding:0.5rem 0.8rem; font-size:0.74rem;">SCHLOSS</button>
+            <button class="morph-btn" type="button" onclick="window.applyMapTheme?.('cave')" style="padding:0.5rem 0.8rem; font-size:0.74rem;">HÖHLE</button>
+            <button class="morph-btn" type="button" onclick="window.applyMapTheme?.('forest')" style="padding:0.5rem 0.8rem; font-size:0.74rem;">WALD</button>
+            <button class="morph-btn" type="button" onclick="window.applyMapTheme?.('city')" style="padding:0.5rem 0.8rem; font-size:0.74rem;">STADT</button>
+            <button class="morph-btn" type="button" onclick="window.applyMapTheme?.('cellar')" style="padding:0.5rem 0.8rem; font-size:0.74rem;">KELLER</button>
+            <button class="morph-btn" type="button" onclick="window.applyMapTheme?.('subway')" style="padding:0.5rem 0.8rem; font-size:0.74rem;">U-BAHN</button>
             <button class="morph-btn" id="restartFromMenuBtn" style="padding:0.88rem 1.4rem; border-radius:999px; font-size:0.9rem;">🔄 NEUSTART</button>
           </div>
         </div>
