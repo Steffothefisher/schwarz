@@ -5,10 +5,10 @@ class_name SquadCoordinator
 ## Shares LastKnownPlayerPos across the squad and enforces limited tactical slots
 ## so enemies coordinate (attackers suppress, flankers push wide, 1 grenadier flushes cover).
 
-const MAX_ATTACKERS := 2
-const MAX_FLANKERS := 2
+const MAX_ATTACKERS := 4 # 2x more simultaneous shooters!
+const MAX_FLANKERS := 4
 
-var last_known_pos: Vector3 = Vector3(0, 1.0, 34.0)
+var last_known_pos: Vector3 = Vector3(0, 1.0, 34.0) # Full Z-length!
 var last_seen_time: float = -10.0
 var grenade_cooldown: float = 4.0
 

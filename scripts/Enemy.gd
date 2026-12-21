@@ -13,6 +13,11 @@ var stumble_timer: float = 0.0
 var stumble_side: float = 1.0
 var flank_timer: float = 0.0
 var flank_sign: float = 1.0
+var ai_role: String = "suppressor" # "rusher" (~60%) or "suppressor" (~40%)
+var ai_fsm_state: String = "CHASE" # Simple deterministic FSM: CHASE, FLANK, COVER, TELEGRAPH, FIRE, STAGGER, DEAD
+var curve_angle: float = 0.0
+var enemy_step_timer: float = 0.0
+var muzzle_tell: OmniLight3D = null
 var ai_state: String = "seek_cover" # Half-Life Schedules: "SCHED_TAKE_COVER", "SCHED_RANGE_ATTACK", "SCHED_FLANK", "SCHED_RELOAD", "SCHED_EVADE_DANGER"
 var schedule: String = "SCHED_TAKE_COVER"
 var cond_see_enemy: bool = false
@@ -54,6 +59,8 @@ var player_ref: CharacterBody3D = null
 var rig_root: Node3D = null
 var anim_player: AnimationPlayer = null
 static var shared_schwarz_lib: AnimationLibrary = null
+static var shared_pin_script: GDScript = null
+static var shared_pop_script: GDScript = null
 var current_anim: String = ""
 var head_node: Node3D = null
 var left_leg: Node3D = null
@@ -79,8 +86,14 @@ func setup(p_type: String, p_wave: int, p_main: Node, p_player: CharacterBody3D)
 	enemy_type = p_type
 	main_ref = p_main
 	player_ref = p_player
+	ai_role = "rusher" if (enemy_type == "super_heavy" or (enemy_type == "trooper" and randf() < 0.60)) else "suppressor"
+	ai_fsm_state = "COVER" if ai_role == "suppressor" else "CHASE"
+	curve_angle = randf_range(0.28, 0.56) * (1.0 if randf() > 0.5 else -1.0)
+	enemy_step_timer = randf_range(0.2, 0.6)
+	if ai_role == "suppressor" and main_ref != null:
+		cover_pillar = _pick_cover_pillar()
 	anim_phase = randf() * TAU
-	fire_timer = 0.8 + randf() * 1.4
+	fire_timer = 0.4 + randf() * 0.7 # 2x faster initial engagement!
 
 	collision_layer = 4 # Enemy
 	collision_mask = 1 | 4 # Collides with Schwarz Lobby walls/columns & other enemies!
@@ -139,6 +152,15 @@ func setup(p_type: String, p_wave: int, p_main: Node, p_player: CharacterBody3D)
 	alert_lbl.visible = false
 	add_child(alert_lbl)
 	laser_mesh = alert_lbl
+
+	# Subtle amber-red muzzle glint tell right before firing!
+	muzzle_tell = OmniLight3D.new()
+	muzzle_tell.position = Vector3(0.0, 0.0 if enemy_type == "drone" else 1.45, -0.55)
+	muzzle_tell.light_color = Color(1.0, 0.36, 0.10)
+	muzzle_tell.light_energy = 0.0
+	muzzle_tell.omni_range = 5.0
+	muzzle_tell.visible = false
+	add_child(muzzle_tell)
 
 	_build_hp_bar()
 
@@ -473,17 +495,20 @@ func take_damage(amount: float, is_headshot: bool = false, hit_pos: Vector3 = Ve
 	if dying:
 		return
 	hp -= amount
-	hit_flash = 0.14
-	hit_overlay_timer = 0.34 # Instant full upper-body hit-reaction overlay!
+	hit_flash = 0.08 # Crisp 0.08s bright hit-flash on every hit
+	hit_overlay_timer = 0.30 # 0.25–0.35s stagger reaction window
 	hit_overlay_side = 1.0 if randf() > 0.5 else -1.0
 	squash_y = 0.82 # Crisp impact compression!
+	fire_timer = maxf(fire_timer, 0.30) # Crisp 0.30s shooting pause on hit!
+	if not dying:
+		ai_fsm_state = "STAGGER"
 	cond_heavy_damage = true
-	stun_timer = max(stun_timer, 0.28 if is_headshot else 0.15)
-	# Realistic hit stagger flinch backward (extra strong knockback for Nailgun, zero for Fire!)
+	stun_timer = max(stun_timer, 0.32 if is_headshot else 0.26)
+	# Realistic hit stagger flinch backward along shot direction (extra strong for Nailgun, zero for Fire!)
 	var is_fire := (last_hit_kind == "fire")
-	if player_ref != null and enemy_type != "drone" and not is_fire:
-		var back := hit_dir.normalized() if (last_hit_kind == "nail" and hit_dir.length_squared() > 0.01) else (global_position - player_ref.global_position).normalized()
-		var kb := 16.0 if last_hit_kind == "nail" else (4.5 if is_headshot else 2.2)
+	if enemy_type != "drone" and not is_fire:
+		var back := hit_dir.normalized() if hit_dir.length_squared() > 0.01 else ((global_position - player_ref.global_position).normalized() if player_ref != null else Vector3.ZERO)
+		var kb := 16.0 if last_hit_kind == "nail" else (5.5 if is_headshot else 3.2)
 		velocity += Vector3(back.x, 0, back.z) * kb
 
 	# Active-Ragdoll Partial Hit Reaction (spring-back flinch on struck bone while still alive!)
@@ -561,7 +586,7 @@ func take_damage(amount: float, is_headshot: bool = false, hit_pos: Vector3 = Ve
 		if anim_player != null and anim_player.has_animation_library(&"schwarz"):
 			var hit_clip: String = "schwarz/hit_head" if is_headshot else ("schwarz/hit_knockback" if amount >= 45.0 else "schwarz/hit_chest")
 			if anim_player.has_animation(hit_clip):
-				anim_player.play(hit_clip, 0.08)
+				anim_player.play(hit_clip, 0.06)
 				current_anim = hit_clip
 		var hskel := _find_skeleton(rig_root)
 		if hskel != null:
@@ -590,6 +615,7 @@ func take_damage(amount: float, is_headshot: bool = false, hit_pos: Vector3 = Ve
 
 	if hp <= 0.0:
 		dying = true
+		ai_fsm_state = "DEAD"
 		collision_layer = 0
 		collision_mask = 0
 		hp_bar_root.visible = false
@@ -714,8 +740,9 @@ func _spawn_ragdoll(hit_pos: Vector3, hit_dir: Vector3 = Vector3.ZERO, is_headsh
 
 	# Nailgun Wall-Pinning helper: watches flying ragdoll & staples it to the first wall/pillar it hits!
 	if is_nail:
-		var pin_script := GDScript.new()
-		pin_script.source_code = """
+		if shared_pin_script == null:
+			shared_pin_script = GDScript.new()
+			shared_pin_script.source_code = """
 extends Node
 var rb: RigidBody3D = null
 var dir: Vector3 = Vector3(0, 0, -1)
@@ -759,8 +786,8 @@ func _physics_process(delta: float) -> void:
 				main_ref.play_sfx(\"ricochet\")
 				main_ref.show_banner(\"AN DIE WAND GETACKERT!\", Color(0.32, 0.94, 1.0))
 """
-		pin_script.reload()
-		var pin_node: Node = pin_script.new()
+			shared_pin_script.reload()
+		var pin_node: Node = shared_pin_script.new()
 		pin_node.rb = rb
 		pin_node.dir = impulse_dir
 		pin_node.main_ref = main_ref
@@ -842,7 +869,7 @@ func _pick_cover_pillar() -> Node3D:
 			continue
 		var d_self: float = global_position.distance_to(p.global_position)
 		var d_player: float = p.global_position.distance_to(player_ref.global_position)
-		if d_player < 7.5 or d_player > 42.0:
+		if d_player < 4.5 or d_player > 42.0:
 			continue
 		var score := d_self + absf(d_player - 18.0) * 0.45
 		if score < best_score:
@@ -914,8 +941,9 @@ func attach_balloon(lift_height: float = 3.0, float_duration: float = 1.5) -> vo
 	b_sph.radius = 0.60
 	b_shape_node.shape = b_sph
 	b_body.add_child(b_shape_node)
-	var pop_script := GDScript.new()
-	pop_script.source_code = """
+	if shared_pop_script == null:
+		shared_pop_script = GDScript.new()
+		shared_pop_script.source_code = """
 extends StaticBody3D
 var owner_enemy: Node = null
 func take_damage(_dmg: float, _hs: bool = false, _pos: Vector3 = Vector3.ZERO, _dir: Vector3 = Vector3.ZERO) -> void:
@@ -924,8 +952,8 @@ func take_damage(_dmg: float, _hs: bool = false, _pos: Vector3 = Vector3.ZERO, _
 func is_headshot_pos(_pos: Vector3) -> bool:
 	return false
 """
-	pop_script.reload()
-	b_body.set_script(pop_script)
+		shared_pop_script.reload()
+	b_body.set_script(shared_pop_script)
 	b_body.set("owner_enemy", self)
 	balloon_node.add_child(b_body)
 
@@ -1082,14 +1110,14 @@ func _physics_process(delta: float) -> void:
 			tgt_rx = 0.26 * rf * rf
 			tgt_sy = 1.0 - 0.06 * rf
 		elif schedule == "SCHED_RELOAD":
-			# Clear readability: crouch by scaling around feet pivot (y=0), never sink into floor!
-			tgt_rx = 0.38
-			tgt_sy = 0.78
+			# Real Quaternius reload_pistol clip plays cleanly — no artificial squash/tilt!
+			tgt_rx = 0.0
+			tgt_sy = 1.0
 			tgt_y = 0.0
 		elif ai_state == "suppressed" or schedule == "SCHED_EVADE_DANGER":
-			# Deep ducked cover silhouette via scale around feet pivot (y=0)!
-			tgt_rx = 0.32
-			tgt_sy = 0.74
+			# Real Quaternius crouch_idle / crouch_walk clips play cleanly — no double-squash or tilt!
+			tgt_rx = 0.0
+			tgt_sy = 1.0
 			tgt_y = 0.0
 		elif schedule == "SCHED_FLANK":
 			# Aggressive forward sprint lean!
@@ -1097,11 +1125,10 @@ func _physics_process(delta: float) -> void:
 		rig_root.rotation.x = lerpf(rig_root.rotation.x, tgt_rx, ease_w)
 		rig_root.rotation.z = lerpf(rig_root.rotation.z, tgt_rz, ease_w)
 		rig_root.position.y = maxf(0.0, lerpf(rig_root.position.y, tgt_y, ease_w))
-		if tgt_sy < 1.0:
-			squash_y = lerpf(squash_y, tgt_sy, ease_w)
-			var crouch_base: float = 1.18 if enemy_type == "heavy" else 1.0
-			var crouch_xz: float = crouch_base / sqrt(maxf(0.5, squash_y))
-			rig_root.scale = Vector3(crouch_xz, crouch_base * squash_y, crouch_xz)
+		var base_sc: float = 1.38 if enemy_type == "super_heavy" else (1.18 if enemy_type == "heavy" else 1.0)
+		squash_y = lerpf(squash_y, tgt_sy, ease_w)
+		var sc_xz: float = base_sc / sqrt(maxf(0.5, squash_y))
+		rig_root.scale = Vector3(sc_xz, base_sc * squash_y, sc_xz)
 
 		# Secondary motion on upper body / right weapon arm during anticipation & recoil!
 		var pskel := _find_skeleton(rig_root)
@@ -1174,6 +1201,8 @@ func _physics_process(delta: float) -> void:
 				if sq != null:
 					sq.release_all(my_id)
 				ai_state = "reload"
+				if main_ref != null and player_ref != null and global_position.distance_to(player_ref.global_position) < 22.0:
+					main_ref.play_sfx("reload")
 		elif cond_heavy_damage:
 			cond_heavy_damage = false
 			cover_pillar = _pick_cover_pillar()
@@ -1207,7 +1236,26 @@ func _physics_process(delta: float) -> void:
 
 		# 3. Execute current SCHEDULE target position
 		var target_pt: Vector3 = sq.last_known_pos if (sq != null and not cond_see_enemy) else player_ref.global_position
-		var wants_move := (flat_dist > 7.5)
+		# Sync explicit deterministic FSM state (CHASE / FLANK / COVER / TELEGRAPH / FIRE / STAGGER / DEAD)
+		if stun_timer > 0.0:
+			ai_fsm_state = "STAGGER"
+		elif telegraph_timer > 0.0:
+			ai_fsm_state = "TELEGRAPH"
+		elif recoil_follow_timer > 0.0:
+			ai_fsm_state = "FIRE"
+		elif schedule == "SCHED_FLANK":
+			ai_fsm_state = "FLANK"
+		elif schedule == "SCHED_TAKE_COVER" or schedule == "SCHED_RELOAD" or schedule == "SCHED_EVADE_DANGER":
+			ai_fsm_state = "COVER"
+		else:
+			ai_fsm_state = "CHASE"
+
+		# Role-based engagement distance & curved flanking angle offset (prevents conga-line walking!)
+		var role_pref_dist: float = 5.5 if ai_role == "rusher" else 14.0
+		var wants_move := (flat_dist > role_pref_dist)
+		if ai_role == "rusher" and schedule == "SCHED_RANGE_ATTACK" and flat_dist > 6.0:
+			var rotated_off := (target_pt - global_position).rotated(Vector3.UP, curve_angle)
+			target_pt = global_position + rotated_off
 		match schedule:
 			"SCHED_EVADE_DANGER":
 				if danger_pos.is_finite():
@@ -1305,13 +1353,23 @@ func _physics_process(delta: float) -> void:
 				elif anim_player.has_animation(&"schwarz/crouch_idle"):
 					target_a = "schwarz/crouch_idle"
 			elif schedule == "SCHED_FLANK" and move_spd > 1.2 and anim_player.has_animation(&"schwarz/sprint"):
-				target_a = "schwarz/sprint"
+				target_a = "schwarz/sprint" # Fixed world-delta retargeted sprint!
 			elif telegraph_timer > 0.0 and move_spd <= 0.6 and anim_player.has_animation(&"schwarz/pistol_idle"):
 				target_a = "schwarz/pistol_idle"
 			if target_a != current_anim and anim_player.has_animation(target_a):
-				anim_player.play(target_a, 0.22)
+				anim_player.play(target_a, 0.10) # Snappy 0.10s crossfade!
 				current_anim = target_a
-			anim_player.speed_scale = clampf(move_spd / 4.2, 0.72, 1.35) if (target_a == "Run" or target_a == "schwarz/sprint") else 1.0
+			# Do NOT multiply by Engine.time_scale here (AnimationPlayer already scales with Engine.time_scale automatically!)
+			var flank_boost: float = 1.22 if schedule == "SCHED_FLANK" else 1.0
+			anim_player.speed_scale = clampf((move_spd / 4.2) * flank_boost, 0.72, 1.55) if target_a == "Run" else 1.0
+
+		# Audible marble footstep cue when a moving enemy is nearby (< 16m)
+		if move_spd > 1.8 and is_on_floor() and main_ref != null and player_ref != null:
+			enemy_step_timer -= delta
+			if enemy_step_timer <= 0.0:
+				enemy_step_timer = 0.44 if ai_role == "rusher" else 0.56
+				if global_position.distance_to(player_ref.global_position) < 16.0 and randf() < 0.45:
+					main_ref.play_sfx("footstep")
 
 	# Red exclamation mark (!) telegraph above enemy's head (0.38s aim warning) before firing!
 	var gun_pos := global_position + Vector3(0, 0.0 if enemy_type == "drone" else 1.45, 0)
@@ -1321,22 +1379,31 @@ func _physics_process(delta: float) -> void:
 			laser_mesh.visible = true
 			var pop_s := 1.0 + sin(clampf(telegraph_timer / 0.38, 0.0, 1.0) * PI) * 0.28
 			laser_mesh.scale = Vector3.ONE * pop_s
+		if muzzle_tell != null:
+			muzzle_tell.visible = true
+			muzzle_tell.light_energy = 2.8 + sin(clampf(telegraph_timer / 0.38, 0.0, 1.0) * PI) * 3.5
 		if telegraph_timer <= 0.0:
 			if laser_mesh != null:
 				laser_mesh.visible = false
+			if muzzle_tell != null:
+				muzzle_tell.visible = false
+				muzzle_tell.light_energy = 0.0
 			var dmg := 14.0 if enemy_type == "heavy" else 9.0
 			if enemy_type != "drone":
 				mag_ammo -= 1
-			# Compensate ballistic bullet drop so enemy shots accurately hit the target across the 135m hall!
-			var e_speed := 32.0
+			# Compensate ballistic bullet drop + subtle lead-aim so shots are dangerous in real-time (still dodgeable in Bullet-Time!)
+			var e_speed := 80.0
 			var e_drop := 4.5
 			var gscale: float = main_ref.gravity_scale if main_ref != null else 1.0
 			var dist_t := gun_pos.distance_to(telegraph_target)
 			var flight_t := dist_t / e_speed
-			var comp_target := telegraph_target + Vector3(0, 0.5 * e_drop * gscale * flight_t * flight_t, 0)
+			var lead_vel := Vector3.ZERO
+			if player_ref != null:
+				lead_vel = Vector3(player_ref.velocity.x, 0.0, player_ref.velocity.z) * (flight_t * 0.55)
+			var comp_target := telegraph_target + lead_vel + Vector3(0, 0.5 * e_drop * gscale * flight_t * flight_t, 0)
 			main_ref.spawn_bullet(gun_pos, (comp_target - gun_pos).normalized(), false, dmg, e_speed, e_drop)
 			recoil_follow_timer = 0.28 # Smooth damped follow-through recoil settle!
-			fire_timer = 1.0 if enemy_type == "super_heavy" else (1.2 if enemy_type == "heavy" else 1.7)
+			fire_timer = 0.50 if enemy_type == "super_heavy" else (0.60 if enemy_type == "heavy" else 0.85) # 2x higher fire rate!
 	else:
 		if laser_mesh != null:
 			laser_mesh.visible = false
@@ -1351,6 +1418,6 @@ func _physics_process(delta: float) -> void:
 			var blocked := space.intersect_ray(q)
 			if blocked.is_empty():
 				telegraph_target = aim_pos
-				telegraph_timer = 0.25 if enemy_type == "drone" else 0.38
+				telegraph_timer = 0.20 if enemy_type == "drone" else 0.26
 			else:
-				fire_timer = 0.45
+				fire_timer = 0.22

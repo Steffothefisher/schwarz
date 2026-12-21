@@ -68,6 +68,7 @@ func _ready() -> void:
 	clips["glass_break"] = _make_synth(0.26, 2200.0, 480.0, 0.22, "noise_mix")
 	clips["radio"] = _make_synth(0.09, 1320.0, 1760.0, 0.12, "square")
 	clips["whistle"] = _make_dog_whistle()
+	clips["silenced"] = _make_silenced_shot()
 
 	# Real MIT-licensed recorded WAV weapon sounds (JohnnyRouddro/Godot_Third_Person_Shooter)
 	var pf := load("res://assets/audio/Pistol_fire.wav")
@@ -257,6 +258,32 @@ func _make_club_track(info: Dictionary) -> AudioStreamWAV:
 	wav.data = data
 	return wav
 
+func _make_silenced_shot() -> AudioStreamWAV:
+	# Authentic muffled silenced pistol "pff-t!" (tight air puff + damped slide thump)
+	var dur: float = 0.085
+	var count := int(dur * float(SAMPLE_RATE))
+	var data := PackedByteArray()
+	data.resize(count * 2)
+	var phase: float = 0.0
+	var lp: float = 0.0
+	for i in count:
+		var t: float = float(i) / float(count)
+		# Sharp damped mechanical thump (420 -> 130 Hz)
+		var freq: float = lerpf(420.0, 130.0, pow(t, 0.55))
+		phase += (TAU * freq) / float(SAMPLE_RATE)
+		var thump: float = sin(phase) * exp(-t * 28.0) * 0.42
+		# Soft lowpass-filtered air puff ("pff-t")
+		var raw_n: float = randf_range(-1.0, 1.0)
+		lp = lerpf(lp, raw_n, 0.34)
+		var puff: float = lp * exp(-t * 19.0) * sin(clampf(t / 0.08, 0.0, 1.0) * PI * 0.5) * 0.58
+		var sample: float = clampf((thump + puff) * 0.48, -1.0, 1.0)
+		data.encode_s16(i * 2, int(sample * 32767.0))
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = SAMPLE_RATE
+	wav.stereo = false
+	wav.data = data
+	return wav
 func _make_dog_whistle() -> AudioStreamWAV:
 	# Subtle, airy, non-intrusive dog whistle (soft glide + gentle breath whisper)
 	var dur: float = 0.28

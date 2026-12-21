@@ -14,6 +14,8 @@ var is_game_over: bool = false
 const ALL_LEVELS := ["lobby", "warehouse", "castle", "cave", "forest", "city", "cellar", "subway"]
 var current_level: String = "lobby" # "lobby", "warehouse", "castle", "cave", "forest", "city", "cellar", "subway"
 var hook_anchors: Array[Vector3] = []
+const MAP_SCALE_X: float = 0.5 # Compact width (50%)
+const MAP_SCALE_Z: float = 1.0 # Doubled length (2x previous 0.5 -> full 1.0 corridor for enemies!)
 var level_root: Node3D = null
 var sun_light: DirectionalLight3D = null
 var wave: int = 1
@@ -25,6 +27,8 @@ var combo_timer: float = 0.0
 var wave_cooldown: float = 0.0
 var bt_blend: float = 0.0 # Smooth 0.0..1.0 Bullet Time transition
 var kill_cam_timer: float = 0.0
+var flow_phase: int = 0 # 0=combat, 1=2.0s CLEAR breather, 2=0.3s fade-out -> next map, 3=0.8s orientation before spawn
+var flow_timer: float = 0.0
 var hit_stop_timer: float = 0.0
 var bullet_cam_active: bool = false
 var bullet_cam_phase: int = 0 # 0 = flying to head, 1 = impact hold
@@ -84,14 +88,19 @@ var blood_drop_tex: Texture2D = null
 var blood_splat_variants: Array[Texture2D] = []
 var flame_noise_tex: NoiseTexture2D = null
 var flame_shader_mat: ShaderMaterial = null
+var rubble_phys_shared: PhysicsMaterial = null
+var dust_quad_shared: QuadMesh = null
+var dust_grad_shared: GradientTexture1D = null
 
 func _ready() -> void:
 	_build_textures()
 	_setup_environment()
 	_load_settings()
 	level_root = Node3D.new()
+	level_root.scale = Vector3(MAP_SCALE_X, 1.0, MAP_SCALE_Z)
 	add_child(level_root)
 	_build_schwarz_lobby()
+	_scale_hook_anchors()
 	_load_highscore()
 
 	sfx = AudioSFX.new()
@@ -103,7 +112,7 @@ func _ready() -> void:
 
 	player = Player.new()
 	add_child(player)
-	player.global_position = Vector3(0, 0.2, 42.0 if current_level == "warehouse" else (44.0 if current_level == "castle" else 51.0))
+	player.global_position = Vector3(0, 0.2, (42.0 if current_level == "warehouse" else (44.0 if current_level == "castle" else 51.0)) * MAP_SCALE_Z)
 	player.setup(self)
 
 	hud = HUD.new()
@@ -223,6 +232,15 @@ func _build_textures() -> void:
 	debris_phys = PhysicsMaterial.new()
 	debris_phys.friction = 0.52
 	debris_phys.bounce = 0.28
+
+	# Shared heavy rubble physics (low bounce=0.20, high friction=0.75) & dust gradient (cached once!)
+	rubble_phys_shared = PhysicsMaterial.new()
+	rubble_phys_shared.bounce = 0.20
+	rubble_phys_shared.friction = 0.75
+	var dgrad := Gradient.new()
+	dgrad.colors = PackedColorArray([Color(0.56, 0.58, 0.56, 0.44), Color(0.38, 0.40, 0.38, 0.0)])
+	dust_grad_shared = GradientTexture1D.new()
+	dust_grad_shared.gradient = dgrad
 
 	# Real 2K CC0 PBR Marble & Tile Textures (world-space triplanar + real roughness map!)
 	floor_mat_pbr = StandardMaterial3D.new()
@@ -515,7 +533,7 @@ func _add_static_box(pos: Vector3, sz: Vector3, mat: Material, collide: bool = t
 		sb.add_child(cs)
 		level_root.add_child(sb)
 
-func switch_level(lvl: String) -> void:
+func _load_level_geometry(lvl: String) -> void:
 	current_level = lvl
 	if level_root != null:
 		for c in level_root.get_children():
@@ -534,7 +552,15 @@ func switch_level(lvl: String) -> void:
 		lb_script.call("build_map", self, lvl)
 	else:
 		_build_schwarz_lobby()
+	_scale_hook_anchors()
+
+func switch_level(lvl: String) -> void:
+	_load_level_geometry(lvl)
 	start_game()
+
+func _scale_hook_anchors() -> void:
+	for i in hook_anchors.size():
+		hook_anchors[i] = Vector3(hook_anchors[i].x * MAP_SCALE_X, hook_anchors[i].y, hook_anchors[i].z * MAP_SCALE_Z)
 
 func _add_castle_mesh(mesh: Mesh, pos: Vector3, rot_deg: Vector3, mat: Material) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
@@ -1058,6 +1084,10 @@ func start_game() -> void:
 	wave_cooldown = 0.0
 	bt_blend = 0.0
 	kill_cam_timer = 0.0
+	flow_phase = 0
+	flow_timer = 0.0
+	if hud != null:
+		hud.set_fade(0.0)
 	destruction_points = 0.0
 	lights_broken = 0
 	emergency_mode = false
@@ -1075,7 +1105,7 @@ func start_game() -> void:
 	is_paused = false
 	is_running = true
 
-	player.global_position = Vector3(0, 0.2, 42.0 if current_level == "warehouse" else (44.0 if current_level == "castle" else 51.0))
+	player.global_position = Vector3(0, 0.2, (42.0 if current_level == "warehouse" else (44.0 if current_level == "castle" else 51.0)) * MAP_SCALE_Z)
 	player.velocity = Vector3.ZERO
 	player.cam_yaw = 0.0
 	player.cam_pitch = -0.1
@@ -1175,7 +1205,7 @@ func _unhandled_input(event: InputEvent) -> void:
 const MAX_ENEMIES: int = 60
 
 func spawn_wave(w: int) -> void:
-	var raw_count := 4 + w * 2
+	var raw_count := 6 + w * 2 # +2 enemies per round!
 	var raw_super_heavy: int = int(w / 5) # +1 Super Heavy (220 HP) at Wave 5, 10, 15, 20, ...
 	var raw_drones: int = int((w - 15) / 5) if w >= 20 else 0 # Elite LVL-3 Drones from Wave 20+!
 	var drone_count: int = mini(raw_drones, MAX_ENEMIES)
@@ -1205,7 +1235,7 @@ func spawn_wave(w: int) -> void:
 		var sz := -30.0 + float(i % 6) * 10.5
 		if on_balcony:
 			sz = -48.0 + float(i % 6) * 12.0
-		e.global_position = Vector3(lane_x, 6.9 if on_balcony else 0.1, sz)
+		e.global_position = _ensure_safe_spawn(Vector3(lane_x * MAP_SCALE_X, 6.9 if on_balcony else 0.1, sz * MAP_SCALE_Z))
 		enemies.append(e)
 
 	# Spawn Super Heavy (220 HP) reinforcements (1 at wave 5, 2 at wave 10, 3 at wave 15, ...)
@@ -1217,7 +1247,7 @@ func spawn_wave(w: int) -> void:
 			sh.promote_to_level2()
 		var rx := -12.0 + float(ri % 5) * 6.0
 		var rz := -26.0 - float(int(ri / 5)) * 7.0
-		sh.global_position = Vector3(rx, 0.1, rz)
+		sh.global_position = _ensure_safe_spawn(Vector3(rx * MAP_SCALE_X, 0.1, rz * MAP_SCALE_Z))
 		enemies.append(sh)
 
 	# Spawn Elite Level-3 Drones from Wave 20+ (1 at 20, 2 at 25, 3 at 30, ...)
@@ -1228,7 +1258,7 @@ func spawn_wave(w: int) -> void:
 		dr.promote_to_level3()
 		var dx := -16.0 + float(di % 5) * 8.0
 		var dz := -22.0 - float(int(di / 5)) * 8.0
-		dr.global_position = Vector3(dx, 7.5 + float(di % 3) * 1.6, dz)
+		dr.global_position = _ensure_safe_spawn(Vector3(dx * MAP_SCALE_X, 7.5 + float(di % 3) * 1.6, dz * MAP_SCALE_Z))
 		enemies.append(dr)
 
 func set_gravity_scale(v: float) -> void:
@@ -1439,7 +1469,7 @@ func _spawn_beam(from_p: Vector3, to_p: Vector3, col: Color, radius: float = 0.0
 	mi.material_override = mat
 	mi.position = from_p.lerp(to_p, 0.5)
 	add_child(mi)
-	mi.look_at(to_p, Vector3.UP)
+	_safe_look_at(mi, to_p)
 	mi.rotate_object_local(Vector3.RIGHT, PI * 0.5)
 	active_fx.append({"node": mi, "mat": mat, "life": life, "max_life": life, "max_scale": 1.0, "type": "ripple"})
 
@@ -1561,7 +1591,7 @@ func start_sniper_bullet_cam(start_pos: Vector3, head_pos: Vector3, dir: Vector3
 	bullet_cam_slug.material_override = smat
 	bullet_cam_slug.position = start_pos
 	add_child(bullet_cam_slug)
-	bullet_cam_slug.look_at(start_pos + bullet_cam_dir, Vector3.UP)
+	_safe_look_at(bullet_cam_slug, start_pos + bullet_cam_dir)
 	bullet_cam_slug.rotate_object_local(Vector3.RIGHT, PI * 0.5)
 
 	play_sfx("shoot")
@@ -1607,7 +1637,38 @@ func create_flame(pos: Vector3, scale_mult: float = 1.0, ring_radius: float = 0.
 
 	return root
 
+func _safe_look_at(node: Node3D, target: Vector3) -> void:
+	var dir: Vector3 = target - node.global_position if node.is_inside_tree() else target - node.position
+	if dir.length_squared() < 0.0001:
+		return
+	var up_vec: Vector3 = Vector3.FORWARD if absf(dir.normalized().dot(Vector3.UP)) > 0.99 else Vector3.UP
+	node.look_at(target, up_vec)
+
+func _register_fx(entry: Dictionary) -> void:
+	# Hard cap active_fx at 64 so rapid-fire/explosions never spike GPU/RAM!
+	while active_fx.size() >= 64:
+		var old: Dictionary = active_fx.pop_front()
+		var onode: Node = old.get("node", null)
+		if is_instance_valid(onode):
+			onode.queue_free()
+	active_fx.append(entry)
+
+func _ensure_safe_spawn(pos: Vector3) -> Vector3:
+	if player == null:
+		return pos
+	var flat_d := Vector2(pos.x - player.global_position.x, pos.z - player.global_position.z)
+	if flat_d.length() < 10.0:
+		var push_dir := flat_d.normalized() if flat_d.length() > 0.01 else Vector2(0.0, -1.0)
+		return Vector3(player.global_position.x + push_dir.x * 11.0, pos.y, player.global_position.z + push_dir.y * 11.0)
+	return pos
+
 func spawn_fire_pool(pos: Vector3) -> void:
+	# Cap live fire pools at 12 so flamethrower never floods lights/shaders
+	while fire_pools.size() >= 12:
+		var old_fp: Dictionary = fire_pools.pop_front()
+		var old_n: Node = old_fp.get("node", null)
+		if is_instance_valid(old_n):
+			old_n.queue_free()
 	# Always raycast down onto the real floor/platform so fire pools NEVER float in mid-air on wall/high hits!
 	var ground_pos := Vector3(pos.x, 0.05, pos.z)
 	if is_inside_tree():
@@ -2182,32 +2243,93 @@ func on_light_destroyed(hit_pos: Vector3, hit_norm: Vector3) -> void:
 				l.light_energy = 1.9
 
 func spawn_physics_debris(pos: Vector3, normal: Vector3, count: int = 5, is_marble: bool = true) -> void:
+	# Use cached rubble PhysicsMaterial & dust GradientTexture1D (zero per-shot allocations!)
+	if rubble_phys_shared == null:
+		rubble_phys_shared = PhysicsMaterial.new()
+		rubble_phys_shared.bounce = 0.20
+		rubble_phys_shared.friction = 0.75
+	if dust_quad_shared == null:
+		dust_quad_shared = QuadMesh.new()
+		dust_quad_shared.size = Vector2(0.55, 0.55)
+		var dmat := StandardMaterial3D.new()
+		dmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		dmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		dmat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+		dmat.vertex_color_use_as_albedo = true
+		dmat.albedo_texture = soft_puff_tex
+		dust_quad_shared.material = dmat
+
+	# Short soft gray dust burst GPUParticles3D at impact point so chunks don't pop out naked!
+	var dust := GPUParticles3D.new()
+	dust.position = pos + normal * 0.10
+	dust.one_shot = true
+	dust.explosiveness = 0.94
+	dust.amount = 14
+	dust.lifetime = 0.55
+	var dproc := ParticleProcessMaterial.new()
+	dproc.direction = normal if normal.length_squared() > 0.01 else Vector3.UP
+	dproc.spread = 58.0
+	dproc.initial_velocity_min = 1.2
+	dproc.initial_velocity_max = 3.8
+	dproc.gravity = Vector3(0.0, -2.6, 0.0)
+	dproc.damping_min = 3.5
+	dproc.damping_max = 6.0
+	dproc.scale_min = 0.25
+	dproc.scale_max = 0.65
+	if dust_grad_shared != null:
+		dproc.color_ramp = dust_grad_shared
+	dust.process_material = dproc
+	dust.draw_pass_1 = dust_quad_shared
+	add_child(dust)
+	dust.emitting = true
+	_register_fx({"node": dust, "life": 0.78, "max_life": 0.78, "type": "particle"})
+
+	# Small flattened irregular shards (4–11 cm, PrismMesh & 4/5-sided CylinderMesh — NO BoxMesh cubes!)
 	for i in count:
 		var rb := RigidBody3D.new()
 		rb.collision_layer = 0
-		rb.collision_mask = 1 # Bounce & settle realistically on marble floor!
-		rb.mass = 0.6
-		if debris_phys != null:
-			rb.physics_material_override = debris_phys
-		var s := randf_range(0.14, 0.34)
+		rb.collision_mask = 1
+		rb.mass = 0.45
+		rb.physics_material_override = rubble_phys_shared
+		var s := randf_range(0.04, 0.11) # 4–11 cm realistic chips!
+		var sx := s * randf_range(0.85, 1.45)
+		var sy := s * randf_range(0.25, 0.55) # flattened shard
+		var sz := s * randf_range(0.65, 1.35)
 		var cs := CollisionShape3D.new()
 		var bs := BoxShape3D.new()
-		bs.size = Vector3(s, s * 0.7, s)
+		bs.size = Vector3(sx, sy, sz)
 		cs.shape = bs
 		rb.add_child(cs)
 		var mi := MeshInstance3D.new()
-		var bm := BoxMesh.new()
-		bm.size = bs.size
-		mi.mesh = bm
+		if randi() % 2 == 0:
+			var pm := PrismMesh.new()
+			pm.size = Vector3(sx, sy, sz)
+			pm.left_to_right = randf_range(0.15, 0.85)
+			mi.mesh = pm
+		else:
+			var cm := CylinderMesh.new()
+			cm.radial_segments = 4 if (randi() % 2 == 0) else 5
+			cm.top_radius = sx * 0.42
+			cm.bottom_radius = sx * 0.62
+			cm.height = sy
+			mi.mesh = cm
 		var mat := StandardMaterial3D.new()
-		mat.albedo_color = Color(0.86, 0.89, 0.87) if is_marble else Color(0.85, 0.96, 1.0)
-		mat.roughness = 0.35 if is_marble else 0.1
+		if is_marble:
+			var shade := randf_range(0.32, 0.52)
+			mat.albedo_color = Color(shade, shade * 1.04, shade * 1.01)
+			mat.roughness = 0.72
+			mat.metallic = 0.0
+		else:
+			mat.albedo_color = Color(0.68, 0.82, 0.86, 0.85)
+			mat.roughness = 0.18
 		mi.material_override = mat
 		rb.add_child(mi)
-		rb.position = pos + normal * 0.28
+		rb.position = pos + normal * 0.18 + Vector3(randf_range(-0.08, 0.08), randf_range(-0.08, 0.08), randf_range(-0.08, 0.08))
+		rb.rotation = Vector3(randf() * TAU, randf() * TAU, randf() * TAU)
 		add_child(rb)
-		var impulse := normal * randf_range(3.5, 8.0) + Vector3(randf_range(-4.0, 4.0), randf_range(1.5, 5.5), randf_range(-4.0, 4.0))
+		var impulse := normal * randf_range(2.2, 5.2) + Vector3(randf_range(-2.6, 2.6), randf_range(0.8, 3.2), randf_range(-2.6, 2.6))
 		rb.apply_central_impulse(impulse)
+		rb.angular_velocity = Vector3(randf_range(-6.5, 6.5), randf_range(-6.5, 6.5), randf_range(-6.5, 6.5))
 		rigid_debris.append(rb)
 		if rigid_debris.size() > 220:
 			var old: RigidBody3D = rigid_debris.pop_front()
@@ -2228,8 +2350,10 @@ func on_enemy_killed(e: Enemy, is_headshot: bool) -> void:
 	# Last enemy of the wave triggers cinematic Kill-Cam slow-mo!
 	var alive_left := enemies.filter(func(en): return is_instance_valid(en) and not en.dying).size()
 	if alive_left == 0:
-		kill_cam_timer = 0.95
-		show_banner("WAVE CLEARED — KILL CAM!", Color(0.98, 0.84, 0.2))
+		kill_cam_timer = 0.4 # Crisp 0.4s Slow-Mo on final kill
+		flow_phase = 1
+		flow_timer = 2.0 # 2.0s calm breather before 0.3s black fade -> next map
+		show_banner("CLEAR!", Color(0.98, 0.84, 0.2))
 	elif not is_headshot:
 		show_banner("+5 GRANATEN  +5 ROCKETS", Color(0.29, 0.87, 0.5))
 
@@ -2292,11 +2416,13 @@ func spawn_ripple(pos: Vector3, dir: Vector3, col: Color, max_scale: float, inne
 	mi.position = pos
 	add_child(mi)
 	if dir.length_squared() > 0.01:
-		mi.look_at(pos + dir, Vector3.UP)
+		_safe_look_at(mi, pos + dir)
 		mi.rotate_object_local(Vector3.RIGHT, PI * 0.5)
 	active_fx.append({"node": mi, "mat": mat, "life": 0.42, "max_life": 0.42, "max_scale": max_scale, "type": "ripple"})
 
 func spawn_shockwave(pos: Vector3, col: Color, max_scale: float) -> void:
+	# Disabled globally so no shockwave ring indicators appear anywhere in the game
+	return
 	var mi := MeshInstance3D.new()
 	var tm := TorusMesh.new()
 	tm.inner_radius = 0.35
@@ -2325,7 +2451,7 @@ func spawn_wall_impact(pos: Vector3, normal: Vector3) -> void:
 	decal.position = pos
 	add_child(decal)
 	if absf(normal.y) < 0.99:
-		decal.look_at(decal.position + normal, Vector3.UP)
+		_safe_look_at(decal, decal.position + normal)
 		decal.rotate_object_local(Vector3.RIGHT, PI * 0.5)
 	bullet_decals.append(decal)
 	if bullet_decals.size() > 140:
@@ -2426,19 +2552,51 @@ func _process(delta: float) -> void:
 						e.take_damage(38.0, false, e.global_position + Vector3(0, 1.0, 0), bdir)
 						show_banner("BOWLING STRIKE!", Color(0.98, 0.84, 0.16))
 
-	# Clean up dead enemy refs & clear ragdolls when finishing a wave!
+	# Clean up dead enemy refs & run Schwarz Flow:
+	# 0.4s Slow-Mo + "CLEAR!" -> 2.0s breather -> 0.3s black fade -> next map -> 0.8s orientation -> spawn wave!
 	enemies = enemies.filter(func(e): return is_instance_valid(e) and not e.dying)
 	if enemies.is_empty():
-		if not ragdolls.is_empty():
-			for rg in ragdolls:
-				if is_instance_valid(rg):
-					rg.queue_free()
-			ragdolls.clear()
-		wave_cooldown += delta / maxf(0.05, Engine.time_scale)
-		if wave_cooldown > 2.0:
-			wave += 1
-			wave_cooldown = 0.0
-			spawn_wave(wave)
+		if flow_phase == 0:
+			flow_phase = 1
+			flow_timer = 2.0
+		if flow_phase == 1:
+			flow_timer -= real_dt
+			if flow_timer <= 0.0:
+				flow_phase = 2
+				flow_timer = 0.3
+		elif flow_phase == 2:
+			flow_timer -= real_dt
+			var fade_a: float = 1.0 - clampf(flow_timer / 0.3, 0.0, 1.0)
+			if hud != null:
+				hud.set_fade(fade_a)
+			if flow_timer <= 0.0:
+				# Swap to next map while keeping wave, score, combo & weapons!
+				for rg in ragdolls:
+					if is_instance_valid(rg):
+						rg.queue_free()
+				ragdolls.clear()
+				var cur_idx: int = ALL_LEVELS.find(current_level)
+				var next_lvl: String = str(ALL_LEVELS[(cur_idx + 1) % ALL_LEVELS.size()])
+				_load_level_geometry(next_lvl)
+				if player != null:
+					player.global_position = Vector3(0.0, 0.2, (42.0 if current_level == "warehouse" else (44.0 if current_level == "castle" else 51.0)) * MAP_SCALE_Z)
+					player.velocity = Vector3.ZERO
+					player.cam_yaw = 0.0
+					player.cam_pitch = 0.0
+				flow_phase = 3
+				flow_timer = 0.8
+				show_banner("MAP: %s" % next_lvl.to_upper(), Color(0.28, 1.0, 0.72))
+		elif flow_phase == 3:
+			flow_timer -= real_dt
+			if hud != null:
+				hud.set_fade(clampf(flow_timer / 0.35, 0.0, 1.0))
+			if flow_timer <= 0.0:
+				if hud != null:
+					hud.set_fade(0.0)
+				flow_phase = 0
+				wave += 1
+				wave_cooldown = 0.0
+				spawn_wave(wave)
 
 	# Update Attack Dogs (Labrador Retriever sprints to target & bites off the exact struck limb!)
 	for i in range(attack_dogs.size() - 1, -1, -1):

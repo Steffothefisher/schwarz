@@ -73,12 +73,15 @@ func setup(pos: Vector3, sz: Vector3, p_col_mat: StandardMaterial3D, p_main: Nod
 			rebar_group.add_child(rod)
 	add_child(rebar_group)
 
-	# Jagged low broken stump left behind when all 20 chunks are gone
+	# Jagged low broken stump left behind when all 20 chunks are gone (5-sided irregular cylinder, no box!)
 	stump_mesh = MeshInstance3D.new()
-	var sbm := BoxMesh.new()
-	sbm.size = Vector3(sz.x * 0.92, 1.8, sz.z * 0.92)
+	var sbm := CylinderMesh.new()
+	sbm.radial_segments = 5
+	sbm.top_radius = sz.x * 0.34
+	sbm.bottom_radius = sz.x * 0.50
+	sbm.height = 1.65
 	stump_mesh.mesh = sbm
-	stump_mesh.position = Vector3(0, -sz.y * 0.5 + 0.9, 0)
+	stump_mesh.position = Vector3(0, -sz.y * 0.5 + 0.82, 0)
 	stump_mesh.material_override = core_mat
 	stump_mesh.visible = false
 	add_child(stump_mesh)
@@ -146,7 +149,7 @@ func take_wall_damage(amount: float, hit_pos: Vector3, hit_norm: Vector3) -> voi
 		tmat.roughness = 0.72
 		tmesh.scale = Vector3(0.95, 0.96, 0.95)
 		if main_ref != null:
-			main_ref.spawn_physics_debris(hit_pos, hit_norm, 2, true)
+			main_ref.spawn_physics_debris(hit_pos, hit_norm, 4, true)
 	else:
 		# Break off ONLY this 5% chunk!
 		target["broken"] = true
@@ -161,7 +164,7 @@ func take_wall_damage(amount: float, hit_pos: Vector3, hit_norm: Vector3) -> voi
 			rebar_group.rotation.z = clampf(rebar_group.rotation.z - hit_norm.x * 0.08, -0.28, 0.28)
 		if main_ref != null:
 			main_ref.register_destruction(0.6)
-			main_ref.spawn_physics_debris(to_global(target["local_pos"]), hit_norm, 5, true)
+			main_ref.spawn_physics_debris(to_global(target["local_pos"]), hit_norm, 9, true)
 			main_ref.spawn_smoke_puff(to_global(target["local_pos"]), 1.25, Color(0.84, 0.82, 0.78, 0.45))
 
 		# Update high-level stage based on percentage of chunks destroyed

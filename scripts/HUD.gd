@@ -30,6 +30,18 @@ var hitmarker_timer: float = 0.0
 var hitmarker_crit: bool = false
 var crosshair_ticks: Array[ColorRect] = []
 var crosshair_dot: ColorRect
+var crosshair_canvas: Control = null
+var crosshair_style: int = 0 # 0=Plus, 1=Dot, 2=Circle, 3=X-Cross, 4=Brackets
+var crosshair_dropdowns: Array[OptionButton] = []
+var crosshair_color_now: Color = Color(1, 1, 1, 0.92)
+var crosshair_dot_color_now: Color = Color(0.22, 0.85, 1.0, 0.95)
+const CROSSHAIR_NAMES := [
+	"Klassisch (Plus + Punkt)",
+	"Minimal (Nur Punkt)",
+	"Taktisch (Kreis + Punkt)",
+	"Matrix (X-Kreuz)",
+	"Sniper (Klammern)"
+]
 var sniper_scope_ctrl: Control = null
 var radar_ctrl: RadarControl
 var pause_stats_lbl: Label
@@ -40,6 +52,7 @@ var active_weapon_lbl: Label = null
 
 var start_overlay: PanelContainer
 var pause_overlay: PanelContainer
+var fade_rect: ColorRect = null
 var gameover_overlay: PanelContainer
 var gameover_desc: Label
 var level_cards: Dictionary = {}
@@ -168,7 +181,19 @@ func _draw() -> void:
 	sniper_scope_ctrl.visible = false
 	add_child(sniper_scope_ctrl)
 
-	# Exact Center Crosshair
+	# Exact Center Crosshair (custom vector Control supporting 5 selectable styles!)
+	var ch_draw := Control.new()
+	ch_draw.size = Vector2(44, 44)
+	ch_draw.set_anchors_preset(Control.PRESET_CENTER)
+	ch_draw.offset_left = -22
+	ch_draw.offset_top = -22
+	ch_draw.offset_right = 22
+	ch_draw.offset_bottom = 22
+	ch_draw.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ch_draw.draw.connect(_draw_crosshair)
+	add_child(ch_draw)
+	crosshair_canvas = ch_draw
+
 	var ch_outer := ColorRect.new()
 	ch_outer.size = Vector2(22, 22)
 	ch_outer.set_anchors_preset(Control.PRESET_CENTER)
@@ -178,6 +203,7 @@ func _draw() -> void:
 	ch_outer.offset_bottom = 11
 	ch_outer.color = Color(1, 1, 1, 0.0)
 	ch_outer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ch_outer.visible = false # Drawn crisply by crosshair_canvas now!
 	add_child(ch_outer)
 
 	var dot := ColorRect.new()
@@ -398,6 +424,13 @@ func _draw() -> void:
 	)
 	pause_overlay.visible = false
 	add_child(pause_overlay)
+
+	# Fullscreen black fade rect for smooth 0.3s map transitions
+	fade_rect = ColorRect.new()
+	fade_rect.color = Color(0.0, 0.0, 0.0, 0.0)
+	fade_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+	fade_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(fade_rect)
 
 	gameover_overlay = _make_overlay(
 		"SYSTEM TERMINIERT",
@@ -622,6 +655,25 @@ func _make_overlay(title: String, desc: String, btn_text: String, cb: Callable, 
 			level_cards[mid] = card
 		_highlight_level_card(selected_start_level)
 
+	# Crosshair Style Dropdown (available in Start & Pause menus, kept synced!)
+	var ch_row := HBoxContainer.new()
+	ch_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	ch_row.add_theme_constant_override("separation", 10)
+	vb.add_child(ch_row)
+	var ch_lbl := Label.new()
+	ch_lbl.text = "CROSSHAIR:"
+	ch_lbl.add_theme_font_size_override("font_size", 12)
+	ch_lbl.add_theme_color_override("font_color", Color(0.75, 0.85, 0.82))
+	ch_row.add_child(ch_lbl)
+	var ch_opt := OptionButton.new()
+	ch_opt.custom_minimum_size = Vector2(220, 32)
+	for cname in CROSSHAIR_NAMES:
+		ch_opt.add_item(cname)
+	ch_opt.selected = crosshair_style
+	ch_opt.item_selected.connect(func(idx: int): set_crosshair_style(idx))
+	ch_row.add_child(ch_opt)
+	crosshair_dropdowns.append(ch_opt)
+
 	if is_pause:
 		var lbtn := Button.new()
 		lbtn.text = "MAP WECHSELN"
@@ -646,6 +698,51 @@ func _make_overlay(title: String, desc: String, btn_text: String, cb: Callable, 
 		qbtn.pressed.connect(func(): main_ref.get_tree().quit())
 		btn_row.add_child(qbtn)
 	return p
+
+func set_fade(alpha: float) -> void:
+	if fade_rect != null:
+		fade_rect.color.a = clampf(alpha, 0.0, 1.0)
+
+func set_crosshair_style(idx: int) -> void:
+	crosshair_style = clampi(idx, 0, CROSSHAIR_NAMES.size() - 1)
+	for dd in crosshair_dropdowns:
+		if is_instance_valid(dd) and dd.selected != crosshair_style:
+			dd.selected = crosshair_style
+	if crosshair_canvas != null:
+		crosshair_canvas.queue_redraw()
+
+func _draw_crosshair() -> void:
+	if crosshair_canvas == null:
+		return
+	var c := Vector2(22.0, 22.0)
+	var col := crosshair_color_now
+	var dcol := crosshair_dot_color_now
+	match crosshair_style:
+		0: # Klassisch (Plus + Punkt)
+			crosshair_canvas.draw_rect(Rect2(c.x - 1.0, c.y - 11.0, 2.0, 6.0), col)
+			crosshair_canvas.draw_rect(Rect2(c.x - 1.0, c.y + 5.0, 2.0, 6.0), col)
+			crosshair_canvas.draw_rect(Rect2(c.x - 11.0, c.y - 1.0, 6.0, 2.0), col)
+			crosshair_canvas.draw_rect(Rect2(c.x + 5.0, c.y - 1.0, 6.0, 2.0), col)
+			crosshair_canvas.draw_circle(c, 2.0, dcol)
+		1: # Minimal (Nur Punkt)
+			crosshair_canvas.draw_circle(c, 3.2, Color(0.0, 0.0, 0.0, 0.7))
+			crosshair_canvas.draw_circle(c, 2.2, dcol)
+		2: # Taktisch (Kreis + Punkt)
+			crosshair_canvas.draw_arc(c, 10.5, 0.0, TAU, 28, col, 1.8, true)
+			crosshair_canvas.draw_circle(c, 1.8, dcol)
+		3: # Matrix (X-Kreuz)
+			for dir in [Vector2(-1, -1), Vector2(1, -1), Vector2(-1, 1), Vector2(1, 1)]:
+				crosshair_canvas.draw_line(c + dir * 4.0, c + dir * 10.5, col, 2.0, true)
+			crosshair_canvas.draw_circle(c, 1.6, dcol)
+		4: # Sniper (Klammern)
+			# Left & right vertical brackets
+			crosshair_canvas.draw_line(Vector2(c.x - 13.0, c.y - 7.0), Vector2(c.x - 13.0, c.y + 7.0), col, 2.0)
+			crosshair_canvas.draw_line(Vector2(c.x - 13.0, c.y - 7.0), Vector2(c.x - 8.5, c.y - 7.0), col, 2.0)
+			crosshair_canvas.draw_line(Vector2(c.x - 13.0, c.y + 7.0), Vector2(c.x - 8.5, c.y + 7.0), col, 2.0)
+			crosshair_canvas.draw_line(Vector2(c.x + 13.0, c.y - 7.0), Vector2(c.x + 13.0, c.y + 7.0), col, 2.0)
+			crosshair_canvas.draw_line(Vector2(c.x + 13.0, c.y - 7.0), Vector2(c.x + 8.5, c.y - 7.0), col, 2.0)
+			crosshair_canvas.draw_line(Vector2(c.x + 13.0, c.y + 7.0), Vector2(c.x + 8.5, c.y + 7.0), col, 2.0)
+			crosshair_canvas.draw_circle(c, 1.8, dcol)
 
 func _highlight_level_card(active_id: String) -> void:
 	for k in level_cards.keys():
@@ -725,11 +822,15 @@ func _process(delta: float) -> void:
 	if hitmarker_timer > 0.0:
 		hitmarker_timer -= raw_dt
 		var hc := Color(0.98, 0.82, 0.12, 1.0) if hitmarker_crit else Color(0.98, 0.24, 0.24, 1.0)
+		crosshair_color_now = hc
+		crosshair_dot_color_now = hc
 		for tk in crosshair_ticks:
 			tk.color = hc
 		if crosshair_dot != null:
 			crosshair_dot.color = hc
 	else:
+		crosshair_color_now = Color(1, 1, 1, 0.92)
+		crosshair_dot_color_now = Color(0.22, 0.85, 1.0, 0.95)
 		for tk in crosshair_ticks:
 			tk.color = Color(1, 1, 1, 0.92)
 		if crosshair_dot != null:
@@ -744,10 +845,14 @@ func _process(delta: float) -> void:
 		sniper_scope_ctrl.visible = show_scope
 		if show_scope:
 			sniper_scope_ctrl.queue_redraw()
+		if crosshair_canvas != null:
+			crosshair_canvas.visible = not show_scope and not hide_aim
+			if crosshair_canvas.visible:
+				crosshair_canvas.queue_redraw()
 		for tk in crosshair_ticks:
-			tk.visible = not show_scope and not hide_aim
+			tk.visible = false
 		if crosshair_dot != null:
-			crosshair_dot.visible = not show_scope and not hide_aim
+			crosshair_dot.visible = false
 	bt_vig.color.a = lerpf(bt_vig.color.a, 0.09 if p.bt_active else 0.0, 0.14) # 50% less opaque slow-mo tint
 	var hp_pct := clampf(p.hp / maxf(1.0, p.max_hp), 0.0, 1.0)
 	hp_bar.value = hp_pct * 100.0
