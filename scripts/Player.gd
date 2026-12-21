@@ -61,46 +61,89 @@ const WEAPON_LABELS := {
 }
 var weapon: String = "pistols" # 1..33
 var spiral_unlocked_floor: int = 1
-const SPIRAL_FLOOR_WEAPONS := {
-	1: ["melee_fists", "dualswords", "heavy_axe", "riot_shield"],
-	2: ["pistols", "silenced_pistol", "revolver", "knife"],
-	3: ["uzi", "mg", "shotgun", "boomerang"],
-	4: ["sniper", "nailgun", "shuriken", "bow"],
-	5: ["molotov", "flamethrower", "saw", "firecrossbow"],
-	6: ["harpoon", "balloon_crossbow", "sticky", "force_push"],
-	7: ["heavy_mg", "crossbow", "rocket"],
-	8: ["emp", "railgun", "gravity"],
-	9: ["landshark", "dog"],
-	10: ["landshark_sticky"],
+var spiral_unlocked_count: int = 4 # 4 melee start weapons after rooftop intro, +1 weapon per Spiral Phase (1..30 -> 33 total!)
+const SPIRAL_UNLOCK_QUEUE := [
+	# Phase 0 (after clearing 40 rooftop guards) -> 4 start weapons:
+	"melee_fists", "dualswords", "heavy_axe", "riot_shield",
+	# +1 weapon after each Spiral Phase (29 remaining weapons = 33 total by Phase 29/30!):
+	"pistols", "silenced_pistol", "revolver", "knife",
+	"uzi", "mg", "shotgun", "boomerang",
+	"sniper", "nailgun", "shuriken", "bow",
+	"molotov", "flamethrower", "saw", "firecrossbow",
+	"harpoon", "balloon_crossbow", "sticky", "force_push",
+	"heavy_mg", "crossbow", "rocket",
+	"emp", "railgun", "gravity",
+	"landshark", "dog", "landshark_sticky",
+]
+
+const WEAPON_DESC_EN := {
+	"pistols": "Dual 9mm handguns. Balanced, fast, and reliable.",
+	"silenced_pistol": "Suppressed 12-round sidearm. Quiet precision shots.",
+	"revolver": "Heavy .44 Magnum with massive single-shot punch.",
+	"knife": "Silent throwing blade. Pins enemies cleanly.",
+	"uzi": "Twin rapid-fire SMGs built to shred close rooms.",
+	"mg": "Full-auto rifle for sustained suppression fire.",
+	"shotgun": "Brutal close-quarters scattergun for tight corners.",
+	"boomerang": "Curving blade that hits enemies behind cover.",
+	"sniper": "Wall-piercing precision rifle. One-shot headshots.",
+	"nailgun": "Fires steel nails that pin limbs to concrete.",
+	"shuriken": "Fast 3-star burst thrown in a tight forward line.",
+	"bow": "Deadly silent bow with crisp pinpoint accuracy.",
+	"molotov": "Glass firebomb that forces squads out of cover.",
+	"flamethrower": "Long-range stream of burning fuel with gravity arc.",
+	"saw": "Spinning blade that ricochets 3 times off concrete.",
+	"firecrossbow": "Crossbow firing blazing bolts that ignite floors.",
+	"harpoon": "Heavy iron bolt that reels in or impales targets.",
+	"balloon_crossbow": "Inflates a balloon to lift enemies 3m before falling.",
+	"sticky": "Adhesive grenades that cling to walls and enemies.",
+	"force_push": "Telekinetic blast that hurls foes and debris away.",
+	"heavy_mg": "200-round beast that suppresses entire squads.",
+	"crossbow": "Explosive-tipped bolts for heavy armored targets.",
+	"rocket": "Shoulder-fired launcher with massive blast radius.",
+	"emp": "Disables shields, drones, and electronic hazards.",
+	"railgun": "Hyper-velocity beam piercing cover in a line.",
+	"gravity": "Grab debris up to 150 kg and launch it like ammo.",
+	"landshark": "Summons a concrete-tunneling shark to devour foes.",
+	"dog": "Whistle for a loyal Labrador to tear off a target limb.",
+	"landshark_sticky": "Sticks to any foe or boss and triggers shark panic.",
+	"melee_fists": "Fast martial-arts combo strikes at close range.",
+	"dualswords": "Twin blades with auto-deflect against gunfire.",
+	"heavy_axe": "Brutal overhead fire axe with massive impact.",
+	"riot_shield": "Hold right-click to block; attack to dash 3 meters.",
 }
 
+func unlock_next_spiral_weapon_info() -> Dictionary:
+	if spiral_unlocked_count < SPIRAL_UNLOCK_QUEUE.size():
+		var w: String = SPIRAL_UNLOCK_QUEUE[spiral_unlocked_count]
+		spiral_unlocked_count += 1
+		return {
+			"id": w,
+			"name": str(WEAPON_LABELS.get(w, w)),
+			"desc": str(WEAPON_DESC_EN.get(w, "New tactical weapon unlocked.")),
+		}
+	return {}
+
+func unlock_next_spiral_weapon() -> String:
+	var info := unlock_next_spiral_weapon_info()
+	return str(info.get("name", ""))
+
 func get_weapon_floor(w: String) -> int:
-	for f in SPIRAL_FLOOR_WEAPONS.keys():
-		if w in SPIRAL_FLOOR_WEAPONS[f]:
-			return int(f)
-	return 1
+	var idx: int = SPIRAL_UNLOCK_QUEUE.find(w)
+	if idx < 0 or idx < 4:
+		return 1
+	return idx - 2 # Phase when unlocked (approximate display)
 
 func is_weapon_unlocked(w: String) -> bool:
 	if main_ref == null or not ("current_level" in main_ref) or main_ref.current_level != "spiral":
 		return true
-	return get_weapon_floor(w) <= spiral_unlocked_floor
+	var idx: int = SPIRAL_UNLOCK_QUEUE.find(w)
+	if idx < 0:
+		return true
+	return idx < spiral_unlocked_count
 
 func _update_spiral_unlocks() -> void:
-	if main_ref == null or not ("current_level" in main_ref) or main_ref.current_level != "spiral":
-		return
-	var cur_floor: int = clampi(int((global_position.y + 1.0) / 5.0) + 1, 1, 10)
-	if cur_floor > spiral_unlocked_floor:
-		var new_list: Array = []
-		for f in range(spiral_unlocked_floor + 1, cur_floor + 1):
-			for w in SPIRAL_FLOOR_WEAPONS.get(f, []):
-				new_list.append(WEAPON_LABELS.get(w, w))
-		spiral_unlocked_floor = cur_floor
-		if main_ref.has_method("play_sfx"):
-			main_ref.play_sfx("heal")
-		var msg := "ETAGE %d FREIGESCHALTET: +%d WAFFEN!" % [cur_floor, new_list.size()]
-		if cur_floor == 10:
-			msg = "DACH-ETAGE 10: ALLE 33 WAFFEN + LANDSHARK STICKY!"
-		main_ref.show_banner(msg, Color(0.28, 1.0, 0.72))
+	# Weapons unlock after each completed Spiral Phase (1..30) instead of raw Y-height!
+	pass
 
 var jumps_left: int = 2
 var wall_running: bool = false
@@ -800,7 +843,7 @@ func _make_box(sz: Vector3, pos: Vector3, mat: Material, parent: Node) -> MeshIn
 func select_weapon(w: String) -> void:
 	if not is_weapon_unlocked(w):
 		if main_ref != null:
-			main_ref.show_banner("GESPERRT — ERST AB ETAGE %d!" % get_weapon_floor(w), Color(1.0, 0.55, 0.22))
+			main_ref.show_banner("GESPERRT — ERST AB PHASE %d!" % maxi(1, get_weapon_floor(w)), Color(1.0, 0.55, 0.22))
 		return
 	var prev_w := weapon
 	weapon = w
@@ -1511,7 +1554,7 @@ func _handle_attack() -> void:
 		muzzle_light.light_energy = 7.0
 		muzzle_timer = 0.06
 		main_ref.play_sfx("shoot")
-		main_ref.spawn_bullet(origin, dir, true, 95.0, 125.0, 0.65, true) # Dead-center wall-piercing sniper slug!
+		main_ref.spawn_bullet(origin, dir, true, 79.0, 125.0, 0.65, true) # Balanced wall-piercing sniper (headshot = instant kill!)
 	elif weapon == "nailgun":
 		fire_cooldown = 0.16 if infinite_fire else 0.24
 		recoil = 0.22
@@ -1677,7 +1720,7 @@ func _physics_process(delta: float) -> void:
 		play_action_anim("pistol_shoot")
 		main_ref.play_sfx("pistol")
 		var r_sp := Vector3(randf_range(-0.004, 0.004), randf_range(-0.004, 0.004), randf_range(-0.004, 0.004))
-		main_ref.spawn_bullet(origin, (dir + r_sp).normalized(), true, 95.0, 138.0, 1.8)
+		main_ref.spawn_bullet(origin, (dir + r_sp).normalized(), true, 78.0, 138.0, 1.8)
 		main_ref.spawn_shell_casing(origin + Vector3(0, 0.1, 0), Vector3(cos(cam_yaw), 0, -sin(cam_yaw)))
 		if not infinite_fire and ammo == 0:
 			_start_reload()

@@ -567,8 +567,9 @@ static func _build_spiral(main: Node) -> void:
 	for i in range(segs):
 		var u0: float = float(i) / float(segs)
 		var u1: float = float(i + 1) / float(segs)
-		var a0: float = u0 * total_angle
-		var a1: float = u1 * total_angle
+		# Negative angle (-u * total_angle) winds LEFT around the central core -> open right-hand peek for OTS Right Shoulder!
+		var a0: float = -u0 * total_angle
+		var a1: float = -u1 * total_angle
 		var y0: float = u0 * total_height
 		var y1: float = u1 * total_height
 
@@ -583,12 +584,12 @@ static func _build_spiral(main: Node) -> void:
 		var b_in1 := t_in1 - Vector3(0.0, thick, 0.0)
 		var b_out1 := t_out1 - Vector3(0.0, thick, 0.0)
 
-		# Smooth top road surface (winding upward normal)
-		_add_quad(st_deck, t_in0, t_out0, t_out1, t_in1, Vector2(0, u0 * 18.0), Vector2(1, u1 * 18.0))
+		# Winding flipped to preserve upward top-deck normal & outward parapet normals!
+		_add_quad(st_deck, t_out0, t_in0, t_in1, t_out1, Vector2(0, u0 * 18.0), Vector2(1, u1 * 18.0))
 		# Underside ceiling
-		_add_quad(st_deck, b_out0, b_in0, b_in1, b_out1, Vector2(0, u0 * 18.0), Vector2(1, u1 * 18.0))
+		_add_quad(st_deck, b_in0, b_out0, b_out1, b_in1, Vector2(0, u0 * 18.0), Vector2(1, u1 * 18.0))
 		# Outer slab thickness edge
-		_add_quad(st_deck, b_out0, b_out1, t_out1, t_out0, Vector2(0, u0 * 18.0), Vector2(1, u1 * 18.0))
+		_add_quad(st_deck, b_out1, b_out0, t_out0, t_out1, Vector2(0, u0 * 18.0), Vector2(1, u1 * 18.0))
 
 		# Continuous outer concrete safety parapet wall
 		var p_bi0 := Vector3(cos(a0) * par_in, y0, sin(a0) * par_in)
@@ -600,9 +601,9 @@ static func _build_spiral(main: Node) -> void:
 		var p_ti1 := p_bi1 + Vector3(0.0, par_h, 0.0)
 		var p_to1 := p_bo1 + Vector3(0.0, par_h, 0.0)
 
-		_add_quad(st_par, p_bi0, p_ti0, p_ti1, p_bi1, Vector2(0, u0 * 18.0), Vector2(1, u1 * 18.0)) # inner face
-		_add_quad(st_par, p_bo1, p_to1, p_to0, p_bo0, Vector2(0, u0 * 18.0), Vector2(1, u1 * 18.0)) # outer face
-		_add_quad(st_par, p_ti0, p_to0, p_to1, p_ti1, Vector2(0, u0 * 18.0), Vector2(1, u1 * 18.0)) # top cap
+		_add_quad(st_par, p_ti0, p_bi0, p_bi1, p_ti1, Vector2(0, u0 * 18.0), Vector2(1, u1 * 18.0)) # inner face (points inward!)
+		_add_quad(st_par, p_to1, p_bo1, p_bo0, p_to0, Vector2(0, u0 * 18.0), Vector2(1, u1 * 18.0)) # outer face
+		_add_quad(st_par, p_to0, p_ti0, p_ti1, p_to1, Vector2(0, u0 * 18.0), Vector2(1, u1 * 18.0)) # top cap
 
 	st_deck.generate_normals()
 	var deck_arr_mesh := st_deck.commit()
@@ -644,7 +645,7 @@ static func _build_spiral(main: Node) -> void:
 	var slope_rad: float = atan2(total_height / float(100), ramp_r * (total_angle / 100.0))
 	for i in range(100):
 		var u: float = (float(i) + 0.5) / 100.0
-		var ang: float = u * total_angle
+		var ang: float = -u * total_angle
 		var y: float = u * total_height
 		var px: float = cos(ang) * ramp_r
 		var pz: float = sin(ang) * ramp_r
@@ -654,7 +655,7 @@ static func _build_spiral(main: Node) -> void:
 		if i % 3 == 0:
 			var stripe_mesh := BoxMesh.new()
 			stripe_mesh.size = Vector3(0.62, 0.20, 1.8)
-			var st_mi := _add_mesh(main, stripe_mesh, Vector3(cos(ang) * (r_out - 0.26), y + 1.15, sin(ang) * (r_out - 0.26)), Vector3(-rad_to_deg(slope_rad), rad_to_deg(yaw), 0.0), hazard_mat)
+			var st_mi := _add_mesh(main, stripe_mesh, Vector3(cos(ang) * (r_out - 0.26), y + 1.15, sin(ang) * (r_out - 0.26)), Vector3(rad_to_deg(slope_rad), rad_to_deg(yaw), 0.0), hazard_mat)
 			st_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 		# Every ~9m (every 2 steps): parked cars, jersey barriers, crates, drums & lighting!
@@ -723,7 +724,7 @@ static func _build_spiral(main: Node) -> void:
 	for fl in range(10):
 		var floor_num: int = fl + 1
 		var fu: float = (float(fl) + 0.5) / 10.0
-		var fang: float = fu * total_angle
+		var fang: float = -fu * total_angle
 		var fy: float = fu * total_height
 		var fyaw: float = -fang
 
@@ -793,7 +794,51 @@ static func _build_spiral(main: Node) -> void:
 	_add_hook_anchor(main, Vector3(0.0, 51.8, 12.0), Color(0.28, 1.0, 0.72))
 	_add_hook_anchor(main, Vector3(0.0, 51.8, -12.0), Color(0.28, 1.0, 0.72))
 
+	# --- INTRO SKYSCRAPER ("HOCHHAUS") BEFORE THE SPIRAL ---
+	# Street plaza where player spawns looking up at the glowing Zipline anchor!
+	var glass_tower_mat := _make_mat(Color(0.08, 0.13, 0.18), 0.18, 0.76)
+	var plaza_mat := _make_mat(Color(0.22, 0.24, 0.26), 0.80, 0.08, conc_src, 0.18)
+	var win_glow := StandardMaterial3D.new()
+	win_glow.albedo_color = Color(0.28, 0.96, 0.72)
+	win_glow.emission_enabled = true
+	win_glow.emission = Color(0.28, 0.96, 0.72)
+	win_glow.emission_energy_multiplier = 2.4
+
+	# Street plaza (z = 80..114)
+	main._add_static_box(Vector3(0.0, -0.5, 97.0), Vector3(44.0, 1.0, 34.0), plaza_mat)
+	# Skyscraper tower body (z = 50..78, y = 0..32m)
+	main._add_static_box(Vector3(0.0, 16.0, 64.0), Vector3(38.0, 32.0, 28.0), glass_tower_mat)
+	# Glowing horizontal window stripes facing the street plaza
+	var stripe_win := BoxMesh.new(); stripe_win.size = Vector3(36.0, 0.35, 0.3)
+	for wy in [6.0, 12.0, 18.0, 24.0, 30.0]:
+		_add_mesh(main, stripe_win, Vector3(0.0, wy, 78.1), Vector3.ZERO, win_glow)
+	# Skyscraper Rooftop Arena Deck (y = 32.0m, 40 enemies wait here!)
+	main._add_static_box(Vector3(0.0, 31.6, 64.0), Vector3(40.0, 0.8, 30.0), ramp_mat)
+	# Low rooftop safety parapets so the 40 Level-1 enemies stay on the roof
+	main._add_static_box(Vector3(0.0, 32.6, 49.3), Vector3(40.0, 1.4, 0.8), wall_mat)
+	main._add_static_box(Vector3(0.0, 32.6, 78.7), Vector3(40.0, 1.4, 0.8), wall_mat)
+	main._add_static_box(Vector3(-19.6, 32.6, 64.0), Vector3(0.8, 1.4, 30.0), wall_mat)
+	main._add_static_box(Vector3(19.6, 32.6, 64.0), Vector3(0.8, 1.4, 30.0), wall_mat)
+	# 3 Glowing Hero Zipline Hook Anchors along front roof edge (easy [Z] snap from street!)
+	_add_hook_anchor(main, Vector3(-8.0, 34.8, 77.2), Color(0.98, 0.84, 0.16))
+	_add_hook_anchor(main, Vector3(0.0, 34.8, 77.2), Color(0.28, 1.0, 0.72))
+	_add_hook_anchor(main, Vector3(8.0, 34.8, 77.2), Color(0.98, 0.84, 0.16))
+	# Rooftop lights & visual cue sign
+	_add_light(main, Vector3(0.0, 39.0, 64.0), Color(0.85, 0.96, 1.0), 6.0, 46.0)
+	_add_light(main, Vector3(0.0, 35.5, 79.0), Color(0.28, 1.0, 0.72), 4.8, 28.0)
+	var zip_lbl := Label3D.new()
+	zip_lbl.text = "ZIPLINE [Z] — 40 GEGNER (LVL 1)"
+	zip_lbl.font_size = 64
+	zip_lbl.pixel_size = 0.018
+	zip_lbl.modulate = Color(0.28, 1.0, 0.72)
+	zip_lbl.outline_modulate = Color(0.0, 0.0, 0.0, 0.95)
+	zip_lbl.outline_size = 14
+	zip_lbl.billboard = BaseMaterial3D.BILLBOARD_FIXED_Y
+	zip_lbl.position = Vector3(0.0, 37.5, 77.5)
+	main.level_root.add_child(zip_lbl)
+
 static func _add_quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3, uv0: Vector2, uv1: Vector2) -> void:
+	st.set_smooth_group(-1)
 	st.set_uv(Vector2(uv0.x, uv0.y)); st.add_vertex(a)
 	st.set_uv(Vector2(uv1.x, uv0.y)); st.add_vertex(b)
 	st.set_uv(Vector2(uv1.x, uv1.y)); st.add_vertex(c)
@@ -986,7 +1031,7 @@ static func add_map_details(main: Node, lvl: String) -> void:
 			_add_spiral_storytelling(main, wood_mat, dark_metal, stone_mat, yellow_mat)
 
 static func _spiral_pt(u: float, rad_off: float = 0.0) -> Dictionary:
-	var ang: float = u * 5.0 * TAU
+	var ang: float = -u * 5.0 * TAU
 	var y: float = u * 50.0
 	var r: float = 15.5 + rad_off
 	return {"pos": Vector3(cos(ang) * r, y, sin(ang) * r), "yaw": -ang, "ang": ang}

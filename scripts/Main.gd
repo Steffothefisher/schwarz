@@ -15,6 +15,7 @@ const ALL_LEVELS := ["lobby", "warehouse", "castle", "cave", "forest", "city", "
 const OPEN_MAPS := ["castle", "forest", "city", "spiral"]
 const WEATHER_MODES := ["sun", "rain", "fog", "night", "sunrise"]
 var current_level: String = "lobby" # "lobby", "warehouse", "castle", "cave", "forest", "city", "cellar", "subway", "spiral"
+var spiral_phase: int = 0 # 0 = Hochhaus-Dach Intro (40 Level-1 Gegner), 1 = Spirale Level 1-10
 var selected_weather: String = "auto" # "auto", "sun", "rain", "fog", "night", "sunrise"
 var active_weather: String = "sun"
 var weather_rain_particles: GPUParticles3D = null
@@ -1239,17 +1240,21 @@ func start_game() -> void:
 	is_running = true
 
 	if current_level == "spiral":
-		player.global_position = Vector3(14.8, 0.9, 2.2)
-		player.cam_yaw = PI
-		player.rotation.y = PI
+		spiral_phase = 1
+		player.global_position = Vector3(15.5, 0.9, -2.2)
+		player.cam_yaw = 0.0
+		player.rotation.y = 0.0
+		player.cam_pitch = -0.05
 		player.spiral_unlocked_floor = 1
-		player.select_weapon("melee_fists")
+		player.spiral_unlocked_count = 4
+		player.select_weapon("dualswords")
+		show_banner("SPIRAL PHASE 1 / 30 — 50 GEGNER (5 PRO STOCKWERK)!", Color(0.28, 1.0, 0.72))
 	else:
 		player.global_position = Vector3(0, 0.2, (42.0 if current_level == "warehouse" else (44.0 if current_level == "castle" else 51.0)) * MAP_SCALE_Z)
 		player.cam_yaw = 0.0
 		player.rotation.y = 0.0
+		player.cam_pitch = -0.1
 	player.velocity = Vector3.ZERO
-	player.cam_pitch = -0.1
 	player.cam_roll = 0.0
 	player.shootdodge_timer = 0.0
 	player.wall_running = false
@@ -1350,6 +1355,48 @@ func _unhandled_input(event: InputEvent) -> void:
 const MAX_ENEMIES: int = 60
 
 func spawn_wave(w: int) -> void:
+	# SPIRAL INTRO PHASE: 40 Level-1 enemies waiting on top of the skyscraper roof!
+	if current_level == "spiral" and spiral_phase == 0:
+		for i in range(40):
+			var e := Enemy.new()
+			add_child(e)
+			e.setup("trooper", 1, self, player)
+			e.apply_floor_tier(1)
+			e.max_hp = 45.0 # Fast, punchy rooftop intro combat!
+			e.hp = 45.0
+			var gx: float = -14.0 + float(i % 8) * 4.0
+			var gz: float = 53.0 + float(int(i / 8)) * 4.8
+			e.global_position = Vector3(gx, 32.5, gz)
+			enemies.append(e)
+		return
+
+	# SPIRAL PHASE 1..30: 10 floors x 5 enemies per floor = 50 enemies (+10% HP scaling per phase!)
+	if current_level == "spiral" and spiral_phase >= 1:
+		var phase_hp_mult: float = 1.0 + float(spiral_phase - 1) * 0.10
+		var phase_cd_mult: float = maxf(0.55, 1.0 - float(spiral_phase - 1) * 0.015)
+		for fl in range(10):
+			var tier: int = fl + 1
+			for j in range(5):
+				# Keep Etage 1 enemies strictly AHEAD of the player start lip (never behind/below!)
+				var su: float = clampf((0.55 + float(j) * 0.11) / 10.0, 0.055, 0.105) if fl == 0 else clampf((float(fl) + 0.22 + float(j) * 0.15) / 10.0, 0.055, 0.985)
+				var sang: float = -su * 5.0 * TAU # Reversed spiral direction (right-shoulder peek!)
+				var sr: float = 15.5 # Spawn ONLY on the spiral ramp deck, never on exterior balconies!
+				var e := Enemy.new()
+				add_child(e)
+				var etype: String = "super_heavy" if (fl == 9 and j == 4) else ("heavy" if (tier >= 7 and j == 3) else "trooper")
+				e.setup(etype, w, self, player)
+				e.apply_floor_tier(tier)
+				e.max_hp *= phase_hp_mult
+				e.hp = e.max_hp
+				e.fire_timer *= phase_cd_mult
+				if fl == 9 and j == 4:
+					e.global_position = Vector3(0.0, 50.6, 0.0) # Helipad Boss
+				else:
+					e.global_position = Vector3(cos(sang) * sr, su * 50.0 + 0.65, sin(sang) * sr)
+				enemies.append(e)
+		show_banner("SPIRAL PHASE %d / 30 — 50 GEGNER (5 PRO STOCKWERK)!" % spiral_phase, Color(0.98, 0.78, 0.22))
+		return
+
 	var raw_count := 6 + w * 2 # +2 enemies per round!
 	var raw_super_heavy: int = int(w / 5) # +1 Super Heavy (220 HP) at Wave 5, 10, 15, 20, ...
 	var raw_drones: int = int((w - 15) / 5) if w >= 20 else 0 # Elite LVL-3 Drones from Wave 20+!
@@ -1463,12 +1510,12 @@ func spawn_grenade(origin: Vector3, vel: Vector3) -> void:
 func spawn_knife(origin: Vector3, vel: Vector3) -> void:
 	var p := Projectile.new()
 	add_child(p)
-	p.setup("knife", origin, vel, true, 93.0, self) # 150% knife damage (62 -> 93)
+	p.setup("knife", origin, vel, true, 76.0, self) # Balanced: no body 1-hit kill (headshot = instant kill!)
 
 func spawn_boomerang(origin: Vector3, vel: Vector3) -> void:
 	var p := Projectile.new()
 	add_child(p)
-	p.setup("boomerang", origin, vel, true, 135.0, self) # +150% boomerang damage (54 -> 135)
+	p.setup("boomerang", origin, vel, true, 78.0, self) # Balanced: no body 1-hit kill (headshot = instant kill!)
 
 func spawn_molotov(origin: Vector3, vel: Vector3) -> void:
 	var p := Projectile.new()
@@ -2370,8 +2417,6 @@ func on_enemy_hit(e: Enemy, dmg: float, is_headshot: bool, pos: Vector3, hit_dir
 		player.bullet_time = minf(player.max_bullet_time, player.bullet_time + 10.0)
 		show_banner("HEADSHOT! -%d" % int(dmg), Color(0.98, 0.82, 0.12))
 		spawn_shockwave(pos, Color(0.98, 0.82, 0.12), 2.2)
-	else:
-		play_sfx("hit")
 
 func register_destruction(pts: float) -> void:
 	destruction_points = minf(100.0, destruction_points + pts * destruction_mult)
@@ -2750,6 +2795,50 @@ func _process(delta: float) -> void:
 			if hud != null:
 				hud.set_fade(fade_a)
 			if flow_timer <= 0.0:
+				# Special transition: Clearing the 40 Level-1 rooftop guards unlocks 4 melee weapons & starts Spiral Phase 1!
+				if current_level == "spiral" and spiral_phase == 0:
+					spiral_phase = 1
+					if player != null:
+						player.spiral_unlocked_count = 4
+						player.select_weapon("dualswords")
+						# Reversed spiral starts at (15.5, 0.9, -2.2) facing -Z (cam_yaw = 0.0 -> right shoulder clear!)
+						player.global_position = Vector3(15.5, 0.9, -2.2)
+						player.cam_yaw = 0.0
+						player.rotation.y = 0.0
+						player.cam_pitch = -0.05
+						player.velocity = Vector3.ZERO
+					play_sfx("heal")
+					flow_phase = 3
+					flow_timer = 0.8
+					wave = 0 # flow_phase 3 increments wave to 1 and spawns Spiral Phase 1!
+					show_banner("4 LEVEL-1 WAFFEN FREI! SPIRAL PHASE 1 / 30 STARTET!", Color(0.28, 1.0, 0.72))
+					return
+				# Spiral Phase 1..29 -> advance to Phase N+1, unlock & auto-equip +1 new weapon, show English fade card!
+				elif current_level == "spiral" and spiral_phase >= 1 and spiral_phase < 30:
+					spiral_phase += 1
+					var info: Dictionary = {}
+					if player != null:
+						info = player.unlock_next_spiral_weapon_info()
+						if not info.is_empty():
+							player.select_weapon(str(info["id"])) # Auto-equip the newly unlocked weapon!
+						player.global_position = Vector3(15.5, 0.9, -2.2)
+						player.cam_yaw = 0.0
+						player.rotation.y = 0.0
+						player.cam_pitch = -0.05
+						player.velocity = Vector3.ZERO
+					play_sfx("heal")
+					flow_phase = 3
+					wave = spiral_phase - 1
+					if not info.is_empty() and hud != null:
+						flow_timer = 2.6 # Give time to read the English weapon description during fade-out!
+						hud.set_fade(0.92)
+						hud.show_weapon_unlock(str(info["name"]), str(info["desc"]))
+						show_banner("PHASE %d / 30 — %s" % [spiral_phase, str(info["name"])], Color(0.28, 1.0, 0.72))
+					else:
+						flow_timer = 0.8
+						show_banner("SPIRAL PHASE %d / 30 — ALLE 33 WAFFEN FREI!" % spiral_phase, Color(0.98, 0.84, 0.22))
+					return
+
 				# Swap to next map while keeping wave, score, combo & weapons!
 				for rg in ragdolls:
 					if is_instance_valid(rg):
@@ -2760,17 +2849,20 @@ func _process(delta: float) -> void:
 				_load_level_geometry(next_lvl)
 				if player != null:
 					if current_level == "spiral":
-						player.global_position = Vector3(14.8, 0.9, 2.2)
-						player.cam_yaw = PI
-						player.rotation.y = PI
+						spiral_phase = 1
+						player.global_position = Vector3(15.5, 0.9, -2.2)
+						player.cam_yaw = 0.0
+						player.rotation.y = 0.0
+						player.cam_pitch = -0.05
 						player.spiral_unlocked_floor = 1
-						player.select_weapon("melee_fists")
+						player.spiral_unlocked_count = 4
+						player.select_weapon("dualswords")
 					else:
 						player.global_position = Vector3(0.0, 0.2, (42.0 if current_level == "warehouse" else (44.0 if current_level == "castle" else 51.0)) * MAP_SCALE_Z)
 						player.cam_yaw = 0.0
 						player.rotation.y = 0.0
+						player.cam_pitch = 0.0
 					player.velocity = Vector3.ZERO
-					player.cam_pitch = 0.0
 				flow_phase = 3
 				flow_timer = 0.8
 				show_banner("MAP: %s" % next_lvl.to_upper(), Color(0.28, 1.0, 0.72))

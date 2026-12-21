@@ -541,7 +541,12 @@ func apply_floor_tier(tier: int) -> void:
 func take_damage(amount: float, is_headshot: bool = false, hit_pos: Vector3 = Vector3.ZERO, hit_dir: Vector3 = Vector3.ZERO) -> void:
 	if dying:
 		return
-	hp -= amount
+	# Headshot-only instant lethality: limb/foot/leg hits deal reduced 0.45x damage so enemies stumble instead of insta-dying!
+	var is_leg_hit := false
+	if enemy_type != "drone" and hit_pos != Vector3.ZERO:
+		is_leg_hit = (hit_pos.y - global_position.y) < 0.85
+	var eff_amount := amount if is_headshot else (amount * 0.45 if is_leg_hit else amount)
+	hp -= eff_amount
 	hit_flash = 0.08 # Crisp 0.08s bright hit-flash on every hit
 	hit_overlay_timer = 0.30 # 0.25–0.35s stagger reaction window
 	hit_overlay_side = 1.0 if randf() > 0.5 else -1.0
@@ -558,13 +563,11 @@ func take_damage(amount: float, is_headshot: bool = false, hit_pos: Vector3 = Ve
 		var kb := 16.0 if last_hit_kind == "nail" else (5.5 if is_headshot else 3.2)
 		velocity += Vector3(back.x, 0, back.z) * kb
 
-	# Active-Ragdoll Partial Hit Reaction (spring-back flinch on struck bone while still alive!)
-	var is_leg_hit := false
-	if enemy_type != "drone" and hit_pos != Vector3.ZERO:
-		is_leg_hit = (hit_pos.y - global_position.y) < 0.85
-
-	# Bone-distance Limb Dismemberment (accurate at ANY angle, lean, stumble or animation frame!)
-	if enemy_type != "drone" and rig_root != null and (amount >= 24.0 or hp <= 0.0):
+	# Limb dismemberment:
+	# - Normal guns (pistols, silenced pistol, MG, etc.) only dismember on KILL (hp <= 0.0) or headshot so they don't feel like a nailgun!
+	# - Nailgun ("nail") keeps its signature surgical limb-severing on live hits.
+	# - Heavy impacts (>= 68 dmg) can also sever limbs.
+	if enemy_type != "drone" and rig_root != null and (hp <= 0.0 or is_headshot or is_leg_hit or last_hit_kind == "nail" or amount >= 68.0):
 		var dskel := _find_skeleton(rig_root)
 		if dskel != null:
 			if is_headshot and (hp <= 0.0 or amount >= 32.0):
@@ -616,10 +619,9 @@ func take_damage(amount: float, is_headshot: bool = false, hit_pos: Vector3 = Ve
 					if force_any or dist < float(c[4]):
 						scored.append([dist, c])
 				scored.sort_custom(func(a, b): return float(a[0]) < float(b[0]))
-				# Multi-dismemberment on heavy hits/explosions — EXCEPT nailgun/knife/shuriken/arrow ("nail"):
-				# nail-like weapons sever strictly ONLY 1 exact hit bone (no bursting into multiple chunks!)
+				# Strictly 1 bone severed per shot for ALL weapons (prevents multi-bone chain instakills!)
 				var is_nail_like := (last_hit_kind == "nail")
-				var max_severs: int = 1 if is_nail_like else (3 if amount >= 140.0 else (2 if amount >= 80.0 else 1))
+				var max_severs: int = 1
 				if is_nail_like:
 					# Nailgun only severs if the nail actually hit close to that bone (< 0.45m)
 					scored = scored.filter(func(entry): return float(entry[0]) < 0.45)
@@ -635,30 +637,27 @@ func take_damage(amount: float, is_headshot: bool = false, hit_pos: Vector3 = Ve
 						is_leg_hit = true
 
 	if is_leg_hit and enemy_type != "drone":
-		stumble_timer = maxf(stumble_timer, 1.15)
-		stumble_side = 1.0 if randf() > 0.5 else -1.0
-		stun_timer = maxf(stun_timer, 0.42)
+		# Keep upper body steady (NO stumble rotation / tilt on leg/foot hits!)
+		stun_timer = maxf(stun_timer, 0.28)
 		if main_ref != null and hp > 0.0:
-			main_ref.show_banner("BEINTREFFER — STOLPERT!", Color(0.98, 0.72, 0.18))
+			main_ref.show_banner("BEINTREFFER!", Color(0.98, 0.72, 0.18))
 
 	if hp > 0.0 and enemy_type != "drone" and rig_root != null:
-		# Hit reaction animation via Quaternius library (head vs chest vs knockback!)
-		if anim_player != null and anim_player.has_animation_library(&"schwarz"):
-			var hit_clip: String = "schwarz/hit_head" if is_headshot else ("schwarz/hit_knockback" if amount >= 45.0 else "schwarz/hit_chest")
-			if anim_player.has_animation(hit_clip):
-				anim_player.play(hit_clip, 0.06)
-				current_anim = hit_clip
+		# Subtle push-back only (no upper-body hit_chest/knockback clip whipping the head out of crosshair!)
+		if not is_headshot and not is_leg_hit:
+			var push_dir := hit_dir.normalized() if hit_dir.length_squared() > 0.01 else ((global_position - player_ref.global_position).normalized() if player_ref != null else Vector3.ZERO)
+			velocity += Vector3(push_dir.x, 0.0, push_dir.z) * 1.8
 		var hskel := _find_skeleton(rig_root)
-		if hskel != null:
+		if hskel != null and (is_headshot or is_leg_hit):
 			var lhit := to_local(hit_pos) if hit_pos != Vector3.ZERO else Vector3(0, 1.3, 0)
-			var bname := "mixamorig_Head" if is_headshot else (("mixamorig_LeftUpLeg" if lhit.x < 0.0 else "mixamorig_RightUpLeg") if is_leg_hit else ("mixamorig_LeftArm" if lhit.x < -0.25 else ("mixamorig_RightArm" if lhit.x > 0.25 else "mixamorig_Spine2")))
+			var bname := "mixamorig_Head" if is_headshot else ("mixamorig_LeftUpLeg" if lhit.x < 0.0 else "mixamorig_RightUpLeg")
 			var bidx := hskel.find_bone(bname)
 			if bidx >= 0:
 				hit_recoil_skel = hskel
 				hit_recoil_bone = bname
 				hit_recoil_base = hskel.get_bone_pose_rotation(bidx)
-				hit_recoil_euler = Vector3(-0.78 if is_headshot else (0.95 if is_leg_hit else -0.45), randf_range(-0.32, 0.32), 0.55 if lhit.x > 0.25 else (-0.55 if lhit.x < -0.25 else randf_range(-0.22, 0.22)))
-				hit_recoil_timer = 0.42 if is_leg_hit else 0.28
+				hit_recoil_euler = Vector3(-0.35 if is_headshot else 0.72, randf_range(-0.14, 0.14), randf_range(-0.12, 0.12))
+				hit_recoil_timer = 0.28 if is_leg_hit else 0.18
 
 	if hp_fill != null:
 		var pct: float = clampf(hp / max_hp, 0.0, 1.0)
@@ -699,10 +698,9 @@ func _sever_limb(limb_key: String, bone_name: String, hit_pos: Vector3, hit_dir:
 	skel.set_bone_pose_scale(bidx, Vector3.ONE * 0.001)
 	if limb_key == "head" and head_node != null:
 		head_node.visible = false
-	# Fatal core/neck sever -> immediate 0 HP!
-	if limb_key in ["hips", "spine", "chest", "upper_chest", "neck"]:
+	# Instant death on headshot, fatal core sever (hips/spine/chest/neck), or losing BOTH legs/feet (no limbless living torsos!)
+	if limb_key == "head" or limb_key in ["hips", "spine", "chest", "upper_chest", "neck"]:
 		hp = 0.0
-	# Both legs/feet severed -> fatal bleedout, immediately drop to 0 HP!
 	var left_leg_gone := severed_limbs.has("left_leg") or severed_limbs.has("left_shin") or severed_limbs.has("left_foot")
 	var right_leg_gone := severed_limbs.has("right_leg") or severed_limbs.has("right_shin") or severed_limbs.has("right_foot")
 	if left_leg_gone and right_leg_gone:
@@ -1082,7 +1080,8 @@ func pop_balloon(shot_early: bool = false) -> void:
 		if main_ref != null:
 			var pop_pos: Vector3 = balloon_node.global_position + Vector3(0, 1.3, 0)
 			main_ref.spawn_shockwave(pop_pos, Color(1.0, 0.35, 0.78), 2.1 if shot_early else 1.8)
-			main_ref.play_sfx("headshot" if shot_early else "hit")
+			if shot_early:
+				main_ref.play_sfx("headshot")
 			if shot_early:
 				main_ref.show_banner("BALLON GEPLATZT!", Color(1.0, 0.35, 0.78))
 		balloon_node.queue_free()
@@ -1134,20 +1133,11 @@ func _physics_process(delta: float) -> void:
 			for lk in severed_limbs.keys():
 				sskel.set_bone_pose_scale(int(severed_limbs[lk]), Vector3.ONE * 0.001)
 
-	# Instant Hit-Reaction Overlay (physically overrides Idle/Run so every shot reads immediately!)
+	# Subtle impact compression only (NO rig_root/Spine rotation so headshots stay crisp and steady!)
 	if hit_overlay_timer > 0.0 and enemy_type != "drone" and rig_root != null:
 		hit_overlay_timer = maxf(0.0, hit_overlay_timer - delta)
 		var ov_w := pow(hit_overlay_timer / 0.34, 0.7)
-		rig_root.rotation.x = maxf(rig_root.rotation.x, 0.52 * ov_w)
-		rig_root.rotation.z = lerpf(rig_root.rotation.z, 0.24 * hit_overlay_side * ov_w, 0.45)
-		# Ground offset managed cleanly below (allows negative Y drop during Quaternius crouch clips!)
-		squash_y = minf(squash_y, 1.0 - 0.14 * ov_w)
-		var ov_skel := _find_skeleton(rig_root)
-		if ov_skel != null:
-			for bn in ["mixamorig_Spine", "mixamorig_Spine2"]:
-				var sbi := ov_skel.find_bone(bn)
-				if sbi >= 0:
-					ov_skel.set_bone_pose_rotation(sbi, ov_skel.get_bone_pose_rotation(sbi) * Quaternion.from_euler(Vector3(0.42 * ov_w, 0.14 * hit_overlay_side * ov_w, 0.0)))
+		squash_y = minf(squash_y, 1.0 - 0.06 * ov_w)
 
 	# Volume-preserving Squash & Stretch weight on enemy landing/impact
 	var cur_on_floor := is_on_floor()
@@ -1536,6 +1526,8 @@ func _physics_process(delta: float) -> void:
 				lead_vel = Vector3(player_ref.velocity.x, 0.0, player_ref.velocity.z) * (flight_t * 0.55)
 			var comp_target := telegraph_target + lead_vel + Vector3(0, 0.5 * e_drop * gscale * flight_t * flight_t, 0)
 			main_ref.spawn_bullet(gun_pos, (comp_target - gun_pos).normalized(), false, dmg, e_speed, e_drop)
+			if main_ref != null:
+				main_ref.play_sfx("shoot") # Real recorded pistol shot SFX!
 			recoil_follow_timer = 0.28 # Smooth damped follow-through recoil settle!
 			fire_timer = 0.50 if enemy_type == "super_heavy" else (0.60 if enemy_type == "heavy" else 0.85) # 2x higher fire rate!
 	else:

@@ -37,6 +37,9 @@ var weather_dropdowns: Array[OptionButton] = []
 var weather_idx: int = 0
 var controller_panel: PanelContainer = null
 var controller_dropdowns: Dictionary = {}
+var unlock_overlay: VBoxContainer = null
+var unlock_title_lbl: Label = null
+var unlock_desc_lbl: Label = null
 const WEATHER_IDS := ["auto", "sun", "rain", "fog", "night", "sunrise"]
 const WEATHER_NAMES := [
 	"Zufall (Offene Maps)",
@@ -741,6 +744,45 @@ func _make_overlay(title: String, desc: String, btn_text: String, cb: Callable, 
 func set_fade(alpha: float) -> void:
 	if fade_rect != null:
 		fade_rect.color.a = clampf(alpha, 0.0, 1.0)
+	if unlock_overlay != null and alpha <= 0.05:
+		unlock_overlay.visible = false
+
+func show_weapon_unlock(wname: String, wdesc: String) -> void:
+	if unlock_overlay == null:
+		unlock_overlay = VBoxContainer.new()
+		unlock_overlay.set_anchors_preset(Control.PRESET_CENTER)
+		unlock_overlay.offset_left = -360
+		unlock_overlay.offset_right = 360
+		unlock_overlay.offset_top = -70
+		unlock_overlay.offset_bottom = 70
+		unlock_overlay.alignment = BoxContainer.ALIGNMENT_CENTER
+		unlock_overlay.add_theme_constant_override("separation", 10)
+		unlock_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		add_child(unlock_overlay)
+
+		var tag := Label.new()
+		tag.text = "NEW WEAPON UNLOCKED"
+		tag.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		tag.add_theme_font_size_override("font_size", 14)
+		tag.add_theme_color_override("font_color", Color(0.98, 0.84, 0.25))
+		unlock_overlay.add_child(tag)
+
+		unlock_title_lbl = Label.new()
+		unlock_title_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		unlock_title_lbl.add_theme_font_size_override("font_size", 32)
+		unlock_title_lbl.add_theme_color_override("font_color", Color(0.28, 1.0, 0.72))
+		unlock_overlay.add_child(unlock_title_lbl)
+
+		unlock_desc_lbl = Label.new()
+		unlock_desc_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		unlock_desc_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		unlock_desc_lbl.add_theme_font_size_override("font_size", 18)
+		unlock_desc_lbl.add_theme_color_override("font_color", Color(0.90, 0.94, 0.92))
+		unlock_overlay.add_child(unlock_desc_lbl)
+
+	unlock_title_lbl.text = wname
+	unlock_desc_lbl.text = wdesc
+	unlock_overlay.visible = true
 
 func set_crosshair_style(idx: int) -> void:
 	crosshair_style = clampi(idx, 0, CROSSHAIR_NAMES.size() - 1)

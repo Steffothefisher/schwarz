@@ -44,6 +44,12 @@ func _ready() -> void:
 	reverb_fx.dry = 0.9
 	AudioServer.add_bus_effect(bus_idx, reverb_fx)
 
+	# Master Hard Limiter so rapid-fire heavy_mg / stacked explosions NEVER clip or distort!
+	var limiter := AudioEffectHardLimiter.new()
+	limiter.ceiling_db = -1.5
+	limiter.pre_gain_db = -1.5
+	AudioServer.add_bus_effect(bus_idx, limiter)
+
 	for i in 12:
 		var p := AudioStreamPlayer.new()
 		p.bus = "SFX"
@@ -64,7 +70,7 @@ func _ready() -> void:
 	clips["reload"] = _make_synth(0.14, 340.0, 490.0, 0.16, "square")
 	clips["heal"] = _make_synth(0.24, 480.0, 740.0, 0.2, "sine")
 	clips["footstep"] = _make_synth(0.055, 145.0, 72.0, 0.1, "noise_mix")
-	clips["ricochet"] = _make_synth(0.09, 1650.0, 720.0, 0.14, "sine")
+	clips["ricochet"] = _make_metallic_ricochet()
 	clips["glass_break"] = _make_synth(0.26, 2200.0, 480.0, 0.22, "noise_mix")
 	clips["radio"] = _make_synth(0.09, 1320.0, 1760.0, 0.12, "square")
 	clips["callout_danger"] = _make_callout_danger()
@@ -126,10 +132,21 @@ func set_bullet_time_filter(bt_blend: float) -> void:
 func play(clip_name: String, vol_db: float = -4.0, pitch_scale_override: float = -1.0) -> void:
 	if not clips.has(clip_name) or players.is_empty():
 		return
+	var target_stream: AudioStream = clips[clip_name]
+	var eff_vol: float = vol_db
+	# Prevent heavy_mg / rapid rifle overlap clipping by ducking & reusing active voices of the same clip
+	if clip_name == "rocket":
+		var active_same := 0
+		for pl in players:
+			if pl.playing and pl.stream == target_stream:
+				active_same += 1
+				if active_same >= 2:
+					pl.stop() # Cap simultaneous rifle voices at 2 for crisp non-distorted full-auto!
+		eff_vol = minf(eff_vol, -8.5)
 	var p: AudioStreamPlayer = players[next_idx]
 	next_idx = (next_idx + 1) % players.size()
-	p.stream = clips[clip_name]
-	p.volume_db = vol_db
+	p.stream = target_stream
+	p.volume_db = eff_vol
 	if pitch_scale_override > 0.0:
 		p.pitch_scale = pitch_scale_override
 	else:
@@ -286,6 +303,37 @@ func _make_silenced_shot() -> AudioStreamWAV:
 	wav.stereo = false
 	wav.data = data
 	return wav
+func _make_metallic_ricochet() -> AudioStreamWAV:
+	# Realistic metallic steel deflect / ricochet ("tzinnnng!"): sharp transient crack + inharmonic steel ring!
+	var dur: float = 0.28
+	var count := int(dur * float(SAMPLE_RATE))
+	var data := PackedByteArray()
+	data.resize(count * 2)
+	var ph1: float = 0.0
+	var ph2: float = 0.0
+	var ph3: float = 0.0
+	var ph_mod: float = 0.0
+	for i in count:
+		var t: float = float(i) / float(count)
+		# Fast pitch droop characteristic of spinning deflected steel
+		var droop: float = lerpf(1.0, 0.56, pow(t, 0.48))
+		ph_mod += (TAU * 420.0 * droop) / float(SAMPLE_RATE)
+		var fm: float = sin(ph_mod) * (1.0 - t) * 180.0
+		ph1 += (TAU * (2480.0 * droop + fm)) / float(SAMPLE_RATE)
+		ph2 += (TAU * (3790.0 * droop)) / float(SAMPLE_RATE)
+		ph3 += (TAU * (5410.0 * droop)) / float(SAMPLE_RATE)
+		var ring: float = (sin(ph1) * 0.46 + sin(ph2) * 0.30 + sin(ph3) * 0.24) * exp(-t * 9.5)
+		var snap: float = randf_range(-1.0, 1.0) * exp(-t * 58.0) * 0.62
+		var env: float = minf(1.0, t / 0.008)
+		var sample: float = clampf((ring + snap) * env * 0.36, -1.0, 1.0)
+		data.encode_s16(i * 2, int(sample * 32767.0))
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = SAMPLE_RATE
+	wav.stereo = false
+	wav.data = data
+	return wav
+
 func _make_callout_danger() -> AudioStreamWAV:
 	# Urgent tactical double-chirp radio alarm when enemies spot a grenade/sticky!
 	var dur: float = 0.24
