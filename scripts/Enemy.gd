@@ -53,6 +53,7 @@ var player_ref: CharacterBody3D = null
 
 var rig_root: Node3D = null
 var anim_player: AnimationPlayer = null
+static var shared_schwarz_lib: AnimationLibrary = null
 var current_anim: String = ""
 var head_node: Node3D = null
 var left_leg: Node3D = null
@@ -64,6 +65,11 @@ var body_mat: StandardMaterial3D = null
 var enemy_mats: Array[StandardMaterial3D] = []
 var severed_limbs: Dictionary = {}
 var last_hit_kind: String = "bullet"
+var balloon_state: int = 0 # 0=none, 1=rising/floating, 2=falling to death
+var balloon_timer: float = 0.0
+var balloon_base_y: float = 0.0
+var balloon_target_y: float = 0.0
+var balloon_node: Node3D = null
 var pinned_ragdolls: Array[Dictionary] = []
 var hp_fill: MeshInstance3D = null
 var hp_mat: StandardMaterial3D = null
@@ -197,14 +203,19 @@ func _build_humanoid_rig(s: float) -> void:
 			h_att.add_child(visor)
 			head_node = h_att # Track exact animated mixamorig_Head bone for precise headshots!
 		anim_player = _find_anim_player(model)
-		if anim_player != null and anim_player.has_animation("Idle"):
-			for aname in ["Idle", "Walk", "Run"]:
-				if anim_player.has_animation(aname):
-					var a := anim_player.get_animation(aname)
-					if a != null:
-						a.loop_mode = Animation.LOOP_LINEAR
-			anim_player.play("Idle")
-			current_anim = "Idle"
+		if anim_player != null:
+			if shared_schwarz_lib == null:
+				shared_schwarz_lib = load("res://assets/animations/schwarz_anim_lib.tres") as AnimationLibrary
+			if shared_schwarz_lib != null and not anim_player.has_animation_library(&"schwarz"):
+				anim_player.add_animation_library(&"schwarz", shared_schwarz_lib)
+			if anim_player.has_animation("Idle"):
+				for aname in ["Idle", "Walk", "Run"]:
+					if anim_player.has_animation(aname):
+						var a := anim_player.get_animation(aname)
+						if a != null:
+							a.loop_mode = Animation.LOOP_LINEAR
+				anim_player.play("Idle")
+				current_anim = "Idle"
 
 	# Fallback head anchor if skeleton bone was missing
 	if head_node == null:
@@ -468,8 +479,9 @@ func take_damage(amount: float, is_headshot: bool = false, hit_pos: Vector3 = Ve
 	squash_y = 0.82 # Crisp impact compression!
 	cond_heavy_damage = true
 	stun_timer = max(stun_timer, 0.28 if is_headshot else 0.15)
-	# Realistic hit stagger flinch backward (extra strong knockback for Nailgun!)
-	if player_ref != null and enemy_type != "drone":
+	# Realistic hit stagger flinch backward (extra strong knockback for Nailgun, zero for Fire!)
+	var is_fire := (last_hit_kind == "fire")
+	if player_ref != null and enemy_type != "drone" and not is_fire:
 		var back := hit_dir.normalized() if (last_hit_kind == "nail" and hit_dir.length_squared() > 0.01) else (global_position - player_ref.global_position).normalized()
 		var kb := 16.0 if last_hit_kind == "nail" else (4.5 if is_headshot else 2.2)
 		velocity += Vector3(back.x, 0, back.z) * kb
@@ -487,6 +499,15 @@ func take_damage(amount: float, is_headshot: bool = false, hit_pos: Vector3 = Ve
 				_sever_limb("head", "mixamorig_Head", hit_pos, hit_dir, Vector3(0.28, 0.28, 0.28), "KOPF AB!")
 			else:
 				var candidates := [
+					# Spine & Neck
+					["hips", "mixamorig_Hips", Vector3(0.32, 0.24, 0.24), "HÜFTE ZERFETZT!", 0.44],
+					["spine", "mixamorig_Spine", Vector3(0.28, 0.26, 0.22), "WIRBELSÄULE AB!", 0.42],
+					["chest", "mixamorig_Spine1", Vector3(0.30, 0.28, 0.24), "BRUSTKORB ZERFETZT!", 0.44],
+					["upper_chest", "mixamorig_Spine2", Vector3(0.32, 0.28, 0.24), "OBERKÖRPER ZERFETZT!", 0.44],
+					["neck", "mixamorig_Neck", Vector3(0.16, 0.16, 0.16), "HALS DURCHTRENNT!", 0.36],
+					# Shoulders
+					["left_shoulder", "mixamorig_LeftShoulder", Vector3(0.18, 0.18, 0.18), "LINKE SCHULTER AB!", 0.42],
+					["right_shoulder", "mixamorig_RightShoulder", Vector3(0.18, 0.18, 0.18), "RECHTE SCHULTER AB!", 0.42],
 					# Hands (distal)
 					["left_hand", "mixamorig_LeftHand", Vector3(0.11, 0.14, 0.08), "LINKE HAND AB!", 0.40],
 					["right_hand", "mixamorig_RightHand", Vector3(0.11, 0.14, 0.08), "RECHTE HAND AB!", 0.40],
@@ -496,6 +517,9 @@ func take_damage(amount: float, is_headshot: bool = false, hit_pos: Vector3 = Ve
 					# Upper arms (proximal)
 					["left_arm", "mixamorig_LeftArm", Vector3(0.16, 0.42, 0.16), "LINKER OBERARM AB!", 0.50],
 					["right_arm", "mixamorig_RightArm", Vector3(0.16, 0.42, 0.16), "RECHTER OBERARM AB!", 0.50],
+					# Toes (distal)
+					["left_toes", "mixamorig_LeftToeBase", Vector3(0.12, 0.08, 0.14), "LINKE ZEHEN AB!", 0.36],
+					["right_toes", "mixamorig_RightToeBase", Vector3(0.12, 0.08, 0.14), "RECHTE ZEHEN AB!", 0.36],
 					# Feet (distal)
 					["left_foot", "mixamorig_LeftFoot", Vector3(0.14, 0.12, 0.26), "LINKER FUSS AB!", 0.44],
 					["right_foot", "mixamorig_RightFoot", Vector3(0.14, 0.12, 0.26), "RECHTER FUSS AB!", 0.44],
@@ -522,7 +546,7 @@ func take_damage(amount: float, is_headshot: bool = false, hit_pos: Vector3 = Ve
 				if not best_c.is_empty():
 					_sever_limb(best_c[0], best_c[1], hit_pos, hit_dir, best_c[2], best_c[3])
 					var lk := String(best_c[0])
-					if lk.find("leg") >= 0 or lk.find("shin") >= 0 or lk.find("foot") >= 0:
+					if lk.find("leg") >= 0 or lk.find("shin") >= 0 or lk.find("foot") >= 0 or lk.find("toes") >= 0:
 						is_leg_hit = true
 
 	if is_leg_hit and enemy_type != "drone":
@@ -533,6 +557,12 @@ func take_damage(amount: float, is_headshot: bool = false, hit_pos: Vector3 = Ve
 			main_ref.show_banner("BEINTREFFER — STOLPERT!", Color(0.98, 0.72, 0.18))
 
 	if hp > 0.0 and enemy_type != "drone" and rig_root != null:
+		# Hit reaction animation via Quaternius library (head vs chest vs knockback!)
+		if anim_player != null and anim_player.has_animation_library(&"schwarz"):
+			var hit_clip: String = "schwarz/hit_head" if is_headshot else ("schwarz/hit_knockback" if amount >= 45.0 else "schwarz/hit_chest")
+			if anim_player.has_animation(hit_clip):
+				anim_player.play(hit_clip, 0.08)
+				current_anim = hit_clip
 		var hskel := _find_skeleton(rig_root)
 		if hskel != null:
 			var lhit := to_local(hit_pos) if hit_pos != Vector3.ZERO else Vector3(0, 1.3, 0)
@@ -553,8 +583,10 @@ func take_damage(amount: float, is_headshot: bool = false, hit_pos: Vector3 = Ve
 		hp_mat.albedo_color = bar_col
 
 	var burst_pos := hit_pos if hit_pos != Vector3.ZERO else global_position + Vector3(0, 1.3, 0)
-	if main_ref != null:
+	if main_ref != null and not is_fire:
 		main_ref.on_enemy_hit(self, amount, is_headshot, burst_pos, hit_dir)
+	elif main_ref != null and is_fire and main_ref.hud != null:
+		main_ref.hud.flash_hitmarker(false)
 
 	if hp <= 0.0:
 		dying = true
@@ -581,6 +613,9 @@ func _sever_limb(limb_key: String, bone_name: String, hit_pos: Vector3, hit_dir:
 	skel.set_bone_pose_scale(bidx, Vector3.ONE * 0.001)
 	if limb_key == "head" and head_node != null:
 		head_node.visible = false
+	# Fatal core/neck sever -> immediate 0 HP!
+	if limb_key in ["hips", "spine", "chest", "upper_chest", "neck"]:
+		hp = 0.0
 	# Both legs/feet severed -> fatal bleedout, immediately drop to 0 HP!
 	var left_leg_gone := severed_limbs.has("left_leg") or severed_limbs.has("left_shin") or severed_limbs.has("left_foot")
 	var right_leg_gone := severed_limbs.has("right_leg") or severed_limbs.has("right_shin") or severed_limbs.has("right_foot")
@@ -656,11 +691,16 @@ func _spawn_ragdoll(hit_pos: Vector3, hit_dir: Vector3 = Vector3.ZERO, is_headsh
 		else:
 			impulse_dir = Vector3(randf_range(-1, 1), 0.25, randf_range(-1, 1)).normalized()
 	var is_nail := (last_hit_kind == "nail")
+	var is_fire := (last_hit_kind == "fire")
 	last_hit_kind = "bullet"
-	impulse_dir.y = clampf(impulse_dir.y + (0.08 if is_nail else (0.28 if is_headshot else 0.16)), -0.4, 0.75)
-	impulse_dir = impulse_dir.normalized()
+	if is_fire:
+		# Physically realistic fire death: enemy simply collapses/slumps where they stand (no explosion!)
+		impulse_dir = Vector3(randf_range(-0.35, 0.35), -0.35, randf_range(-0.35, 0.35)).normalized()
+	else:
+		impulse_dir.y = clampf(impulse_dir.y + (0.08 if is_nail else (0.28 if is_headshot else 0.16)), -0.4, 0.75)
+		impulse_dir = impulse_dir.normalized()
 
-	var force := (34.0 if is_nail else (14.5 if is_headshot else 9.5)) * (1.15 if enemy_type == "heavy" else 1.0)
+	var force := (0.9 if is_fire else (34.0 if is_nail else (14.5 if is_headshot else 9.5))) * (1.15 if enemy_type == "heavy" else 1.0)
 	# Local offset from ragdoll center (e.g. high offset for headshot -> sharp backward snap; side hit -> spin!)
 	var offset := (hit_pos - rb.position) if hit_pos != Vector3.ZERO else Vector3(0, 0.85 if is_headshot else 0.15, 0)
 	offset = offset.limit_length(1.1)
@@ -669,8 +709,8 @@ func _spawn_ragdoll(hit_pos: Vector3, hit_dir: Vector3 = Vector3.ZERO, is_headsh
 	# (also assign angular_velocity directly because freshly added RigidBody3D may not have computed inertia yet)
 	var torque_axis := offset.cross(impulse_dir)
 	if torque_axis.length_squared() > 0.001:
-		var spin_strength := 7.5 if is_headshot else (2.8 if is_nail else 4.2)
-		rb.angular_velocity = torque_axis.normalized() * clampf(torque_axis.length() * spin_strength, 2.0, 12.0)
+		var spin_strength := 1.1 if is_fire else (7.5 if is_headshot else (2.8 if is_nail else 4.2))
+		rb.angular_velocity = torque_axis.normalized() * clampf(torque_axis.length() * spin_strength, 0.6 if is_fire else 2.0, 2.2 if is_fire else 12.0)
 
 	# Nailgun Wall-Pinning helper: watches flying ragdoll & staples it to the first wall/pillar it hits!
 	if is_nail:
@@ -743,7 +783,7 @@ func _physics_process(delta: float) -> void:
 		limb_ctrl.setup(rb, skel, impulse_dir, offset, is_headshot)
 
 	ragdoll_rb = rb
-	if main_ref != null and enemy_type == "super_heavy":
+	if main_ref != null and enemy_type == "super_heavy" and not is_fire:
 		# Heavy armored shatter impact on Super Heavy death
 		main_ref.spawn_shockwave(global_position + Vector3(0, 1.4, 0), Color(1.0, 0.32, 0.12), 4.0)
 		main_ref.spawn_smoke_puff(global_position + Vector3(0, 1.6, 0), 1.9, Color(0.28, 0.24, 0.24, 0.68))
@@ -820,11 +860,107 @@ func _compute_cover_spot(pillar: Node3D, peeking: bool) -> Vector3:
 		return ppos + away * 1.1 + side * 2.85
 	return ppos + away * 2.75
 
+func attach_balloon(lift_height: float = 3.0, float_duration: float = 1.5) -> void:
+	if dying or enemy_type == "drone":
+		return
+	if is_instance_valid(balloon_node):
+		balloon_node.queue_free()
+	balloon_node = Node3D.new()
+	var top_y: float = 2.6 if enemy_type == "super_heavy" else (2.25 if enemy_type == "heavy" else 1.95)
+	balloon_node.position = Vector3(0.0, top_y, 0.0)
+	add_child(balloon_node)
+
+	# Taut string connecting enemy head/back to balloon
+	var string_h: float = 1.05
+	var string_mi := MeshInstance3D.new()
+	var s_cyl := CylinderMesh.new()
+	s_cyl.top_radius = 0.012
+	s_cyl.bottom_radius = 0.012
+	s_cyl.height = string_h
+	string_mi.mesh = s_cyl
+	string_mi.position = Vector3(0.0, string_h * 0.5, 0.0)
+	var s_mat := StandardMaterial3D.new()
+	s_mat.albedo_color = Color(0.95, 0.95, 0.95)
+	string_mi.material_override = s_mat
+	balloon_node.add_child(string_mi)
+
+	# Glossy colorful balloon
+	var colors := [Color(1.0, 0.24, 0.68), Color(0.18, 0.86, 1.0), Color(1.0, 0.84, 0.14), Color(1.0, 0.28, 0.22)]
+	var b_col: Color = colors[randi() % colors.size()]
+	var b_mi := MeshInstance3D.new()
+	var sph := SphereMesh.new()
+	sph.radius = 0.52
+	sph.height = 1.24
+	b_mi.mesh = sph
+	b_mi.position = Vector3(0.0, string_h + 0.56, 0.0)
+	var b_mat := StandardMaterial3D.new()
+	b_mat.albedo_color = b_col
+	b_mat.roughness = 0.18
+	b_mat.clearcoat_enabled = true
+	b_mat.clearcoat = 0.85
+	b_mat.emission_enabled = true
+	b_mat.emission = b_col * 0.35
+	b_mi.material_override = b_mat
+	balloon_node.add_child(b_mi)
+
+	# Shootable hitbox on layer 4 so any projectile can pop the balloon early!
+	var b_body := StaticBody3D.new()
+	b_body.name = "BalloonHitbox"
+	b_body.collision_layer = 4
+	b_body.collision_mask = 0
+	b_body.position = b_mi.position
+	var b_shape_node := CollisionShape3D.new()
+	var b_sph := SphereShape3D.new()
+	b_sph.radius = 0.60
+	b_shape_node.shape = b_sph
+	b_body.add_child(b_shape_node)
+	var pop_script := GDScript.new()
+	pop_script.source_code = """
+extends StaticBody3D
+var owner_enemy: Node = null
+func take_damage(_dmg: float, _hs: bool = false, _pos: Vector3 = Vector3.ZERO, _dir: Vector3 = Vector3.ZERO) -> void:
+	if owner_enemy != null and is_instance_valid(owner_enemy) and owner_enemy.has_method("pop_balloon"):
+		owner_enemy.pop_balloon(true)
+func is_headshot_pos(_pos: Vector3) -> bool:
+	return false
+"""
+	pop_script.reload()
+	b_body.set_script(pop_script)
+	b_body.set("owner_enemy", self)
+	balloon_node.add_child(b_body)
+
+	balloon_base_y = global_position.y
+	balloon_target_y = balloon_base_y + lift_height
+	balloon_timer = float_duration
+	balloon_state = 1
+	velocity = Vector3.ZERO
+	stun_timer = 0.0
+	if laser_mesh != null:
+		laser_mesh.visible = false
+
+func pop_balloon(shot_early: bool = false) -> void:
+	if balloon_state != 1:
+		return
+	if is_instance_valid(balloon_node):
+		if main_ref != null:
+			var pop_pos: Vector3 = balloon_node.global_position + Vector3(0, 1.3, 0)
+			main_ref.spawn_shockwave(pop_pos, Color(1.0, 0.35, 0.78), 2.1 if shot_early else 1.8)
+			main_ref.play_sfx("headshot" if shot_early else "hit")
+			if shot_early:
+				main_ref.show_banner("BALLON GEPLATZT!", Color(1.0, 0.35, 0.78))
+		balloon_node.queue_free()
+	balloon_node = null
+	balloon_state = 2
+	velocity = Vector3(0.0, -3.5 if shot_early else -2.5, 0.0)
+
 func _physics_process(delta: float) -> void:
 	if main_ref == null or main_ref.is_paused or main_ref.is_game_over:
 		return
 
 	if dying:
+		if is_instance_valid(balloon_node):
+			balloon_node.queue_free()
+			balloon_node = null
 		if laser_mesh != null:
 			laser_mesh.visible = false
 		death_timer -= delta
@@ -892,6 +1028,34 @@ func _physics_process(delta: float) -> void:
 	if recoil_follow_timer > 0.0:
 		recoil_follow_timer = maxf(0.0, recoil_follow_timer - delta)
 	var ease_w := 1.0 - pow(1.0 - clampf(delta * 10.0, 0.0, 1.0), 3.0) # Smooth TRANS_CUBIC EASE_OUT!
+	if balloon_state != 0:
+		if hp_bar_root != null and player_ref != null:
+			hp_bar_root.look_at(player_ref.global_position, Vector3.UP)
+		if balloon_state == 1:
+			balloon_timer -= delta
+			var rise_spd: float = (balloon_target_y - global_position.y) * 5.2
+			velocity = Vector3(sin(Time.get_ticks_msec() * 0.008) * 0.45, maxf(0.0, rise_spd), cos(Time.get_ticks_msec() * 0.007) * 0.45)
+			move_and_slide()
+			if anim_player != null and anim_player.has_animation(&"schwarz/ninja_air") and current_anim != "schwarz/ninja_air":
+				anim_player.play(&"schwarz/ninja_air", 0.16)
+				current_anim = "schwarz/ninja_air"
+			if rig_root != null:
+				rig_root.rotation.z = sin(Time.get_ticks_msec() * 0.011) * 0.18
+			if balloon_timer <= 0.0:
+				pop_balloon(false)
+		elif balloon_state == 2:
+			velocity.x = 0.0
+			velocity.z = 0.0
+			velocity.y -= 34.0 * delta
+			move_and_slide()
+			if is_on_floor() or global_position.y <= balloon_base_y + 0.12:
+				balloon_state = 0
+				if main_ref != null:
+					main_ref.spawn_shockwave(global_position + Vector3(0, 0.15, 0), Color(1.0, 0.35, 0.78), 2.8)
+					main_ref.show_banner("BALLOON FALL-KILL!", Color(1.0, 0.28, 0.72))
+				take_damage(9999.0, false, global_position + Vector3(0, 0.8, 0), Vector3.DOWN)
+		return
+
 	var move_spd_pre := Vector2(velocity.x, velocity.z).length()
 	var run_bob := maxf(0.0, sin(anim_phase * 11.5) * 0.045) if move_spd_pre > 1.0 else 0.0
 	var run_sway := sin(anim_phase * 5.75) * 0.032 if move_spd_pre > 1.0 else 0.0
@@ -1127,14 +1291,27 @@ func _physics_process(delta: float) -> void:
 			velocity.y = 0.0
 		move_and_slide()
 
-		# Smooth crossfade Skeletal Animation switching (0.35s blend!)
+		# Smooth crossfade Skeletal Animation switching using Soldier.glb + retargeted Quaternius UAL1/UAL2!
 		var move_spd := Vector2(velocity.x, velocity.z).length()
 		if anim_player != null:
 			var target_a := "Run" if move_spd > 0.6 else "Idle"
+			if hit_overlay_timer > 0.0 and current_anim.begins_with("schwarz/hit_"):
+				target_a = current_anim # Let brief hit stagger play through!
+			elif schedule == "SCHED_RELOAD" and anim_player.has_animation(&"schwarz/reload_pistol"):
+				target_a = "schwarz/reload_pistol"
+			elif (ai_state == "suppressed" or schedule == "SCHED_EVADE_DANGER"):
+				if move_spd > 0.6 and anim_player.has_animation(&"schwarz/crouch_walk"):
+					target_a = "schwarz/crouch_walk"
+				elif anim_player.has_animation(&"schwarz/crouch_idle"):
+					target_a = "schwarz/crouch_idle"
+			elif schedule == "SCHED_FLANK" and move_spd > 1.2 and anim_player.has_animation(&"schwarz/sprint"):
+				target_a = "schwarz/sprint"
+			elif telegraph_timer > 0.0 and move_spd <= 0.6 and anim_player.has_animation(&"schwarz/pistol_idle"):
+				target_a = "schwarz/pistol_idle"
 			if target_a != current_anim and anim_player.has_animation(target_a):
-				anim_player.play(target_a, 0.35)
+				anim_player.play(target_a, 0.22)
 				current_anim = target_a
-			anim_player.speed_scale = clampf(move_spd / 4.2, 0.72, 1.35) if target_a == "Run" else 1.0
+			anim_player.speed_scale = clampf(move_spd / 4.2, 0.72, 1.35) if (target_a == "Run" or target_a == "schwarz/sprint") else 1.0
 
 	# Red exclamation mark (!) telegraph above enemy's head (0.38s aim warning) before firing!
 	var gun_pos := global_position + Vector3(0, 0.0 if enemy_type == "drone" else 1.45, 0)

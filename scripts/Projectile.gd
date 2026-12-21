@@ -64,7 +64,7 @@ func setup(p_kind: String, p_origin: Vector3, p_vel: Vector3, p_from_player: boo
 		life = 2.4
 		_build_shuriken_visual()
 	elif kind == "flame":
-		life = 0.48 # Paired with 48 m/s (+100% speed) -> ~+50% longer reach with drag
+		life = 1.35 # +100% range with realistic gravity arc to floor!
 		_build_flame_visual()
 	elif kind == "arrow":
 		life = 3.2
@@ -76,6 +76,9 @@ func setup(p_kind: String, p_origin: Vector3, p_vel: Vector3, p_from_player: boo
 	elif kind == "fire_bolt":
 		life = 3.6
 		_build_fire_bolt_visual()
+	elif kind == "balloon_bolt":
+		life = 3.6
+		_build_balloon_bolt_visual()
 
 	if velocity.length_squared() > 0.01 and kind != "grenade":
 		look_at(global_position + velocity.normalized(), Vector3.UP)
@@ -291,16 +294,25 @@ func _build_shuriken_visual() -> void:
 
 func _build_flame_visual() -> void:
 	visual_mesh = MeshInstance3D.new()
-	var sph := SphereMesh.new()
-	sph.radius = 0.24
-	sph.height = 0.48
-	visual_mesh.mesh = sph
-	var mat := StandardMaterial3D.new()
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	mat.albedo_color = Color(1.0, 0.46, 0.08, 0.72)
-	visual_mesh.material_override = mat
+	var quad := QuadMesh.new()
+	quad.size = Vector2(0.62, 0.82)
+	visual_mesh.mesh = quad
+	if main_ref != null and "flame_shader_mat" in main_ref and main_ref.flame_shader_mat != null:
+		var sm: ShaderMaterial = main_ref.flame_shader_mat.duplicate()
+		sm.set_shader_parameter("speed", 2.4)
+		sm.set_shader_parameter("intensity", 1.35)
+		sm.set_shader_parameter("alpha_mult", 0.85)
+		visual_mesh.material_override = sm
+	else:
+		var mat := StandardMaterial3D.new()
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+		mat.albedo_color = Color(1.0, 0.78, 0.25, 0.90)
+		if main_ref != null and "soft_puff_tex" in main_ref and main_ref.soft_puff_tex != null:
+			mat.albedo_texture = main_ref.soft_puff_tex
+		visual_mesh.material_override = mat
 	add_child(visual_mesh)
 
 func _build_arrow_visual() -> void:
@@ -355,6 +367,32 @@ func _build_explosive_bolt_visual() -> void:
 	wmat.emission_energy_multiplier = 3.2
 	warhead.material_override = wmat
 	visual_mesh.add_child(warhead)
+
+func _build_balloon_bolt_visual() -> void:
+	visual_mesh = MeshInstance3D.new()
+	var shaft := CylinderMesh.new()
+	shaft.top_radius = 0.018
+	shaft.bottom_radius = 0.018
+	shaft.height = 0.92
+	visual_mesh.mesh = shaft
+	visual_mesh.rotation_degrees = Vector3(90, 0, 0)
+	var smat := StandardMaterial3D.new()
+	smat.albedo_color = Color(0.95, 0.92, 0.96)
+	visual_mesh.material_override = smat
+	var tip := MeshInstance3D.new()
+	var sph := SphereMesh.new()
+	sph.radius = 0.11
+	sph.height = 0.24
+	tip.mesh = sph
+	tip.position = Vector3(0, -0.46, 0)
+	var tmat := StandardMaterial3D.new()
+	tmat.albedo_color = Color(1.0, 0.25, 0.72)
+	tmat.emission_enabled = true
+	tmat.emission = Color(1.0, 0.25, 0.72)
+	tmat.emission_energy_multiplier = 1.8
+	tip.material_override = tmat
+	visual_mesh.add_child(tip)
+	add_child(visual_mesh)
 
 func _build_fire_bolt_visual() -> void:
 	visual_mesh = MeshInstance3D.new()
@@ -422,14 +460,32 @@ func _physics_process(delta: float) -> void:
 		velocity.y -= 2.2 * gscale * delta
 		rotate_y(28.0 * delta)
 	elif kind == "flame":
-		scale += Vector3.ONE * (delta * 2.8)
-		velocity = velocity.lerp(Vector3(0, 1.2, 0), delta * 3.0)
+		# Realistic gravity-driven burning fuel arc (falls to the floor instead of floating!)
+		velocity.y -= 18.0 * gscale * delta
+		velocity.x *= maxf(0.0, 1.0 - 0.85 * delta)
+		velocity.z *= maxf(0.0, 1.0 - 0.85 * delta)
+		scale += Vector3.ONE * (delta * 0.95)
+		if global_position.y <= 0.14:
+			if main_ref != null and randf() < 0.35:
+				main_ref.spawn_fire_pool(Vector3(global_position.x, 0.05, global_position.z))
+			queue_free()
+			return
+		if visual_mesh != null:
+			var t: float = clampf(1.0 - (life / 1.35), 0.0, 1.0)
+			if visual_mesh.material_override is ShaderMaterial:
+				var sm: ShaderMaterial = visual_mesh.material_override
+				sm.set_shader_parameter("alpha_mult", 1.0 - t * 0.85)
+			elif visual_mesh.material_override is StandardMaterial3D:
+				var fmat: StandardMaterial3D = visual_mesh.material_override
+				fmat.albedo_color = Color(1.0, 0.88, 0.36, 0.92).lerp(Color(0.55, 0.08, 0.01, 0.0), t)
 	elif kind == "arrow":
 		velocity.y -= 3.84 * gscale * delta # +20% arrow bullet drop (3.2 -> 3.84)
 	elif kind == "fire_bolt":
 		velocity.y -= 2.4 * gscale * delta
-		if main_ref != null and randf() < 0.42:
-			main_ref.spawn_smoke_puff(global_position, 0.24, Color(1.0, 0.48, 0.12, 0.5))
+		if main_ref != null and randf() < 0.25:
+			main_ref.spawn_smoke_puff(global_position, 0.16, Color(0.18, 0.16, 0.15, 0.28))
+	elif kind == "balloon_bolt":
+		velocity.y -= 2.2 * gscale * delta
 	elif kind == "explosive_bolt":
 		if stuck_target != null:
 			stuck_fuse -= delta
@@ -612,6 +668,8 @@ func _physics_process(delta: float) -> void:
 				var is_hs := false
 				if collider.has_method("is_headshot_pos"):
 					is_hs = collider.is_headshot_pos(hit_pos)
+				if "last_hit_kind" in collider:
+					collider.last_hit_kind = "nail" # Clean directional launch & wall-pin like nailgun!
 				collider.take_damage(damage * (3.0 if is_hs else 1.0), is_hs, hit_pos, velocity.normalized())
 			else:
 				main_ref.spawn_wall_impact(hit_pos, hit_norm)
@@ -675,6 +733,8 @@ func _physics_process(delta: float) -> void:
 				var is_hs := false
 				if collider.has_method("is_headshot_pos"):
 					is_hs = collider.is_headshot_pos(hit_pos)
+				if "last_hit_kind" in collider:
+					collider.last_hit_kind = "nail" # Clean directional launch & wall-pin like nailgun!
 				collider.take_damage(damage * (2.5 if is_hs else 1.0), is_hs, hit_pos, velocity.normalized())
 			else:
 				main_ref.spawn_wall_impact(hit_pos, hit_norm)
@@ -682,9 +742,11 @@ func _physics_process(delta: float) -> void:
 			return
 		elif kind == "flame":
 			if collider != null and collider.has_method("take_damage"):
+				if "last_hit_kind" in collider:
+					collider.last_hit_kind = "fire"
 				collider.take_damage(damage, false, hit_pos, velocity.normalized())
-			elif randf() < 0.25:
-				main_ref.spawn_fire_pool(Vector3(hit_pos.x, maxf(0.05, hit_pos.y), hit_pos.z))
+			elif randf() < 0.28:
+				main_ref.spawn_fire_pool(hit_pos + hit_norm * 0.25)
 			queue_free()
 			return
 		elif kind == "arrow":
@@ -699,17 +761,32 @@ func _physics_process(delta: float) -> void:
 				main_ref.spawn_wall_impact(hit_pos, hit_norm)
 			queue_free()
 			return
+		elif kind == "balloon_bolt":
+			if collider != null and collider.has_method("attach_balloon"):
+				collider.take_damage(damage, false, hit_pos, velocity.normalized())
+				if not collider.dying:
+					collider.attach_balloon(3.0, 1.5)
+				if main_ref != null:
+					main_ref.show_banner("BALLON-TREFFER!", Color(1.0, 0.28, 0.72))
+			elif collider != null and collider.has_method("take_damage"):
+				collider.take_damage(damage, false, hit_pos, velocity.normalized())
+			else:
+				main_ref.spawn_wall_impact(hit_pos, hit_norm)
+			queue_free()
+			return
 		elif kind == "fire_bolt":
 			if collider != null and collider.has_method("take_damage"):
 				var is_hs := false
 				if collider.has_method("is_headshot_pos"):
 					is_hs = collider.is_headshot_pos(hit_pos)
+				if "last_hit_kind" in collider:
+					collider.last_hit_kind = "fire"
 				collider.take_damage(damage * (2.5 if is_hs else 1.0), is_hs, hit_pos, velocity.normalized())
-				main_ref.spawn_fire_pool(Vector3(hit_pos.x, maxf(0.05, collider.global_position.y), hit_pos.z))
+				main_ref.spawn_fire_pool(hit_pos)
 				main_ref.show_banner("BRENNPFEIL!", Color(1.0, 0.56, 0.12))
 			else:
 				main_ref.spawn_wall_impact(hit_pos, hit_norm)
-				main_ref.spawn_fire_pool(Vector3(hit_pos.x, maxf(0.05, hit_pos.y), hit_pos.z))
+				main_ref.spawn_fire_pool(hit_pos + hit_norm * 0.25)
 			queue_free()
 			return
 		elif kind == "explosive_bolt":

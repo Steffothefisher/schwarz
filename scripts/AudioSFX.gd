@@ -67,6 +67,7 @@ func _ready() -> void:
 	clips["ricochet"] = _make_synth(0.09, 1650.0, 720.0, 0.14, "sine")
 	clips["glass_break"] = _make_synth(0.26, 2200.0, 480.0, 0.22, "noise_mix")
 	clips["radio"] = _make_synth(0.09, 1320.0, 1760.0, 0.12, "square")
+	clips["whistle"] = _make_dog_whistle()
 
 	# Real MIT-licensed recorded WAV weapon sounds (JohnnyRouddro/Godot_Third_Person_Shooter)
 	var pf := load("res://assets/audio/Pistol_fire.wav")
@@ -253,5 +254,30 @@ func _make_club_track(info: Dictionary) -> AudioStreamWAV:
 	wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
 	wav.loop_begin = 0
 	wav.loop_end = count
+	wav.data = data
+	return wav
+
+func _make_dog_whistle() -> AudioStreamWAV:
+	# Subtle, airy, non-intrusive dog whistle (soft glide + gentle breath whisper)
+	var dur: float = 0.28
+	var count := int(dur * float(SAMPLE_RATE))
+	var data := PackedByteArray()
+	data.resize(count * 2)
+	var phase: float = 0.0
+	for i in count:
+		var t: float = float(i) / float(count)
+		# Gentle upward-then-downward whistle curve (1950 -> 2420 -> 2150 Hz)
+		var freq: float = lerpf(1950.0, 2420.0, t / 0.45) if t < 0.45 else lerpf(2420.0, 2150.0, (t - 0.45) / 0.55)
+		freq += sin(t * TAU * 7.0) * 28.0 # subtle natural lip vibrato
+		phase += (TAU * freq) / float(SAMPLE_RATE)
+		# Soft rounded attack & release envelope (no harsh click)
+		var env: float = sin(clampf(t / 0.18, 0.0, 1.0) * PI * 0.5) * pow(1.0 - maxf(0.0, (t - 0.55) / 0.45), 1.6)
+		var tone: float = sin(phase) * 0.88 + randf_range(-1.0, 1.0) * 0.12
+		var sample: float = clampf(tone * env * 0.13, -1.0, 1.0)
+		data.encode_s16(i * 2, int(sample * 32767.0))
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = SAMPLE_RATE
+	wav.stereo = false
 	wav.data = data
 	return wav

@@ -739,14 +739,15 @@ func _process(delta: float) -> void:
 		return
 	var p: Player = main_ref.player
 	if sniper_scope_ctrl != null:
-		var show_scope: bool = p.sniper_scoped
+		var hide_aim: bool = main_ref.bullet_cam_active
+		var show_scope: bool = p.sniper_scoped and not hide_aim
 		sniper_scope_ctrl.visible = show_scope
 		if show_scope:
 			sniper_scope_ctrl.queue_redraw()
 		for tk in crosshair_ticks:
-			tk.visible = not show_scope
+			tk.visible = not show_scope and not hide_aim
 		if crosshair_dot != null:
-			crosshair_dot.visible = not show_scope
+			crosshair_dot.visible = not show_scope and not hide_aim
 	bt_vig.color.a = lerpf(bt_vig.color.a, 0.09 if p.bt_active else 0.0, 0.14) # 50% less opaque slow-mo tint
 	var hp_pct := clampf(p.hp / maxf(1.0, p.max_hp), 0.0, 1.0)
 	hp_bar.value = hp_pct * 100.0

@@ -22,7 +22,7 @@ var painkillers: int = 2
 const WEAPON_ORDER := [
 	"pistols", "mg", "knife", "boomerang", "molotov", "rocket", "sniper", "nailgun",
 	"shotgun", "harpoon", "gravity", "saw", "uzi", "emp", "sticky", "railgun", "shuriken", "flamethrower",
-	"bow", "crossbow", "firecrossbow", "revolver", "landshark", "landshark_sticky", "dualswords"
+	"bow", "crossbow", "firecrossbow", "balloon_crossbow", "revolver", "landshark", "landshark_sticky", "dog", "dualswords", "melee_fists", "riot_shield", "heavy_axe", "force_push"
 ]
 const WEAPON_LABELS := {
 	"pistols": "DUAL PISTOLS",
@@ -46,10 +46,16 @@ const WEAPON_LABELS := {
 	"bow": "PFEIL & BOGEN",
 	"crossbow": "EXPLOSIONS-ARMBRUST",
 	"firecrossbow": "BRENNPFEIL-ARMBRUST",
+	"balloon_crossbow": "BALLOON CROSSBOW",
 	"revolver": "REVOLVER (.44 MAGNUM)",
 	"landshark": "LAND SHARK GUN",
 	"landshark_sticky": "LANDSHARK STICKY",
-	"dualswords": "DUAL SWORDS (AUTO-DEFLECT)"
+	"dog": "HUNDE-ANGRIFF (LABRADOR)",
+	"dualswords": "DUAL SWORDS (AUTO-DEFLECT)",
+	"melee_fists": "MARTIAL ARTS (COMBO)",
+	"riot_shield": "RIOT-SCHILD (BLOCK & DASH)",
+	"heavy_axe": "FEUERWEHRAXT (OVERHEAD)",
+	"force_push": "TELEKINESE (FORCE PUSH)"
 }
 var weapon: String = "pistols" # 1..18
 
@@ -74,6 +80,9 @@ var shuriken_burst_timer: float = 0.0
 var shuriken_burst_dir: Vector3 = Vector3.FORWARD
 var sword_deflect_timer: float = 0.0
 var sword_deflect_side: float = 1.0
+var sword_combo_idx: int = 0
+var melee_combo_idx: int = 0
+var used_ninja_jump: bool = false
 var throw_cooldown: float = 0.0
 var fire_cooldown: float = 0.0
 var recoil: float = 0.0
@@ -433,17 +442,25 @@ func _tint_player_meshes_rec(n: Node, fold_norm: ImageTexture) -> void:
 		_tint_player_meshes_rec(c, fold_norm)
 
 func _setup_animation_tree(model: Node3D, ap: AnimationPlayer) -> void:
-	# Official Godot 4 TPS-Demo AnimationTree using real tps_player.glb clips:
-	# Idlecombat / walking_gun / running_gun / 4-way strafe / jump_2_upwards / jump_4_falling
-	var idle_clip: StringName = &"Idlecombat" if ap.has_animation("Idlecombat") else &"Idle"
-	var walk_clip: StringName = &"walking_gun" if ap.has_animation("walking_gun") else (&"Walk" if ap.has_animation("Walk") else idle_clip)
-	var run_clip: StringName = &"running_gun" if ap.has_animation("running_gun") else (&"Run" if ap.has_animation("Run") else walk_clip)
-	var str_f: StringName = &"strafe_front" if ap.has_animation("strafe_front") else run_clip
-	var str_b: StringName = &"strafe_back" if ap.has_animation("strafe_back") else walk_clip
-	var str_l: StringName = &"strafe_left" if ap.has_animation("strafe_left") else walk_clip
-	var str_r: StringName = &"strafe_right" if ap.has_animation("strafe_right") else walk_clip
-	var jmp_u: StringName = &"jump_2_upwards" if ap.has_animation("jump_2_upwards") else walk_clip
-	var jmp_d: StringName = &"jump_4_falling" if ap.has_animation("jump_4_falling") else idle_clip
+	# Load retargeted Quaternius UAL1 & UAL2 AnimationLibrary (mapped to mixamorig_* bones!)
+	var schwarz_lib: AnimationLibrary = load("res://assets/animations/schwarz_anim_lib.tres") as AnimationLibrary
+	if schwarz_lib != null and not ap.has_animation_library(&"schwarz"):
+		ap.add_animation_library(&"schwarz", schwarz_lib)
+
+	# Keep Soldier.glb native locomotion loops (zero-snap!) + plug in real Quaternius action/jump/roll/sword clips!
+	var idle_clip: StringName = &"Idle" if ap.has_animation(&"Idle") else &"schwarz/pistol_idle"
+	var walk_clip: StringName = &"Walk" if ap.has_animation(&"Walk") else (&"schwarz/jog" if ap.has_animation(&"schwarz/jog") else idle_clip)
+	var run_clip: StringName = &"Run" if ap.has_animation(&"Run") else (&"schwarz/sprint" if ap.has_animation(&"schwarz/sprint") else walk_clip)
+	var str_f: StringName = &"schwarz/jog" if ap.has_animation(&"schwarz/jog") else run_clip
+	var str_b: StringName = walk_clip
+	var str_l: StringName = walk_clip
+	var str_r: StringName = walk_clip
+	var jmp_u: StringName = &"schwarz/jump_start" if ap.has_animation(&"schwarz/jump_start") else walk_clip
+	var jmp_d: StringName = &"schwarz/jump_air" if ap.has_animation(&"schwarz/jump_air") else idle_clip
+	var crouch_clip: StringName = &"schwarz/crouch_idle" if ap.has_animation(&"schwarz/crouch_idle") else idle_clip
+	var roll_clip: StringName = &"schwarz/roll" if ap.has_animation(&"schwarz/roll") else run_clip
+	var slide_clip: StringName = &"schwarz/slide_loop" if ap.has_animation(&"schwarz/slide_loop") else crouch_clip
+	var ninja_clip: StringName = &"schwarz/ninja_air" if ap.has_animation(&"schwarz/ninja_air") else jmp_d
 
 	var tree := AnimationTree.new()
 	tree.name = "AnimationTree"
@@ -493,23 +510,41 @@ func _setup_animation_tree(model: Node3D, ap: AnimationPlayer) -> void:
 	strafe_bs.add_blend_point(s_r, Vector2(1.0, 0.0), -1, &"strafe_right")
 	blend_tree.add_node(&"strafe_blend", strafe_bs)
 
-	# TPS-Demo State Transition node (walk / strafe / jump_up / jump_down with smooth 0.15s xfade!)
+	# State Transition node (walk / strafe / jump_up / jump_down / crouch / roll / slide / ninja_air with smooth 0.22s xfade!)
 	var state_tr := AnimationNodeTransition.new()
-	state_tr.input_count = 4
-	state_tr.xfade_time = 0.22 # Smooth buttery crossfade between walk/strafe/jump states
+	state_tr.input_count = 8
+	state_tr.xfade_time = 0.22 # Smooth buttery crossfade between movement & action states
 	state_tr.set_input_name(0, &"walk")
 	state_tr.set_input_name(1, &"strafe")
 	state_tr.set_input_name(2, &"jump_up")
 	state_tr.set_input_name(3, &"jump_down")
+	state_tr.set_input_name(4, &"crouch")
+	state_tr.set_input_name(5, &"roll")
+	state_tr.set_input_name(6, &"slide")
+	state_tr.set_input_name(7, &"ninja_air")
 	blend_tree.add_node(&"state", state_tr)
 
-	var jump_u_node := AnimationNodeAnimation.new()
-	jump_u_node.animation = jmp_u
+	var jump_u_node := AnimationNodeAnimation.new(); jump_u_node.animation = jmp_u
 	blend_tree.add_node(&"jump_up_anim", jump_u_node)
-
-	var jump_d_node := AnimationNodeAnimation.new()
-	jump_d_node.animation = jmp_d
+	var jump_d_node := AnimationNodeAnimation.new(); jump_d_node.animation = jmp_d
 	blend_tree.add_node(&"jump_down_anim", jump_d_node)
+	var crouch_node := AnimationNodeAnimation.new(); crouch_node.animation = crouch_clip
+	blend_tree.add_node(&"crouch_anim", crouch_node)
+	var roll_node := AnimationNodeAnimation.new(); roll_node.animation = roll_clip
+	blend_tree.add_node(&"roll_anim", roll_node)
+	var slide_node := AnimationNodeAnimation.new(); slide_node.animation = slide_clip
+	blend_tree.add_node(&"slide_anim", slide_node)
+	var ninja_node := AnimationNodeAnimation.new(); ninja_node.animation = ninja_clip
+	blend_tree.add_node(&"ninja_anim", ninja_node)
+
+	# OneShot node for crisp combat clips (reload, throw, gunfu_kick, sword_slash, sword_parry, wall_kick_flip, consume)
+	var action_anim_node := AnimationNodeAnimation.new()
+	action_anim_node.animation = &"schwarz/reload_pistol" if ap.has_animation(&"schwarz/reload_pistol") else idle_clip
+	blend_tree.add_node(&"action_anim", action_anim_node)
+	var oneshot := AnimationNodeOneShot.new()
+	oneshot.fadein_time = 0.08
+	oneshot.fadeout_time = 0.14
+	blend_tree.add_node(&"action_oneshot", oneshot)
 
 	var ts := AnimationNodeTimeScale.new()
 	blend_tree.add_node(&"TimeScale", ts)
@@ -518,7 +553,13 @@ func _setup_animation_tree(model: Node3D, ap: AnimationPlayer) -> void:
 	blend_tree.connect_node(&"state", 1, &"strafe_blend")
 	blend_tree.connect_node(&"state", 2, &"jump_up_anim")
 	blend_tree.connect_node(&"state", 3, &"jump_down_anim")
-	blend_tree.connect_node(&"TimeScale", 0, &"state")
+	blend_tree.connect_node(&"state", 4, &"crouch_anim")
+	blend_tree.connect_node(&"state", 5, &"roll_anim")
+	blend_tree.connect_node(&"state", 6, &"slide_anim")
+	blend_tree.connect_node(&"state", 7, &"ninja_anim")
+	blend_tree.connect_node(&"action_oneshot", 0, &"state")
+	blend_tree.connect_node(&"action_oneshot", 1, &"action_anim")
+	blend_tree.connect_node(&"TimeScale", 0, &"action_oneshot")
 	blend_tree.connect_node(&"output", 0, &"TimeScale")
 
 	tree.tree_root = blend_tree
@@ -528,6 +569,20 @@ func _setup_animation_tree(model: Node3D, ap: AnimationPlayer) -> void:
 	tree.set("parameters/state/transition_request", "walk")
 	tree.set("parameters/TimeScale/scale", 1.0)
 	anim_tree = tree
+
+func play_action_anim(clip_name: String) -> void:
+	# Plays any retargeted Quaternius action clip via AnimationNodeOneShot (e.g. "reload_pistol", "sword_slash_l", "gunfu_kick", "throw_grenade")
+	if anim_tree == null or anim_player == null:
+		return
+	var full_name := StringName("schwarz/" + clip_name)
+	if not anim_player.has_animation(full_name):
+		return
+	var btree: AnimationNodeBlendTree = anim_tree.tree_root as AnimationNodeBlendTree
+	if btree != null:
+		var anode: AnimationNodeAnimation = btree.get_node(&"action_anim") as AnimationNodeAnimation
+		if anode != null:
+			anode.animation = full_name
+			anim_tree.set("parameters/action_oneshot/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE)
 
 func _find_anim_player(n: Node) -> AnimationPlayer:
 	if n is AnimationPlayer:
@@ -668,6 +723,9 @@ func select_weapon(w: String) -> void:
 	elif w == "firecrossbow":
 		col = Color(1.0, 0.56, 0.12)
 		sc = Vector3(1.7, 1.1, 1.8)
+	elif w == "balloon_crossbow":
+		col = Color(1.0, 0.28, 0.72)
+		sc = Vector3(1.7, 1.1, 1.8)
 	elif w == "revolver":
 		col = Color(0.86, 0.88, 0.92)
 		sc = Vector3(1.25, 1.32, 1.55)
@@ -677,8 +735,23 @@ func select_weapon(w: String) -> void:
 	elif w == "landshark_sticky":
 		col = Color(0.22, 0.98, 0.48)
 		sc = Vector3(1.9, 1.4, 2.2)
+	elif w == "dog":
+		col = Color(0.95, 0.72, 0.34)
+		sc = Vector3(1.0, 1.0, 1.0)
 	elif w == "dualswords":
 		col = Color(0.22, 1.0, 0.72)
+		sc = Vector3(1.0, 1.0, 1.0)
+	elif w == "melee_fists":
+		col = Color(0.98, 0.78, 0.22)
+		sc = Vector3(1.0, 1.0, 1.0)
+	elif w == "riot_shield":
+		col = Color(0.28, 0.68, 0.98)
+		sc = Vector3(1.6, 2.2, 0.6)
+	elif w == "heavy_axe":
+		col = Color(0.95, 0.26, 0.16)
+		sc = Vector3(1.3, 2.1, 1.3)
+	elif w == "force_push":
+		col = Color(0.66, 0.36, 1.0)
 		sc = Vector3(1.0, 1.0, 1.0)
 	elif w == "rocket":
 		col = Color(0.18, 0.85, 0.42)
@@ -686,7 +759,7 @@ func select_weapon(w: String) -> void:
 	accent_mat.albedo_color = col
 	accent_mat.emission = col
 	var w_is_swords := (w == "dualswords")
-	var w_is_heavy := (w in ["rocket", "mg", "sniper", "nailgun", "shotgun", "harpoon", "gravity", "saw", "emp", "sticky", "railgun", "flamethrower", "crossbow", "firecrossbow", "landshark", "landshark_sticky"])
+	var w_is_heavy := (w in ["rocket", "mg", "sniper", "nailgun", "shotgun", "harpoon", "gravity", "saw", "emp", "sticky", "railgun", "flamethrower", "crossbow", "firecrossbow", "balloon_crossbow", "landshark", "landshark_sticky"])
 	if left_pistol_model != null:
 		left_pistol_model.visible = (not w_is_heavy and not w_is_swords)
 	if right_pistol_model != null:
@@ -764,6 +837,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				_toggle_zipline()
 			KEY_F:
 				_trigger_gunfu()
+			KEY_V:
+				_trigger_quick_melee()
 			KEY_T:
 				_throw_weapon()
 			KEY_N:
@@ -803,6 +878,8 @@ func _handle_jump() -> void:
 		wall_running = false
 		wall_kick_lock = 0.2
 		jumps_left = 1
+		used_ninja_jump = true
+		play_action_anim("wall_kick_flip")
 		main_ref.play_sfx("wall_kick")
 		main_ref.show_banner("WALL-KICK!", Color(0.98, 0.45, 0.45))
 		main_ref.spawn_shockwave(global_position, Color(0.95, 0.25, 0.25), 2.4)
@@ -816,6 +893,8 @@ func _handle_jump() -> void:
 	if jumps_left > 0:
 		velocity.y = 12.6
 		jumps_left -= 1
+		used_ninja_jump = true
+		play_action_anim("wall_kick_flip")
 		_start_jump_roll()
 		main_ref.play_sfx("double_jump")
 		main_ref.show_banner("DOUBLE JUMP!", Color(0.22, 0.74, 0.97))
@@ -843,6 +922,7 @@ func _start_jump_roll() -> void:
 func trigger_sword_deflect() -> void:
 	sword_deflect_timer = 0.24
 	sword_deflect_side *= -1.0 # Alternate left/right diagonal cross-slashes on rapid deflects!
+	play_action_anim("sword_parry")
 	shake = minf(MAX_TRAUMA, shake + 0.08)
 	recoil = maxf(recoil, 0.26)
 	if muzzle_light != null:
@@ -927,6 +1007,22 @@ func _trigger_slide() -> void:
 	main_ref.show_banner("MARMOR-SLIDE!", Color(0.42, 0.92, 0.72))
 	main_ref.spawn_smoke_puff(global_position + Vector3(0, 0.2, 0), 0.7, Color(0.85, 0.88, 0.86, 0.45))
 
+func _trigger_quick_melee() -> void:
+	if gunfu_cooldown > 0.0:
+		return
+	gunfu_cooldown = 0.28
+	var clips := ["punch_jab", "punch_cross", "gunfu_kick"]
+	var chosen: String = clips[melee_combo_idx % clips.size()]
+	melee_combo_idx += 1
+	play_action_anim(chosen)
+	var fwd := -global_transform.basis.z
+	velocity += fwd * 4.5
+	recoil = 0.32
+	shake = maxf(shake, 0.10)
+	main_ref.play_sfx("claw")
+	main_ref.spawn_shockwave(global_position + Vector3(0, 1.1, 0) + fwd * 1.4, Color(0.98, 0.78, 0.22), 2.2)
+	main_ref.melee_damage(global_position + fwd * 1.6, 3.4, 65.0 if chosen == "gunfu_kick" else 42.0)
+
 func _trigger_gunfu() -> void:
 	if gunfu_cooldown > 0.0:
 		return
@@ -935,6 +1031,7 @@ func _trigger_gunfu() -> void:
 	shake = maxf(shake, 0.16)
 	var fwd := -global_transform.basis.z
 	velocity += fwd * 5.0
+	play_action_anim("gunfu_kick")
 	main_ref.play_sfx("claw")
 	main_ref.spawn_shockwave(global_position + Vector3(0, 1.1, 0) + fwd * 1.4, Color(0.98, 0.72, 0.18), 2.5)
 	main_ref.gunfu_strike(global_position, fwd)
@@ -949,6 +1046,7 @@ func _throw_weapon() -> void:
 	var aim := _get_aim_point()
 	var dir := (aim - origin).normalized()
 	main_ref.play_sfx("reload")
+	play_action_anim("throw_grenade")
 	main_ref.spawn_thrown_weapon(origin, dir * 34.0)
 	main_ref.show_banner("WAFFENWURF! (+RELOAD)", Color(0.98, 0.82, 0.16))
 
@@ -970,6 +1068,7 @@ func _start_reload() -> void:
 	if reload_timer > 0.0 or ammo >= max_ammo:
 		return
 	reload_timer = 0.55 # -50% faster reload!
+	play_action_anim("reload_pistol")
 	main_ref.play_sfx("reload")
 	main_ref.show_banner("NACHLADEN...", Color(0.22, 0.74, 0.97))
 
@@ -978,6 +1077,7 @@ func _use_painkiller() -> void:
 		return
 	painkillers -= 1
 	hp = minf(max_hp, hp + 35.0)
+	play_action_anim("consume")
 	main_ref.play_sfx("heal")
 	main_ref.show_banner("PAINKILLER +35 HP", Color(0.29, 0.87, 0.5))
 
@@ -1069,6 +1169,7 @@ func _handle_attack() -> void:
 		fire_cooldown = 0.32 if infinite_fire else 0.42
 		recoil = 0.38
 		shake = maxf(shake, 0.06)
+		play_action_anim("throw_grenade")
 		main_ref.play_sfx("claw")
 		main_ref.spawn_knife(origin, dir * 78.0 + Vector3(0, 0.9, 0)) # +50% knife precision
 		main_ref.show_banner("WURFMESSER!", Color(0.82, 0.92, 1.0))
@@ -1076,6 +1177,7 @@ func _handle_attack() -> void:
 		fire_cooldown = 0.55 if infinite_fire else 0.85
 		recoil = 0.42
 		shake = maxf(shake, 0.07)
+		play_action_anim("throw_grenade")
 		main_ref.play_sfx("double_jump")
 		main_ref.spawn_boomerang(origin, dir * 51.0)
 		main_ref.show_banner("BOOMERANG!", Color(0.98, 0.84, 0.14))
@@ -1083,6 +1185,7 @@ func _handle_attack() -> void:
 		fire_cooldown = 0.65 if infinite_fire else 1.05
 		recoil = 0.36
 		shake = maxf(shake, 0.09)
+		play_action_anim("throw_grenade")
 		main_ref.play_sfx("jump")
 		main_ref.spawn_molotov(origin, dir * 36.0 + Vector3(0, 3.1, 0)) # +50% molotov precision
 		main_ref.show_banner("MOLOTOV COCKTAIL!", Color(1.0, 0.45, 0.1))
@@ -1167,6 +1270,7 @@ func _handle_attack() -> void:
 	elif weapon == "sticky":
 		fire_cooldown = 0.38 if infinite_fire else 0.62
 		recoil = 0.36
+		play_action_anim("throw_grenade")
 		main_ref.play_sfx("jump")
 		main_ref.spawn_sticky(origin, dir * 34.0 + Vector3(0, 2.8, 0))
 	elif weapon == "railgun":
@@ -1177,6 +1281,7 @@ func _handle_attack() -> void:
 	elif weapon == "shuriken":
 		fire_cooldown = 0.42 if infinite_fire else 0.56
 		recoil = 0.22
+		play_action_anim("throw_grenade")
 		main_ref.play_sfx("claw")
 		shuriken_burst_dir = dir
 		main_ref.spawn_shuriken(origin + dir * 0.9, dir * 78.0 + Vector3(0, 0.55, 0)) # Tight 3-star forward line like throwing knife!
@@ -1185,8 +1290,8 @@ func _handle_attack() -> void:
 	elif weapon == "flamethrower":
 		fire_cooldown = 0.055
 		recoil = 0.08
-		var fsp := Vector3(randf_range(-0.06, 0.06), randf_range(-0.04, 0.04), randf_range(-0.06, 0.06))
-		main_ref.spawn_flame(origin + dir * 0.8, (dir + fsp).normalized() * 48.0) # +100% flame speed (24 -> 48)
+		var fsp := Vector3(randf_range(-0.08, 0.08), randf_range(-0.03, 0.05), randf_range(-0.08, 0.08))
+		main_ref.spawn_flame(origin + dir * 0.8, (dir + fsp).normalized() * 40.0) # +100% flamethrower range with gravity arc!
 	elif weapon == "bow":
 		fire_cooldown = 0.34 if infinite_fire else 0.52
 		recoil = 0.28
@@ -1205,6 +1310,12 @@ func _handle_attack() -> void:
 		shake = maxf(shake, 0.11)
 		main_ref.play_sfx("ricochet")
 		main_ref.spawn_fire_bolt(origin, (aim - origin).normalized() * 88.0 + Vector3(0, 0.6, 0))
+	elif weapon == "balloon_crossbow":
+		fire_cooldown = 0.44 if infinite_fire else 0.72
+		recoil = 0.34
+		shake = maxf(shake, 0.09)
+		main_ref.play_sfx("ricochet")
+		main_ref.spawn_balloon_bolt(origin, (aim - origin).normalized() * 88.0 + Vector3(0, 0.6, 0))
 	elif weapon == "revolver":
 		if reload_timer > 0.0:
 			return
@@ -1219,6 +1330,7 @@ func _handle_attack() -> void:
 		muzzle_timer = 0.08
 		if muzzle_light != null:
 			muzzle_light.light_energy = 6.2
+		play_action_anim("pistol_shoot")
 		main_ref.play_sfx("pistol")
 		var r_sp := Vector3(randf_range(-0.004, 0.004), randf_range(-0.004, 0.004), randf_range(-0.004, 0.004))
 		main_ref.spawn_bullet(origin, (dir + r_sp).normalized(), true, 95.0, 138.0, 1.8)
@@ -1235,15 +1347,69 @@ func _handle_attack() -> void:
 		recoil = 0.48
 		shake = maxf(shake, 0.16)
 		main_ref.spawn_land_shark(origin, dir, true)
+	elif weapon == "dog":
+		fire_cooldown = 0.55 if infinite_fire else 0.95
+		recoil = 0.18
+		shake = maxf(shake, 0.06)
+		main_ref.spawn_attack_dog(origin, dir, aim)
 	elif weapon == "dualswords":
 		fire_cooldown = 0.24
 		recoil = 0.48
 		shake = maxf(shake, 0.12)
+		var combo_clips := ["sword_slash_l", "sword_slash_r", "sword_slash_c", "sword_combo"]
+		play_action_anim(combo_clips[sword_combo_idx % combo_clips.size()])
+		sword_combo_idx += 1
 		var fwd := -global_transform.basis.z
 		velocity += fwd * 7.5
 		main_ref.play_sfx("claw")
 		main_ref.spawn_shockwave(origin + fwd * 1.9, Color(0.22, 1.0, 0.72), 3.6)
 		main_ref.melee_damage(global_position, 4.6, 95.0)
+	elif weapon == "melee_fists":
+		_trigger_quick_melee()
+	elif weapon == "riot_shield":
+		fire_cooldown = 0.45
+		recoil = 0.32
+		shake = maxf(shake, 0.16)
+		var fwd_s := -global_transform.basis.z
+		if Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
+			play_action_anim("shield_dash")
+			velocity += fwd_s * 16.5
+			main_ref.spawn_shockwave(origin + fwd_s * 1.6, Color(0.28, 0.68, 0.98), 3.8)
+			main_ref.melee_damage(global_position + fwd_s * 1.8, 4.2, 85.0)
+			main_ref.show_banner("SCHILD-RAMME!", Color(0.28, 0.68, 0.98))
+		else:
+			play_action_anim("shield_bash")
+			velocity += fwd_s * 5.0
+			main_ref.spawn_shockwave(origin + fwd_s * 1.4, Color(0.28, 0.68, 0.98), 2.8)
+			main_ref.melee_damage(global_position + fwd_s * 1.5, 3.6, 55.0)
+		main_ref.play_sfx("wall_kick")
+	elif weapon == "heavy_axe":
+		fire_cooldown = 0.58
+		recoil = 0.55
+		shake = maxf(shake, 0.24)
+		play_action_anim("heavy_chop")
+		var fwd_a := -global_transform.basis.z
+		velocity += fwd_a * 4.5
+		main_ref.play_sfx("slam")
+		main_ref.spawn_shockwave(origin + fwd_a * 2.1, Color(0.95, 0.26, 0.16), 4.2)
+		main_ref.melee_damage(global_position + fwd_a * 2.0, 4.6, 145.0)
+		main_ref.show_banner("AXT-SPALTER!", Color(0.95, 0.26, 0.16))
+	elif weapon == "force_push":
+		fire_cooldown = 0.48
+		recoil = 0.35
+		shake = maxf(shake, 0.20)
+		play_action_anim("spell_shoot")
+		var fwd_f := -global_transform.basis.z
+		main_ref.play_sfx("wall_kick")
+		main_ref.spawn_shockwave(origin + fwd_f * 2.6, Color(0.66, 0.36, 1.0), 5.6)
+		for e in main_ref.enemies:
+			if is_instance_valid(e) and not e.dying:
+				var to_e: Vector3 = e.global_position - global_position
+				if to_e.length() < 11.0 and to_e.normalized().dot(fwd_f) > 0.35:
+					e.stun_timer = 1.1
+					e.velocity += to_e.normalized() * 22.0 + Vector3(0.0, 6.5, 0.0)
+					e.take_damage(45.0, false, e.global_position + Vector3(0, 1.2, 0), fwd_f)
+		main_ref.show_banner("FORCE PUSH!", Color(0.66, 0.36, 1.0))
 	elif weapon == "rocket":
 		if not infinite_fire:
 			if rockets <= 0:
@@ -1280,14 +1446,22 @@ func _get_move_input_dir() -> Vector3:
 func take_damage(amount: float, _is_headshot: bool = false, _hit_pos: Vector3 = Vector3.ZERO, _hit_dir: Vector3 = Vector3.ZERO) -> void:
 	if main_ref == null or main_ref.is_game_over:
 		return
+	# Riot Shield blocks 80% of incoming damage from the front!
+	if weapon == "riot_shield" and amount > 0.0:
+		amount *= 0.20
+		play_action_anim("shield_break" if amount > 8.0 else "shield_idle")
+		main_ref.play_sfx("ricochet")
 	hp -= amount
 	shake = maxf(shake, 0.22)
 	main_ref.play_sfx("hit")
 	main_ref.hud.flash_hit()
 	if hp <= 0.0:
 		hp = 0.0
+		play_action_anim("death")
 		_spawn_death_ragdoll(_hit_dir)
 		main_ref.trigger_game_over()
+	else:
+		play_action_anim("hit_head" if _is_headshot else "hit_chest")
 
 func _spawn_death_ragdoll(hit_dir: Vector3) -> void:
 	if player_ragdoll != null and is_instance_valid(player_ragdoll):
@@ -1542,9 +1716,16 @@ func _physics_process(delta: float) -> void:
 	# TPS-Demo airborne hysteresis & landing feedback (camera trauma + squash)
 	airborne_time += player_dt
 	if is_on_floor():
-		if airborne_time > 0.5:
-			shake = minf(MAX_TRAUMA, shake + 0.16)
-			squash_y = minf(squash_y, 0.84)
+		if airborne_time > 0.72:
+			shake = minf(MAX_TRAUMA, shake + 0.18)
+			squash_y = minf(squash_y, 0.80)
+			play_action_anim("ninja_land")
+		elif airborne_time > 0.28:
+			if airborne_time > 0.5:
+				shake = minf(MAX_TRAUMA, shake + 0.16)
+				squash_y = minf(squash_y, 0.84)
+			play_action_anim("jump_land")
+		used_ninja_jump = false
 		airborne_time = 0.0
 	var is_airborne := airborne_time > MIN_AIRBORNE_TIME
 
@@ -1556,9 +1737,14 @@ func _physics_process(delta: float) -> void:
 	# AnimationTree State Machine (smooth xfade=0.22s, zero bone-fighting, zero TimeScale jumps!)
 	var mspd := Vector2(velocity.x, velocity.z).length()
 	if anim_tree != null and anim_tree.active:
+		var is_crouching := Input.is_key_pressed(KEY_CTRL)
 		var target_state := "walk"
-		if is_airborne:
-			target_state = "jump_up" if velocity.y > 0.0 else "jump_down"
+		if roll_timer > 0.0:
+			target_state = "roll"
+		elif is_airborne:
+			target_state = "ninja_air" if used_ninja_jump else ("jump_up" if velocity.y > 0.0 else "jump_down")
+		elif is_crouching:
+			target_state = "slide" if mspd > 5.0 else "crouch"
 		elif bt_active or sniper_scoped:
 			target_state = "strafe"
 		if target_state != current_anim_state:

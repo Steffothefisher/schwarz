@@ -56,6 +56,8 @@ var debris_phys: PhysicsMaterial = null
 var shell_casings: Array[RigidBody3D] = []
 var bowling_hits: Dictionary = {}
 var land_sharks: Array[Dictionary] = []
+var attack_dogs: Array[Dictionary] = []
+var dog_scene: PackedScene = null
 
 var player: Player = null
 var hud: HUD = null
@@ -80,6 +82,8 @@ var soft_puff_tex: Texture2D = null
 var blob_shadow_tex: Texture2D = null
 var blood_drop_tex: Texture2D = null
 var blood_splat_variants: Array[Texture2D] = []
+var flame_noise_tex: NoiseTexture2D = null
+var flame_shader_mat: ShaderMaterial = null
 
 func _ready() -> void:
 	_build_textures()
@@ -371,6 +375,91 @@ func _build_textures() -> void:
 				else:
 					simg.set_pixel(px, py, Color(1.0, 1.0, 1.0, 0.0))
 		blood_splat_variants.append(ImageTexture.create_from_image(simg))
+
+	# Procedural seamless Simplex noise + Spatial Fire Shader (HDR Bloom, upright billboard tongues)
+	var fnl := FastNoiseLite.new()
+	fnl.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	fnl.frequency = 0.045
+	fnl.fractal_octaves = 3
+	flame_noise_tex = NoiseTexture2D.new()
+	flame_noise_tex.width = 128
+	flame_noise_tex.height = 128
+	flame_noise_tex.seamless = true
+	flame_noise_tex.noise = fnl
+
+	var fshader := Shader.new()
+	fshader.code = """
+shader_type spatial;
+render_mode blend_add, unshaded, cull_disabled, depth_draw_never;
+
+uniform sampler2D noise_tex : repeat_enable;
+uniform float speed = 1.65;
+uniform float intensity = 1.05;
+uniform float alpha_mult = 1.0;
+
+varying float v_seed;
+
+void vertex() {
+	v_seed = fract(sin(dot(MODEL_MATRIX[3].xyz, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+	// Y-upright billboard so the bonfire always faces the camera and stands straight on the floor
+	vec3 cam_right = normalize(vec3(INV_VIEW_MATRIX[0].x, 0.0, INV_VIEW_MATRIX[0].z));
+	vec3 cam_fwd = normalize(cross(cam_right, vec3(0.0, 1.0, 0.0)));
+	float sx = length(MODEL_MATRIX[0].xyz);
+	float sy = length(MODEL_MATRIX[1].xyz);
+	float sz = length(MODEL_MATRIX[2].xyz);
+	MODELVIEW_MATRIX = VIEW_MATRIX * mat4(
+		vec4(cam_right * sx, 0.0),
+		vec4(0.0, sy, 0.0, 0.0),
+		vec4(cam_fwd * sz, 0.0),
+		MODEL_MATRIX[3]
+	);
+}
+
+void fragment() {
+	// h = 0.0 at floor base (UV.y=1), h = 1.0 at top tips (UV.y=0)
+	float h = 1.0 - UV.y;
+	float x = (UV.x - 0.5) * 2.0;
+
+	// Soft vignette mask on all 4 edges -> ZERO quad border artifacts ever
+	float base_fade = smoothstep(0.0, 0.14, h);
+	float top_fade = smoothstep(1.0, 0.80, h);
+	float side_fade = smoothstep(1.0, 0.58, abs(x));
+	float mask = base_fade * top_fade * side_fade;
+
+	// Domain-warped scrolling noise for organic curling flame tongues
+	float t = TIME * speed + v_seed * 5.0;
+	vec2 warp_uv = vec2(UV.x * 1.4 + v_seed, UV.y * 1.1 + t * 0.72);
+	float warp = texture(noise_tex, warp_uv).r - 0.5;
+
+	vec2 uv_a = vec2(UV.x * 1.85 + warp * 0.24, UV.y * 1.25 + t);
+	vec2 uv_b = vec2(UV.x * 3.1 - warp * 0.18 + 0.4, UV.y * 1.95 + t * 1.42);
+	float n = texture(noise_tex, uv_a).r * 0.62 + texture(noise_tex, uv_b).r * 0.38;
+
+	// Wide rounded organic bonfire envelope with connected undulating tongues (not rigid triangles!)
+	float dome = sqrt(max(0.0, 1.0 - x * x * 1.05));
+	float tongues = 0.72 + 0.28 * sin(x * 5.2 + t * 2.3 + warp * 3.5);
+	float height_env = dome * tongues;
+
+	float density = (height_env - h * 1.08) + (n - 0.42) * 0.68;
+	float flame = smoothstep(0.04, 0.58, density) * mask;
+
+	// Saturated rich fire palette (crimson -> deep orange -> warm amber core, no pale whiteout)
+	vec3 col_edge = vec3(0.82, 0.07, 0.0);
+	vec3 col_mid = vec3(1.0, 0.34, 0.02);
+	vec3 col_core = vec3(1.0, 0.72, 0.12);
+	vec3 col = mix(col_edge, col_mid, smoothstep(0.12, 0.48, flame));
+	col = mix(col, col_core, smoothstep(0.60, 0.96, flame) * (1.0 - h * 0.72));
+
+	ALBEDO = col * flame * intensity;
+	ALPHA = clamp(flame * alpha_mult * 0.92, 0.0, 1.0);
+}
+"""
+	flame_shader_mat = ShaderMaterial.new()
+	flame_shader_mat.shader = fshader
+	flame_shader_mat.set_shader_parameter("noise_tex", flame_noise_tex)
+	flame_shader_mat.set_shader_parameter("speed", 1.65)
+	flame_shader_mat.set_shader_parameter("intensity", 1.05)
+	flame_shader_mat.set_shader_parameter("alpha_mult", 1.0)
 
 	# Soft radial contact blob shadow texture (inspired by godotengine/tps-demo effects_shared/blob_shadow.tres)
 	var bgrad := Gradient.new()
@@ -948,6 +1037,11 @@ func start_game() -> void:
 		if is_instance_valid(lnode):
 			lnode.queue_free()
 	land_sharks.clear()
+	for dg in attack_dogs:
+		var dnode: Node = dg.get("node", null)
+		if is_instance_valid(dnode):
+			dnode.queue_free()
+	attack_dogs.clear()
 	for fp in fire_pools:
 		var fn: Node = fp.get("node", null)
 		if is_instance_valid(fn):
@@ -1206,6 +1300,47 @@ func spawn_arrow(origin: Vector3, vel: Vector3) -> void:
 	add_child(p)
 	p.setup("arrow", origin, vel, true, 74.0, self)
 
+func spawn_attack_dog(origin: Vector3, dir: Vector3, aim_pos: Vector3) -> void:
+	if dog_scene == null:
+		dog_scene = load("res://assets/models/labrador-retriever.glb") as PackedScene
+	var dog := Node3D.new()
+	var fdir := Vector3(dir.x, 0.0, dir.z).normalized()
+	if fdir.length_squared() < 0.01:
+		fdir = Vector3(0, 0, -1)
+	dog.position = Vector3(origin.x, 0.0, origin.z) + fdir * 1.6
+	add_child(dog)
+
+	if dog_scene != null:
+		var model: Node3D = dog_scene.instantiate() as Node3D
+		model.scale = Vector3.ONE * 1.35 # Clear, heroic Labrador size!
+		model.rotation_degrees.y = 180.0 # Face forward snout-first when running!
+		dog.add_child(model)
+
+	# Pick the enemy closest to the player's crosshair aim point, remembering the exact bite height!
+	var tgt: Enemy = null
+	var best_score := 1e9
+	for e in enemies:
+		if is_instance_valid(e) and not e.dying:
+			var d_aim: float = e.global_position.distance_to(aim_pos)
+			if d_aim < best_score:
+				best_score = d_aim
+				tgt = e
+	var bite_h: float = clampf(aim_pos.y - (tgt.global_position.y if tgt != null else 0.0), 0.15, 2.0)
+
+	play_sfx("whistle")
+	show_banner("WUFF! ANGRIFF!", Color(0.95, 0.72, 0.34))
+	attack_dogs.append({
+		"node": dog,
+		"dir": fdir,
+		"target": tgt,
+		"bite_pos_override": aim_pos,
+		"bite_h": bite_h,
+		"phase": 0, # 0 = sprinting to enemy, 1 = lunge & bite off struck limb, 2 = run-off
+		"phase_t": 0.0,
+		"life": 5.5,
+		"gallop_t": randf() * TAU
+	})
+
 func spawn_land_shark(origin: Vector3, dir: Vector3, sticky_mode: bool = false) -> void:
 	# Land Shark Gun: fin slices through floor, homes onto enemy & either swallows or plants a live sticky grenade!
 	var shark := Node3D.new()
@@ -1280,6 +1415,11 @@ func spawn_fire_bolt(origin: Vector3, vel: Vector3) -> void:
 	var p := Projectile.new()
 	add_child(p)
 	p.setup("fire_bolt", origin, vel, true, 95.0, self)
+
+func spawn_balloon_bolt(origin: Vector3, vel: Vector3) -> void:
+	var p := Projectile.new()
+	add_child(p)
+	p.setup("balloon_bolt", origin, vel, true, 12.0, self)
 
 func _spawn_beam(from_p: Vector3, to_p: Vector3, col: Color, radius: float = 0.08, life: float = 0.18) -> void:
 	var d := from_p.distance_to(to_p)
@@ -1439,56 +1579,49 @@ func _end_sniper_bullet_cam() -> void:
 		player.camera.current = true
 	Engine.time_scale = base_time_scale
 
+func create_flame(pos: Vector3, scale_mult: float = 1.0, ring_radius: float = 0.0, with_smoke: bool = true) -> Node3D:
+	var root := Node3D.new()
+	root.position = pos
+
+	# 1. SINGLE cohesive wide organic flame sprite (Y-upright billboard shader, zero scattered triangles!)
+	var flame_mi := MeshInstance3D.new()
+	flame_mi.name = "FlameMesh"
+	var quad := QuadMesh.new()
+	var w: float = (maxf(ring_radius * 1.45, 2.8) if ring_radius > 0.5 else 1.6) * scale_mult
+	var h: float = (2.35 if ring_radius > 0.5 else 1.85) * scale_mult
+	quad.size = Vector2(w, h)
+	flame_mi.mesh = quad
+	flame_mi.position = Vector3(0.0, h * 0.44, 0.0)
+	if flame_shader_mat != null:
+		flame_mi.material_override = flame_shader_mat
+	root.add_child(flame_mi)
+
+	# 2. Warm dynamic flickering OmniLight3D reflecting off the marble floor
+	var light := OmniLight3D.new()
+	light.name = "FlameLight"
+	light.position = Vector3(0, 1.15 * scale_mult, 0)
+	light.light_color = Color(1.0, 0.42, 0.08)
+	light.light_energy = 5.5 * scale_mult
+	light.omni_range = 9.5 * scale_mult
+	root.add_child(light)
+
+	return root
+
 func spawn_fire_pool(pos: Vector3) -> void:
-	var root_n := Node3D.new()
-	root_n.position = Vector3(pos.x, maxf(0.05, pos.y), pos.z)
+	# Always raycast down onto the real floor/platform so fire pools NEVER float in mid-air on wall/high hits!
+	var ground_pos := Vector3(pos.x, 0.05, pos.z)
+	if is_inside_tree():
+		var space := get_world_3d().direct_space_state
+		if space != null:
+			var rq := PhysicsRayQueryParameters3D.create(pos + Vector3(0.0, 0.45, 0.0), pos + Vector3(0.0, -24.0, 0.0))
+			rq.collision_mask = 1
+			var hit := space.intersect_ray(rq)
+			if not hit.is_empty():
+				ground_pos = hit["position"] + Vector3(0.0, 0.05, 0.0)
+	var root_n := create_flame(ground_pos, 1.0, 2.8, true)
 	add_child(root_n)
-
-	var fl := OmniLight3D.new()
-	fl.position = Vector3(0, 1.2, 0)
-	fl.light_color = Color(1.0, 0.45, 0.08)
-	fl.light_energy = 7.5
-	fl.omni_range = 10.5
-	root_n.add_child(fl)
-
-	var fp := GPUParticles3D.new()
-	fp.position = Vector3(0, 0.18, 0)
-	fp.amount = 42
-	fp.lifetime = 0.72
-	var proc := ParticleProcessMaterial.new()
-	proc.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_RING
-	proc.emission_ring_radius = 2.9
-	proc.emission_ring_inner_radius = 0.2
-	proc.emission_ring_height = 0.15
-	proc.direction = Vector3(0, 1, 0)
-	proc.spread = 22.0
-	proc.initial_velocity_min = 2.2
-	proc.initial_velocity_max = 5.4
-	proc.gravity = Vector3(0, 2.5, 0)
-	proc.scale_min = 0.85
-	proc.scale_max = 2.0
-	var grad := Gradient.new()
-	grad.offsets = PackedFloat32Array([0.0, 0.35, 0.75, 1.0])
-	grad.colors = PackedColorArray([Color(1.0, 0.94, 0.4, 0.95), Color(1.0, 0.42, 0.05, 0.88), Color(0.55, 0.08, 0.02, 0.45), Color(0.12, 0.08, 0.08, 0.0)])
-	var gt := GradientTexture1D.new()
-	gt.gradient = grad
-	proc.color_ramp = gt
-	fp.process_material = proc
-	var qm := QuadMesh.new()
-	qm.size = Vector2(1.4, 1.4)
-	var fmat := StandardMaterial3D.new()
-	fmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	fmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	fmat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	fmat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-	fmat.vertex_color_use_as_albedo = true
-	fmat.albedo_texture = soft_puff_tex
-	qm.material = fmat
-	fp.draw_pass_1 = qm
-	root_n.add_child(fp)
-	fp.emitting = true
-
-	fire_pools.append({"node": root_n, "light": fl, "pos": root_n.position, "life": 5.5, "tick": 0.0, "radius": 3.8})
+	var fl: OmniLight3D = root_n.get_node_or_null("FlameLight") as OmniLight3D
+	fire_pools.append({"node": root_n, "light": fl, "pos": root_n.position, "life": 5.5, "tick": 0.0, "radius": 3.8, "phase": randf() * TAU})
 
 func melee_damage(pos: Vector3, radius: float, dmg: float) -> void:
 	for e in enemies:
@@ -2307,6 +2440,75 @@ func _process(delta: float) -> void:
 			wave_cooldown = 0.0
 			spawn_wave(wave)
 
+	# Update Attack Dogs (Labrador Retriever sprints to target & bites off the exact struck limb!)
+	for i in range(attack_dogs.size() - 1, -1, -1):
+		var dg: Dictionary = attack_dogs[i]
+		var dn: Node3D = dg["node"]
+		dg["life"] = float(dg["life"]) - delta
+		if float(dg["life"]) <= 0.0 or not is_instance_valid(dn):
+			if is_instance_valid(dn):
+				dn.queue_free()
+			attack_dogs.remove_at(i)
+			continue
+		var gt: float = float(dg["gallop_t"]) + delta * 17.0
+		dg["gallop_t"] = gt
+		var ph: int = int(dg["phase"])
+		if ph == 0:
+			var tgt: Enemy = dg["target"]
+			if not is_instance_valid(tgt) or tgt.dying:
+				tgt = null
+				var best_d := 1e9
+				for e in enemies:
+					if is_instance_valid(e) and not e.dying:
+						var ed := Vector2(e.global_position.x - dn.position.x, e.global_position.z - dn.position.z).length()
+						if ed < best_d:
+							best_d = ed
+							tgt = e
+				dg["target"] = tgt
+			var cur_dir: Vector3 = dg["dir"]
+			if tgt != null:
+				var to_t := Vector3(tgt.global_position.x - dn.position.x, 0.0, tgt.global_position.z - dn.position.z)
+				var dist := to_t.length()
+				if dist > 0.01:
+					cur_dir = cur_dir.lerp(to_t.normalized(), minf(1.0, delta * 9.5)).normalized()
+					dg["dir"] = cur_dir
+				if dist < 1.85:
+					# LUNGE & BITE OFF THE STRUCK PART!
+					dg["phase"] = 1
+					dg["phase_t"] = 0.0
+					var bh: float = float(dg["bite_h"])
+					var bite_pt := tgt.global_position + Vector3(0.0, bh, 0.0)
+					var is_hs: bool = tgt.is_headshot_pos(bite_pt) if tgt.has_method("is_headshot_pos") else false
+					tgt.take_damage(95.0 if is_hs else 75.0, is_hs, bite_pt, cur_dir)
+					play_sfx("claw")
+					spawn_blood_spray(bite_pt, is_hs, cur_dir)
+					show_banner("WUFF! ABGEBISSEN!", Color(0.95, 0.72, 0.34))
+					continue
+			dn.position += cur_dir * (22.0 * delta)
+			dn.position.y = absf(sin(gt)) * 0.24 # Lively bounding gallop!
+			dn.look_at(dn.position + cur_dir, Vector3.UP)
+			dn.rotation.x = sin(gt) * 0.18
+			dn.rotation.z = sin(gt * 0.5) * 0.08
+		elif ph == 1:
+			var pt: float = float(dg["phase_t"]) + delta
+			dg["phase_t"] = pt
+			var u: float = minf(1.0, pt / 0.35)
+			dn.position.y = sin(u * PI) * float(dg["bite_h"]) * 0.72
+			dn.rotation.x = lerpf(0.38, -0.25, u)
+			if pt >= 0.35:
+				dg["phase"] = 2
+				dg["phase_t"] = 0.0
+		else:
+			var pt2: float = float(dg["phase_t"]) + delta
+			dg["phase_t"] = pt2
+			var d_out: Vector3 = dg["dir"]
+			dn.position += d_out * (16.0 * delta)
+			dn.position.y = absf(sin(gt)) * 0.18
+			dn.rotation.x = sin(gt) * 0.14
+			if pt2 >= 0.8:
+				dn.queue_free()
+				attack_dogs.remove_at(i)
+
 	# Update Land Sharks (swim through concrete -> home -> breach upward & swallow enemy!)
 	for i in range(land_sharks.size() - 1, -1, -1):
 		var ls: Dictionary = land_sharks[i]
@@ -2386,14 +2588,18 @@ func _process(delta: float) -> void:
 			fire_pools.remove_at(i)
 			continue
 		if is_instance_valid(pl):
-			pl.light_energy = 6.2 + sin(Time.get_ticks_msec() * 0.024) * 1.8
+			var t_sec: float = Time.get_ticks_msec() * 0.001 + float(pool.get("phase", 0.0))
+			var flicker: float = sin(t_sec * 17.3) * 0.85 + sin(t_sec * 31.7) * 0.45 + sin(t_sec * 7.1) * 0.35
+			var fade: float = clampf(float(pool["life"]) / 1.2, 0.0, 1.0)
+			pl.light_energy = maxf(0.5, (5.5 + flicker) * fade)
 		if float(pool["tick"]) <= 0.0:
 			pool["tick"] = 0.35
 			var ppos: Vector3 = pool["pos"]
 			var prad: float = pool["radius"]
 			for e in enemies:
 				if is_instance_valid(e) and not e.dying and e.global_position.distance_to(ppos) < prad:
-					e.take_damage(26.0, false, e.global_position + Vector3(0, 0.8, 0), Vector3.UP)
+					e.last_hit_kind = "fire"
+					e.take_damage(26.0, false, e.global_position + Vector3(0, 0.8, 0), Vector3.ZERO)
 
 	# Auto-collect Medkits
 	for i in range(medkits.size() - 1, -1, -1):
