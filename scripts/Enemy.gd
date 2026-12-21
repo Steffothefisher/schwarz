@@ -27,7 +27,7 @@ var recoil_follow_timer: float = 0.0
 var turn_lag: float = 0.0
 var prev_yaw: float = 0.0
 var telegraph_target: Vector3 = Vector3.ZERO
-var laser_mesh: MeshInstance3D = null
+var laser_mesh: Node3D = null # Holds red '!' Label3D telegraph above head
 var radio_cooldown: float = 0.0
 var danger_pos: Vector3 = Vector3.INF
 var state_timer: float = 0.0
@@ -120,20 +120,20 @@ func setup(p_type: String, p_wave: int, p_main: Node, p_player: CharacterBody3D)
 	else:
 		_build_humanoid_rig(1.18 if enemy_type == "heavy" else 1.0)
 
-	# Crisp thin red laser telegraph beam (Half-Life: Alyx style aim warning!)
-	laser_mesh = MeshInstance3D.new()
-	var lcyl := CylinderMesh.new()
-	lcyl.top_radius = 0.012
-	lcyl.bottom_radius = 0.012
-	lcyl.height = 1.0
-	laser_mesh.mesh = lcyl
-	var lmat := StandardMaterial3D.new()
-	lmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	lmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	lmat.albedo_color = Color(1.0, 0.14, 0.18, 0.72)
-	laser_mesh.material_override = lmat
-	laser_mesh.visible = false
-	add_child(laser_mesh)
+	# Crisp red exclamation mark (!) telegraph above enemy's head before firing (MGS-style!)
+	var alert_lbl := Label3D.new()
+	alert_lbl.text = "!"
+	alert_lbl.font_size = 112
+	alert_lbl.pixel_size = 0.0085
+	alert_lbl.modulate = Color(1.0, 0.14, 0.14, 1.0)
+	alert_lbl.outline_modulate = Color(0.0, 0.0, 0.0, 0.9)
+	alert_lbl.outline_size = 18
+	alert_lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	alert_lbl.no_depth_test = true
+	alert_lbl.position = Vector3(0.0, 1.65 if enemy_type == "drone" else (3.68 if enemy_type == "red_robot" else (3.25 if enemy_type == "heavy" else 2.88)), 0.0)
+	alert_lbl.visible = false
+	add_child(alert_lbl)
+	laser_mesh = alert_lbl
 
 	_build_hp_bar()
 
@@ -153,9 +153,10 @@ func _build_humanoid_rig(s: float) -> void:
 
 	body_mat = StandardMaterial3D.new()
 	body_mat.albedo_color = coat_col
+	var lobby_glow := 1.20 if (main_ref != null and "current_level" in main_ref and main_ref.current_level == "lobby") else 1.0
 	body_mat.emission_enabled = true
 	body_mat.emission = emis_col * 0.35
-	body_mat.emission_energy_multiplier = 0.55
+	body_mat.emission_energy_multiplier = 0.55 * lobby_glow
 	body_mat.roughness = 0.80
 	body_mat.metallic = 0.06
 	body_mat.clearcoat_enabled = false
@@ -240,9 +241,10 @@ func _apply_enemy_mat(n: Node) -> void:
 					m.rim_enabled = true
 					m.rim = 0.55
 					m.rim_tint = 0.65
+					var lobby_glow_m := 1.20 if (main_ref != null and "current_level" in main_ref and main_ref.current_level == "lobby") else 1.0
 					m.emission_enabled = true
 					m.emission = Color(0.88, 0.22, 0.28) * 0.28 if enemy_type == "trooper" else Color(0.98, 0.55, 0.18) * 0.30
-					m.emission_energy_multiplier = 0.62
+					m.emission_energy_multiplier = 0.62 * lobby_glow_m
 					mi.set_surface_override_material(s_idx, m)
 					enemy_mats.append(m)
 				else:
@@ -270,6 +272,10 @@ func _build_red_robot_rig() -> void:
 	armor_mat.rim_enabled = true
 	armor_mat.rim = 0.48
 	armor_mat.rim_tint = 0.6
+	if main_ref != null and "current_level" in main_ref and main_ref.current_level == "lobby":
+		armor_mat.emission_enabled = true
+		armor_mat.emission = Color(0.82, 0.16, 0.18)
+		armor_mat.emission_energy_multiplier = 0.20
 	body_mat = armor_mat
 	enemy_mats.append(armor_mat)
 
@@ -386,8 +392,11 @@ func _build_hp_bar() -> void:
 	bg.mesh = bg_quad
 	var bg_mat := StandardMaterial3D.new()
 	bg_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	bg_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	bg_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 	bg_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
 	bg_mat.albedo_color = Color(0.03, 0.04, 0.06, 0.85)
+	bg_mat.render_priority = 0 # Always behind hp_fill!
 	bg.material_override = bg_mat
 	hp_bar_root.add_child(bg)
 
@@ -397,10 +406,13 @@ func _build_hp_bar() -> void:
 	hp_fill.mesh = fq
 	hp_mat = StandardMaterial3D.new()
 	hp_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	hp_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	hp_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 	hp_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-	hp_mat.albedo_color = Color(0.20, 0.88, 0.36)
+	hp_mat.albedo_color = Color(0.20, 0.88, 0.36, 1.0)
+	hp_mat.render_priority = 2 # Always drawn cleanly ON TOP of black background from every 360 deg angle!
 	hp_fill.material_override = hp_mat
-	hp_fill.position = Vector3(0, 0, 0.01)
+	hp_fill.position = Vector3.ZERO
 	hp_bar_root.add_child(hp_fill)
 
 func _make_box(sz: Vector3, pos: Vector3, mat: Material, parent: Node) -> MeshInstance3D:
@@ -450,10 +462,24 @@ func take_damage(amount: float, is_headshot: bool = false, hit_pos: Vector3 = Ve
 				_sever_limb("head", "mixamorig_Head", hit_pos, hit_dir, Vector3(0.28, 0.28, 0.28), "KOPF AB!")
 			else:
 				var candidates := [
-					["left_arm", "mixamorig_LeftArm", Vector3(0.16, 0.56, 0.16), "LINKER ARM AB!", 0.62],
-					["right_arm", "mixamorig_RightArm", Vector3(0.16, 0.56, 0.16), "RECHTER ARM AB!", 0.62],
-					["left_leg", "mixamorig_LeftUpLeg", Vector3(0.2, 0.65, 0.2), "LINKES BEIN AB!", 0.72],
-					["right_leg", "mixamorig_RightUpLeg", Vector3(0.2, 0.65, 0.2), "RECHTES BEIN AB!", 0.72],
+					# Hands (distal)
+					["left_hand", "mixamorig_LeftHand", Vector3(0.11, 0.14, 0.08), "LINKE HAND AB!", 0.40],
+					["right_hand", "mixamorig_RightHand", Vector3(0.11, 0.14, 0.08), "RECHTE HAND AB!", 0.40],
+					# Forearms (mid)
+					["left_forearm", "mixamorig_LeftForeArm", Vector3(0.13, 0.34, 0.13), "LINKER UNTERARM AB!", 0.44],
+					["right_forearm", "mixamorig_RightForeArm", Vector3(0.13, 0.34, 0.13), "RECHTER UNTERARM AB!", 0.44],
+					# Upper arms (proximal)
+					["left_arm", "mixamorig_LeftArm", Vector3(0.16, 0.42, 0.16), "LINKER OBERARM AB!", 0.50],
+					["right_arm", "mixamorig_RightArm", Vector3(0.16, 0.42, 0.16), "RECHTER OBERARM AB!", 0.50],
+					# Feet (distal)
+					["left_foot", "mixamorig_LeftFoot", Vector3(0.14, 0.12, 0.26), "LINKER FUSS AB!", 0.44],
+					["right_foot", "mixamorig_RightFoot", Vector3(0.14, 0.12, 0.26), "RECHTER FUSS AB!", 0.44],
+					# Shins / Lower legs (mid)
+					["left_shin", "mixamorig_LeftLeg", Vector3(0.16, 0.42, 0.16), "LINKES UNTERBEIN AB!", 0.50],
+					["right_shin", "mixamorig_RightLeg", Vector3(0.16, 0.42, 0.16), "RECHTES UNTERBEIN AB!", 0.50],
+					# Thighs / Upper legs (proximal)
+					["left_leg", "mixamorig_LeftUpLeg", Vector3(0.20, 0.48, 0.20), "LINKES OBERBEIN AB!", 0.58],
+					["right_leg", "mixamorig_RightUpLeg", Vector3(0.20, 0.48, 0.20), "RECHTES OBERBEIN AB!", 0.58],
 				]
 				var best_c: Array = []
 				var best_d := 1e9
@@ -470,7 +496,8 @@ func take_damage(amount: float, is_headshot: bool = false, hit_pos: Vector3 = Ve
 						best_c = c
 				if not best_c.is_empty():
 					_sever_limb(best_c[0], best_c[1], hit_pos, hit_dir, best_c[2], best_c[3])
-					if String(best_c[0]).find("leg") >= 0:
+					var lk := String(best_c[0])
+					if lk.find("leg") >= 0 or lk.find("shin") >= 0 or lk.find("foot") >= 0:
 						is_leg_hit = true
 
 	if is_leg_hit and enemy_type != "drone":
@@ -529,8 +556,10 @@ func _sever_limb(limb_key: String, bone_name: String, hit_pos: Vector3, hit_dir:
 	skel.set_bone_pose_scale(bidx, Vector3.ONE * 0.001)
 	if limb_key == "head" and head_node != null:
 		head_node.visible = false
-	# Both legs severed -> fatal bleedout, immediately drop to 0 HP!
-	if severed_limbs.has("left_leg") and severed_limbs.has("right_leg"):
+	# Both legs/feet severed -> fatal bleedout, immediately drop to 0 HP!
+	var left_leg_gone := severed_limbs.has("left_leg") or severed_limbs.has("left_shin") or severed_limbs.has("left_foot")
+	var right_leg_gone := severed_limbs.has("right_leg") or severed_limbs.has("right_shin") or severed_limbs.has("right_foot")
+	if left_leg_gone and right_leg_gone:
 		hp = 0.0
 
 	# Spawn flying physics severed limb chunk (Jolt Physics!)
@@ -555,32 +584,13 @@ func _sever_limb(limb_key: String, bone_name: String, hit_pos: Vector3, hit_dir:
 	rb.add_child(mi)
 	get_parent().add_child(rb)
 	var idir := hit_dir.normalized() if hit_dir.length_squared() > 0.01 else Vector3(randf_range(-1, 1), 0.5, randf_range(-1, 1)).normalized()
-	rb.apply_central_impulse((idir + Vector3(randf_range(-0.35, 0.35), 0.55, randf_range(-0.35, 0.35))).normalized() * 10.5)
-	rb.angular_velocity = Vector3(randf_range(-9, 9), randf_range(-9, 9), randf_range(-9, 9))
-	if main_ref != null and enemy_type == "red_robot":
-		# Signature tps-demo Red Robot blast shatter effect on death!
-		main_ref.spawn_shockwave(global_position + Vector3(0, 1.4, 0), Color(1.0, 0.32, 0.12), 4.6)
-		main_ref.spawn_smoke_puff(global_position + Vector3(0, 1.6, 0), 2.2, Color(0.28, 0.24, 0.24, 0.72))
-		for _i in range(4):
-			var shard := RigidBody3D.new()
-			shard.collision_layer = 0
-			shard.collision_mask = 1
-			shard.mass = 0.65
-			shard.position = global_position + Vector3(randf_range(-0.6, 0.6), randf_range(0.8, 2.0), randf_range(-0.6, 0.6))
-			var scs := CollisionShape3D.new()
-			var sbs := BoxShape3D.new()
-			sbs.size = Vector3(0.38, 0.38, 0.45)
-			scs.shape = sbs
-			shard.add_child(scs)
-			var smi := MeshInstance3D.new()
-			var sbm := BoxMesh.new()
-			sbm.size = sbs.size
-			smi.mesh = sbm
-			smi.material_override = body_mat
-			shard.add_child(smi)
-			get_parent().add_child(shard)
-			shard.apply_central_impulse(Vector3(randf_range(-7.5, 7.5), randf_range(4.0, 9.5), randf_range(-7.5, 7.5)))
-			main_ref.register_ragdoll(shard)
+	if last_hit_kind == "nail":
+		# Nailgun: severed limb flies cleanly straight along exact projectile direction (no explosion scatter!)
+		rb.apply_central_impulse(idir * 18.0)
+		rb.angular_velocity = idir.cross(Vector3.UP) * 6.0
+	else:
+		rb.apply_central_impulse((idir + Vector3(randf_range(-0.35, 0.35), 0.55, randf_range(-0.35, 0.35))).normalized() * 10.5)
+		rb.angular_velocity = Vector3(randf_range(-9, 9), randf_range(-9, 9), randf_range(-9, 9))
 
 	if main_ref != null:
 		main_ref.register_ragdoll(rb)
@@ -1101,18 +1111,14 @@ func _physics_process(delta: float) -> void:
 				current_anim = target_a
 			anim_player.speed_scale = clampf(move_spd / 4.2, 0.72, 1.35) if target_a == "Run" else 1.0
 
-	# Half-Life: Alyx red laser telegraph (0.38s aim warning) before firing!
+	# Red exclamation mark (!) telegraph above enemy's head (0.38s aim warning) before firing!
 	var gun_pos := global_position + Vector3(0, 0.0 if enemy_type == "drone" else 1.45, 0)
 	if telegraph_timer > 0.0:
 		telegraph_timer -= delta
 		if laser_mesh != null:
-			var aim_len := gun_pos.distance_to(telegraph_target)
 			laser_mesh.visible = true
-			laser_mesh.scale = Vector3(1.0, maxf(0.5, aim_len), 1.0)
-			laser_mesh.global_position = gun_pos.lerp(telegraph_target, 0.5)
-			if aim_len > 0.1:
-				laser_mesh.look_at(telegraph_target, Vector3.UP)
-				laser_mesh.rotate_object_local(Vector3.RIGHT, PI * 0.5)
+			var pop_s := 1.0 + sin(clampf(telegraph_timer / 0.38, 0.0, 1.0) * PI) * 0.28
+			laser_mesh.scale = Vector3.ONE * pop_s
 		if telegraph_timer <= 0.0:
 			if laser_mesh != null:
 				laser_mesh.visible = false

@@ -3,7 +3,7 @@ class_name Projectile
 
 ## Handles Schwarz Bullets (tracer + expanding air-ripple rings), Rockets, and Bouncing Grenades.
 
-var kind: String = "bullet" # bullet, rocket, grenade, knife, boomerang, molotov, nail, saw, sticky, shuriken, flame, arrow, explosive_bolt
+var kind: String = "bullet" # bullet, rocket, grenade, knife, boomerang, molotov, nail, saw, sticky, shuriken, flame, arrow, explosive_bolt, fire_bolt
 var bounces_left: int = 3
 var stuck_target: Node3D = null
 var stuck_offset: Vector3 = Vector3.ZERO
@@ -64,7 +64,7 @@ func setup(p_kind: String, p_origin: Vector3, p_vel: Vector3, p_from_player: boo
 		life = 2.4
 		_build_shuriken_visual()
 	elif kind == "flame":
-		life = 0.52
+		life = 0.48 # Paired with 48 m/s (+100% speed) -> ~+50% longer reach with drag
 		_build_flame_visual()
 	elif kind == "arrow":
 		life = 3.2
@@ -73,6 +73,9 @@ func setup(p_kind: String, p_origin: Vector3, p_vel: Vector3, p_from_player: boo
 		life = 4.0
 		stuck_fuse = 0.35
 		_build_explosive_bolt_visual()
+	elif kind == "fire_bolt":
+		life = 3.6
+		_build_fire_bolt_visual()
 
 	if velocity.length_squared() > 0.01 and kind != "grenade":
 		look_at(global_position + velocity.normalized(), Vector3.UP)
@@ -165,8 +168,8 @@ func _build_rocket_visual() -> void:
 func _build_grenade_visual() -> void:
 	visual_mesh = MeshInstance3D.new()
 	var sph := SphereMesh.new()
-	sph.radius = 0.22
-	sph.height = 0.44
+	sph.radius = 0.11 # 50% grenade size (0.22 -> 0.11)
+	sph.height = 0.22
 	visual_mesh.mesh = sph
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = Color(0.14, 0.42, 0.22)
@@ -181,7 +184,7 @@ func _build_grenade_visual() -> void:
 func _build_knife_visual() -> void:
 	visual_mesh = MeshInstance3D.new()
 	var bm := BoxMesh.new()
-	bm.size = Vector3(0.06, 0.09, 0.62)
+	bm.size = Vector3(0.03, 0.045, 0.31) # 50% knife size
 	visual_mesh.mesh = bm
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = Color(0.88, 0.92, 0.98)
@@ -196,7 +199,7 @@ func _build_knife_visual() -> void:
 func _build_boomerang_visual() -> void:
 	visual_mesh = MeshInstance3D.new()
 	var bm := BoxMesh.new()
-	bm.size = Vector3(0.95, 0.08, 0.22)
+	bm.size = Vector3(0.665, 0.056, 0.154) # -30% boomerang size
 	visual_mesh.mesh = bm
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = Color(0.98, 0.78, 0.14)
@@ -239,8 +242,8 @@ func _build_molotov_visual() -> void:
 func _build_saw_visual() -> void:
 	visual_mesh = MeshInstance3D.new()
 	var cyl := CylinderMesh.new()
-	cyl.top_radius = 0.42
-	cyl.bottom_radius = 0.42
+	cyl.top_radius = 0.30 # Exact 0.30 m saw blade radius matching volumetric hitbox
+	cyl.bottom_radius = 0.30
 	cyl.height = 0.06
 	visual_mesh.mesh = cyl
 	var mat := StandardMaterial3D.new()
@@ -256,8 +259,8 @@ func _build_saw_visual() -> void:
 func _build_sticky_visual() -> void:
 	visual_mesh = MeshInstance3D.new()
 	var sph := SphereMesh.new()
-	sph.radius = 0.16
-	sph.height = 0.32
+	sph.radius = 0.08 # 50% sticky grenade size (0.16 -> 0.08)
+	sph.height = 0.16
 	visual_mesh.mesh = sph
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = Color(0.15, 0.18, 0.22)
@@ -353,6 +356,38 @@ func _build_explosive_bolt_visual() -> void:
 	warhead.material_override = wmat
 	visual_mesh.add_child(warhead)
 
+func _build_fire_bolt_visual() -> void:
+	visual_mesh = MeshInstance3D.new()
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = 0.016
+	cyl.bottom_radius = 0.016
+	cyl.height = 0.85
+	visual_mesh.mesh = cyl
+	visual_mesh.rotation_degrees = Vector3(90, 0, 0)
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.24, 0.14, 0.08)
+	mat.metallic = 0.4
+	visual_mesh.material_override = mat
+	add_child(visual_mesh)
+	var tip := MeshInstance3D.new()
+	var sph := SphereMesh.new()
+	sph.radius = 0.085
+	sph.height = 0.17
+	tip.mesh = sph
+	tip.position = Vector3(0, 0.44, 0)
+	var fmat := StandardMaterial3D.new()
+	fmat.albedo_color = Color(1.0, 0.62, 0.12)
+	fmat.emission_enabled = true
+	fmat.emission = Color(1.0, 0.45, 0.08)
+	fmat.emission_energy_multiplier = 4.2
+	tip.material_override = fmat
+	visual_mesh.add_child(tip)
+	var fl := OmniLight3D.new()
+	fl.light_color = Color(1.0, 0.52, 0.12)
+	fl.light_energy = 2.4
+	fl.omni_range = 4.5
+	add_child(fl)
+
 func _build_nail_visual() -> void:
 	visual_mesh = MeshInstance3D.new()
 	var cyl := CylinderMesh.new()
@@ -390,14 +425,18 @@ func _physics_process(delta: float) -> void:
 		scale += Vector3.ONE * (delta * 2.8)
 		velocity = velocity.lerp(Vector3(0, 1.2, 0), delta * 3.0)
 	elif kind == "arrow":
-		velocity.y -= 3.2 * gscale * delta
+		velocity.y -= 3.84 * gscale * delta # +20% arrow bullet drop (3.2 -> 3.84)
+	elif kind == "fire_bolt":
+		velocity.y -= 2.4 * gscale * delta
+		if main_ref != null and randf() < 0.42:
+			main_ref.spawn_smoke_puff(global_position, 0.24, Color(1.0, 0.48, 0.12, 0.5))
 	elif kind == "explosive_bolt":
 		if stuck_target != null:
 			stuck_fuse -= delta
 			if is_instance_valid(stuck_target):
 				global_position = stuck_target.global_position + stuck_offset
 			if stuck_fuse <= 0.0:
-				_explode(9.5, 230.0, "EXPLOSIONSPFEIL!")
+				_explode(7.6, 230.0, "EXPLOSIONSPFEIL!") # -20% crossbow explosion radius (9.5 -> 7.6)
 			return
 		velocity.y -= 1.6 * gscale * delta
 	elif kind == "sticky":
@@ -406,7 +445,7 @@ func _physics_process(delta: float) -> void:
 			if is_instance_valid(stuck_target):
 				global_position = stuck_target.global_position + stuck_offset
 			if stuck_fuse <= 0.0:
-				_explode(8.8, 210.0, "STICKY BOOM!")
+				_explode(7.04, 210.0, "STICKY BOOM!") # -20% sticky grenade radius (8.8 -> 7.04)
 			return
 		velocity.y -= 16.0 * gscale * delta
 		rotate_x(10.0 * delta)
@@ -480,8 +519,9 @@ func _physics_process(delta: float) -> void:
 			velocity = reflect_dir * 78.0
 			life = 2.4
 			dodge_awarded = true
+			if main_ref.player.has_method("trigger_sword_deflect"):
+				main_ref.player.trigger_sword_deflect()
 			main_ref.play_sfx("ricochet")
-			main_ref.spawn_shockwave(global_position, Color(0.28, 1.0, 0.78), 1.8)
 			main_ref.show_banner("PARIERT! → RETOUR", Color(0.28, 1.0, 0.78))
 			global_position = global_position + reflect_dir * 0.5
 			return
@@ -501,6 +541,24 @@ func _physics_process(delta: float) -> void:
 					dodge_awarded = true
 					e.apply_suppression(global_position)
 					break
+
+	# Volumetric rotating-disc hit check matching visual radius (saw: 0.30 m, boomerang: 0.33 m)!
+	if (kind == "saw" or kind == "boomerang") and from_player and main_ref != null:
+		var disc_r := 0.30 if kind == "saw" else 0.33
+		for e in main_ref.enemies:
+			if is_instance_valid(e) and not e.dying:
+				var eid: int = e.get_instance_id()
+				if hit_ids.has(eid):
+					continue
+				var ec: Vector3 = e.global_position + Vector3(0.0, 1.05, 0.0)
+				var h_dist := Vector2(global_position.x - ec.x, global_position.z - ec.z).length()
+				var v_dist := absf(global_position.y - ec.y)
+				if h_dist <= disc_r + 0.38 and v_dist <= 1.05:
+					hit_ids[eid] = true
+					var is_hs := false
+					if kind == "boomerang" and e.has_method("is_headshot_pos"):
+						is_hs = e.is_headshot_pos(global_position)
+					e.take_damage(damage * (2.5 if is_hs else 1.0), is_hs, global_position, velocity.normalized())
 
 	# Raycast segment check to prevent tunneling at high speed
 	var space := get_world_3d().direct_space_state
@@ -557,36 +615,45 @@ func _physics_process(delta: float) -> void:
 				collider.take_damage(damage * (3.0 if is_hs else 1.0), is_hs, hit_pos, velocity.normalized())
 			else:
 				main_ref.spawn_wall_impact(hit_pos, hit_norm)
+				if _try_pierce_wall(hit_pos):
+					return
 				main_ref.play_sfx("ricochet")
 			queue_free()
 			return
 		elif kind == "nail":
 			if collider != null and collider.has_method("take_damage"):
-				var is_hs := false
-				if collider.has_method("is_headshot_pos"):
-					is_hs = collider.is_headshot_pos(hit_pos)
-				if "last_hit_kind" in collider:
-					collider.last_hit_kind = "nail"
-				collider.take_damage(damage * (2.5 if is_hs else 1.0), is_hs, hit_pos, velocity.normalized())
+				var nid: int = collider.get_instance_id()
+				if not hit_ids.has(nid):
+					hit_ids[nid] = true
+					var is_hs := false
+					if collider.has_method("is_headshot_pos"):
+						is_hs = collider.is_headshot_pos(hit_pos)
+					if "last_hit_kind" in collider:
+						collider.last_hit_kind = "nail"
+					collider.take_damage(damage * (2.5 if is_hs else 1.0), is_hs, hit_pos, velocity.normalized())
+				if _try_pierce_wall(hit_pos):
+					return
 			else:
 				main_ref.spawn_wall_impact(hit_pos, hit_norm)
-				if pierce_walls:
-					# Nailgun wallbang: punches straight through walls & pillars!
-					global_position = hit_pos + velocity.normalized() * 0.45
+				if _try_pierce_wall(hit_pos):
 					return
 				main_ref.play_sfx("ricochet")
 			queue_free()
 			return
 		elif kind == "saw":
 			if collider != null and collider.has_method("take_damage"):
-				collider.take_damage(damage, false, hit_pos, velocity.normalized())
-				global_position = hit_pos + velocity.normalized() * 0.55
+				var sid: int = collider.get_instance_id()
+				if not hit_ids.has(sid):
+					hit_ids[sid] = true
+					collider.take_damage(damage, false, hit_pos, velocity.normalized())
+				global_position = hit_pos + velocity.normalized() * 0.35
 				return
 			else:
 				main_ref.spawn_wall_impact(hit_pos, hit_norm)
 				main_ref.play_sfx("ricochet")
 				if bounces_left > 0:
 					bounces_left -= 1
+					hit_ids.clear() # Allow rebounding saw blade to hit enemies again!
 					velocity = velocity.bounce(hit_norm)
 					global_position = hit_pos + hit_norm * 0.35
 					return
@@ -632,6 +699,19 @@ func _physics_process(delta: float) -> void:
 				main_ref.spawn_wall_impact(hit_pos, hit_norm)
 			queue_free()
 			return
+		elif kind == "fire_bolt":
+			if collider != null and collider.has_method("take_damage"):
+				var is_hs := false
+				if collider.has_method("is_headshot_pos"):
+					is_hs = collider.is_headshot_pos(hit_pos)
+				collider.take_damage(damage * (2.5 if is_hs else 1.0), is_hs, hit_pos, velocity.normalized())
+				main_ref.spawn_fire_pool(Vector3(hit_pos.x, maxf(0.05, collider.global_position.y), hit_pos.z))
+				main_ref.show_banner("BRENNPFEIL!", Color(1.0, 0.56, 0.12))
+			else:
+				main_ref.spawn_wall_impact(hit_pos, hit_norm)
+				main_ref.spawn_fire_pool(Vector3(hit_pos.x, maxf(0.05, hit_pos.y), hit_pos.z))
+			queue_free()
+			return
 		elif kind == "explosive_bolt":
 			if collider is Node3D:
 				stuck_target = collider as Node3D
@@ -650,11 +730,16 @@ func _physics_process(delta: float) -> void:
 		else:
 			# Bullet hit (also kicks dead ragdolls & severed limbs on layer 8!)
 			if collider != null and collider.has_method("take_damage"):
-				var is_headshot := false
-				if collider.has_method("is_headshot_pos"):
-					is_headshot = collider.is_headshot_pos(hit_pos)
-				var final_dmg := damage * (2.5 if is_headshot else 1.0)
-				collider.take_damage(final_dmg, is_headshot, hit_pos, velocity.normalized())
+				var bid: int = collider.get_instance_id()
+				if not hit_ids.has(bid):
+					hit_ids[bid] = true
+					var is_headshot := false
+					if collider.has_method("is_headshot_pos"):
+						is_headshot = collider.is_headshot_pos(hit_pos)
+					var final_dmg := damage * (2.5 if is_headshot else 1.0)
+					collider.take_damage(final_dmg, is_headshot, hit_pos, velocity.normalized())
+				if _try_pierce_wall(hit_pos):
+					return
 			elif collider is RigidBody3D:
 				var rbb := collider as RigidBody3D
 				rbb.freeze = false
@@ -666,9 +751,7 @@ func _physics_process(delta: float) -> void:
 					collider.take_wall_damage(damage, hit_pos, hit_norm)
 				main_ref.spawn_wall_impact(hit_pos, hit_norm)
 
-				if pierce_walls:
-					# Sniper wallbang: punches straight through every wall & pillar!
-					global_position = hit_pos + velocity.normalized() * 0.45
+				if _try_pierce_wall(hit_pos):
 					return
 
 				# Glancing bullet ricochet off marble/walls (< ~21 deg angle)!
@@ -685,6 +768,12 @@ func _physics_process(delta: float) -> void:
 			return
 
 	global_position = next_pos
+
+func _try_pierce_wall(hit_pos: Vector3) -> bool:
+	if not pierce_walls:
+		return false
+	global_position = hit_pos + velocity.normalized() * 0.45
+	return true
 
 func _explode(radius: float, max_dmg: float, label: String) -> void:
 	if main_ref != null:

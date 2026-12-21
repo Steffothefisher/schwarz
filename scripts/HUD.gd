@@ -52,7 +52,7 @@ func _build_ui() -> void:
 	bt_vig = ColorRect.new()
 	bt_vig.set_anchors_preset(Control.PRESET_FULL_RECT)
 	bt_vig.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	bt_vig.color = Color(0.02, 0.45, 0.78, 0.0)
+	bt_vig.color = Color(0.01, 0.225, 0.39, 0.0) # 50% darker slow-mo overlay
 	add_child(bt_vig)
 
 	hit_vig = ColorRect.new()
@@ -712,7 +712,7 @@ func _process(delta: float) -> void:
 			tk.visible = not show_scope
 		if crosshair_dot != null:
 			crosshair_dot.visible = not show_scope
-	bt_vig.color.a = lerpf(bt_vig.color.a, 0.18 if p.bt_active else 0.0, 0.14)
+	bt_vig.color.a = lerpf(bt_vig.color.a, 0.09 if p.bt_active else 0.0, 0.14) # 50% less opaque slow-mo tint
 	var hp_pct := clampf(p.hp / maxf(1.0, p.max_hp), 0.0, 1.0)
 	hp_bar.value = hp_pct * 100.0
 	var hp_fill_style: StyleBoxFlat = hp_bar.get_theme_stylebox("fill") as StyleBoxFlat

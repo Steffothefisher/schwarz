@@ -22,7 +22,7 @@ var painkillers: int = 2
 const WEAPON_ORDER := [
 	"pistols", "mg", "knife", "boomerang", "molotov", "rocket", "sniper", "nailgun",
 	"shotgun", "harpoon", "gravity", "saw", "uzi", "emp", "sticky", "railgun", "shuriken", "flamethrower",
-	"bow", "crossbow", "landshark", "dualswords"
+	"bow", "crossbow", "firecrossbow", "revolver", "landshark", "dualswords"
 ]
 const WEAPON_LABELS := {
 	"pistols": "DUAL PISTOLS",
@@ -45,6 +45,8 @@ const WEAPON_LABELS := {
 	"flamethrower": "FLAMMENWERFER",
 	"bow": "PFEIL & BOGEN",
 	"crossbow": "EXPLOSIONS-ARMBRUST",
+	"firecrossbow": "BRENNPFEIL-ARMBRUST",
+	"revolver": "REVOLVER (.44 MAGNUM)",
 	"landshark": "LAND SHARK GUN",
 	"dualswords": "DUAL SWORDS (AUTO-DEFLECT)"
 }
@@ -69,6 +71,8 @@ var gunfu_cooldown: float = 0.0
 var shuriken_burst_left: int = 0
 var shuriken_burst_timer: float = 0.0
 var shuriken_burst_dir: Vector3 = Vector3.FORWARD
+var sword_deflect_timer: float = 0.0
+var sword_deflect_side: float = 1.0
 var throw_cooldown: float = 0.0
 var fire_cooldown: float = 0.0
 var recoil: float = 0.0
@@ -99,6 +103,7 @@ var rig_root: Node3D = null
 var anim_player: AnimationPlayer = null
 var anim_tree: AnimationTree = null
 var current_blend_pos: Vector2 = Vector2.ZERO
+var current_anim_ts: float = 1.0
 var current_anim_state: String = "walk"
 var airborne_time: float = 0.0
 var current_anim: String = ""
@@ -152,13 +157,13 @@ func _build_articulated_rig() -> void:
 	accent_mat.emission = Color(0.22, 0.74, 0.97)
 	accent_mat.emission_energy_multiplier = 2.4
 
-	# Real textured tactical character model (Soldier.glb replacing bare Xbot.glb mannequin!)
+	# Textured tactical character model (Soldier.glb — with zero-snap AnimationTree & in-place loops!)
 	var xbot_scene: PackedScene = load("res://assets/models/Soldier.glb")
 	var skel: Skeleton3D = null
 	if xbot_scene != null:
 		var model: Node3D = xbot_scene.instantiate()
 		model.scale = Vector3.ONE * 1.18
-		model.rotation_degrees.y = 0.0 # Soldier.glb already faces forward (-Z)
+		model.rotation_degrees.y = 0.0 # Soldier.glb faces forward (-Z)
 		rig_root.add_child(model)
 		_tint_player_meshes(model)
 		skel = _find_skeleton(model)
@@ -172,6 +177,11 @@ func _build_articulated_rig() -> void:
 					var a := anim_player.get_animation(aname)
 					if a != null:
 						a.loop_mode = Animation.LOOP_LINEAR
+						for ti in range(a.get_track_count()):
+							if a.track_get_type(ti) == Animation.TYPE_POSITION_3D and str(a.track_get_path(ti)).ends_with(":root"):
+								for ki in range(a.track_get_key_count(ti)):
+									var kv: Vector3 = a.track_get_key_value(ti, ki)
+									a.track_set_key_value(ti, ki, Vector3(0.0, kv.y, 0.0))
 			var start_a := "Idle" if anim_player.has_animation("Idle") else "idle"
 			if anim_player.has_animation(start_a):
 				current_anim = start_a
@@ -204,16 +214,18 @@ func _build_articulated_rig() -> void:
 	left_weapon = Node3D.new()
 	right_weapon = Node3D.new()
 
-	if skel != null and skel.find_bone("mixamorig_LeftHand") >= 0 and skel.find_bone("mixamorig_RightHand") >= 0:
+	var lh_bone := "hand.L" if (skel != null and skel.find_bone("hand.L") >= 0) else "mixamorig_LeftHand"
+	var rh_bone := "hand.R" if (skel != null and skel.find_bone("hand.R") >= 0) else "mixamorig_RightHand"
+	if skel != null and skel.find_bone(lh_bone) >= 0 and skel.find_bone(rh_bone) >= 0:
 		left_hand_attach = BoneAttachment3D.new()
-		left_hand_attach.bone_name = "mixamorig_LeftHand"
+		left_hand_attach.bone_name = lh_bone
 		skel.add_child(left_hand_attach)
 		left_hand_attach.add_child(left_weapon)
 		left_weapon.position = weapon_base_offset
 		left_weapon.rotation_degrees = Vector3(0.0, 0.0, 0.0)
 
 		right_hand_attach = BoneAttachment3D.new()
-		right_hand_attach.bone_name = "mixamorig_RightHand"
+		right_hand_attach.bone_name = rh_bone
 		skel.add_child(right_hand_attach)
 		right_hand_attach.add_child(right_weapon)
 		right_weapon.position = weapon_base_offset
@@ -420,13 +432,17 @@ func _tint_player_meshes_rec(n: Node, fold_norm: ImageTexture) -> void:
 		_tint_player_meshes_rec(c, fold_norm)
 
 func _setup_animation_tree(model: Node3D, ap: AnimationPlayer) -> void:
-	# Godot 4 TPS-Demo AnimationTree: BlendSpace2D (Continuous) -> TimeScale (BT-compensated) -> output
-	# Root motion stays disabled for snappy shooter responsiveness.
-	var has_idle := ap.has_animation("Idle")
-	var has_walk := ap.has_animation("Walk")
-	var has_run := ap.has_animation("Run")
-	if not (has_idle and (has_walk or has_run)):
-		return
+	# Official Godot 4 TPS-Demo AnimationTree using real tps_player.glb clips:
+	# Idlecombat / walking_gun / running_gun / 4-way strafe / jump_2_upwards / jump_4_falling
+	var idle_clip: StringName = &"Idlecombat" if ap.has_animation("Idlecombat") else &"Idle"
+	var walk_clip: StringName = &"walking_gun" if ap.has_animation("walking_gun") else (&"Walk" if ap.has_animation("Walk") else idle_clip)
+	var run_clip: StringName = &"running_gun" if ap.has_animation("running_gun") else (&"Run" if ap.has_animation("Run") else walk_clip)
+	var str_f: StringName = &"strafe_front" if ap.has_animation("strafe_front") else run_clip
+	var str_b: StringName = &"strafe_back" if ap.has_animation("strafe_back") else walk_clip
+	var str_l: StringName = &"strafe_left" if ap.has_animation("strafe_left") else walk_clip
+	var str_r: StringName = &"strafe_right" if ap.has_animation("strafe_right") else walk_clip
+	var jmp_u: StringName = &"jump_2_upwards" if ap.has_animation("jump_2_upwards") else walk_clip
+	var jmp_d: StringName = &"jump_4_falling" if ap.has_animation("jump_4_falling") else idle_clip
 
 	var tree := AnimationTree.new()
 	tree.name = "AnimationTree"
@@ -444,51 +460,55 @@ func _setup_animation_tree(model: Node3D, ap: AnimationPlayer) -> void:
 	bs.max_space = Vector2(1.0, 1.0)
 	bs.auto_triangles = true
 
-	var n_idle := AnimationNodeAnimation.new()
-	n_idle.animation = &"Idle"
+	var n_idle := AnimationNodeAnimation.new(); n_idle.animation = idle_clip
 	bs.add_blend_point(n_idle, Vector2(0.0, 0.0), -1, &"idle")
-
-	if has_walk:
-		var n_walk_f := AnimationNodeAnimation.new()
-		n_walk_f.animation = &"Walk"
-		bs.add_blend_point(n_walk_f, Vector2(0.0, 0.45), -1, &"walk_forward")
-		var n_back := AnimationNodeAnimation.new()
-		n_back.animation = &"Walk"
-		bs.add_blend_point(n_back, Vector2(0.0, -1.0), -1, &"run_back")
-		var n_left := AnimationNodeAnimation.new()
-		n_left.animation = &"Walk"
-		bs.add_blend_point(n_left, Vector2(-1.0, 0.0), -1, &"strafe_left")
-		var n_right := AnimationNodeAnimation.new()
-		n_right.animation = &"Walk"
-		bs.add_blend_point(n_right, Vector2(1.0, 0.0), -1, &"strafe_right")
-
-	if has_run:
-		var n_run := AnimationNodeAnimation.new()
-		n_run.animation = &"Run"
-		bs.add_blend_point(n_run, Vector2(0.0, 1.0), -1, &"run_forward")
-
+	var n_walk_f := AnimationNodeAnimation.new(); n_walk_f.animation = walk_clip
+	bs.add_blend_point(n_walk_f, Vector2(0.0, 0.45), -1, &"walk_forward")
+	var n_run := AnimationNodeAnimation.new(); n_run.animation = run_clip
+	bs.add_blend_point(n_run, Vector2(0.0, 1.0), -1, &"run_forward")
+	var n_back := AnimationNodeAnimation.new(); n_back.animation = str_b
+	bs.add_blend_point(n_back, Vector2(0.0, -1.0), -1, &"strafe_back")
+	var n_left := AnimationNodeAnimation.new(); n_left.animation = str_l
+	bs.add_blend_point(n_left, Vector2(-1.0, 0.0), -1, &"strafe_left")
+	var n_right := AnimationNodeAnimation.new(); n_right.animation = str_r
+	bs.add_blend_point(n_right, Vector2(1.0, 0.0), -1, &"strafe_right")
 	blend_tree.add_node(&"movement_blend", bs)
+
+	# Dedicated 4-way strafe BlendSpace2D (combat/aiming/bullet-time!)
+	var strafe_bs := AnimationNodeBlendSpace2D.new()
+	strafe_bs.blend_mode = AnimationNodeBlendSpace2D.BLEND_MODE_INTERPOLATED
+	strafe_bs.min_space = Vector2(-1.0, -1.0)
+	strafe_bs.max_space = Vector2(1.0, 1.0)
+	strafe_bs.auto_triangles = true
+	var s_idle := AnimationNodeAnimation.new(); s_idle.animation = idle_clip
+	strafe_bs.add_blend_point(s_idle, Vector2(0.0, 0.0), -1, &"idle")
+	var s_f := AnimationNodeAnimation.new(); s_f.animation = str_f
+	strafe_bs.add_blend_point(s_f, Vector2(0.0, 1.0), -1, &"strafe_front")
+	var s_b := AnimationNodeAnimation.new(); s_b.animation = str_b
+	strafe_bs.add_blend_point(s_b, Vector2(0.0, -1.0), -1, &"strafe_back")
+	var s_l := AnimationNodeAnimation.new(); s_l.animation = str_l
+	strafe_bs.add_blend_point(s_l, Vector2(-1.0, 0.0), -1, &"strafe_left")
+	var s_r := AnimationNodeAnimation.new(); s_r.animation = str_r
+	strafe_bs.add_blend_point(s_r, Vector2(1.0, 0.0), -1, &"strafe_right")
+	blend_tree.add_node(&"strafe_blend", strafe_bs)
 
 	# TPS-Demo State Transition node (walk / strafe / jump_up / jump_down with smooth 0.15s xfade!)
 	var state_tr := AnimationNodeTransition.new()
 	state_tr.input_count = 4
-	state_tr.xfade_time = 0.15
+	state_tr.xfade_time = 0.22 # Smooth buttery crossfade between walk/strafe/jump states
 	state_tr.set_input_name(0, &"walk")
 	state_tr.set_input_name(1, &"strafe")
 	state_tr.set_input_name(2, &"jump_up")
 	state_tr.set_input_name(3, &"jump_down")
 	blend_tree.add_node(&"state", state_tr)
 
-	var walk_anim := AnimationNodeAnimation.new()
-	walk_anim.animation = &"Walk" if has_walk else &"Idle"
-	blend_tree.add_node(&"jump_up_anim", walk_anim)
+	var jump_u_node := AnimationNodeAnimation.new()
+	jump_u_node.animation = jmp_u
+	blend_tree.add_node(&"jump_up_anim", jump_u_node)
 
-	var down_anim := AnimationNodeAnimation.new()
-	down_anim.animation = &"Idle"
-	blend_tree.add_node(&"jump_down_anim", down_anim)
-
-	var strafe_bs: AnimationNodeBlendSpace2D = bs.duplicate(true)
-	blend_tree.add_node(&"strafe_blend", strafe_bs)
+	var jump_d_node := AnimationNodeAnimation.new()
+	jump_d_node.animation = jmp_d
+	blend_tree.add_node(&"jump_down_anim", jump_d_node)
 
 	var ts := AnimationNodeTimeScale.new()
 	blend_tree.add_node(&"TimeScale", ts)
@@ -552,11 +572,11 @@ func _make_leg(side: float, coat_mat: Material, armor_mat: Material) -> Node3D:
 
 func _build_camera_rig() -> void:
 	cam_pivot = Node3D.new()
-	cam_pivot.position = Vector3(0.82, 1.72, 0.0) # Over-the-right-shoulder pivot!
+	cam_pivot.position = Vector3(0.72, 1.72, 0.0) # Clear over-the-weapon right-shoulder pivot!
 	add_child(cam_pivot)
 
 	spring_arm = SpringArm3D.new()
-	spring_arm.spring_length = 3.7
+	spring_arm.spring_length = 1.15 # Close weapon framing, clear of body
 	spring_arm.collision_mask = 1 # World walls/pillars prevent clipping!
 	spring_arm.margin = 0.25
 	cam_pivot.add_child(spring_arm)
@@ -578,7 +598,16 @@ func _make_box(sz: Vector3, pos: Vector3, mat: Material, parent: Node) -> MeshIn
 	return mi
 
 func select_weapon(w: String) -> void:
+	var prev_w := weapon
 	weapon = w
+	if w == "revolver":
+		max_ammo = 6
+		if prev_w != "revolver":
+			ammo = 6
+	else:
+		max_ammo = 24
+		if prev_w == "revolver" and ammo <= 6:
+			ammo = max_ammo
 	var col := Color(0.22, 0.74, 0.97)
 	var sc := Vector3.ONE
 	if w == "mg":
@@ -635,6 +664,12 @@ func select_weapon(w: String) -> void:
 	elif w == "crossbow":
 		col = Color(1.0, 0.25, 0.18)
 		sc = Vector3(1.7, 1.1, 1.8)
+	elif w == "firecrossbow":
+		col = Color(1.0, 0.56, 0.12)
+		sc = Vector3(1.7, 1.1, 1.8)
+	elif w == "revolver":
+		col = Color(0.86, 0.88, 0.92)
+		sc = Vector3(1.25, 1.32, 1.55)
 	elif w == "landshark":
 		col = Color(0.28, 0.78, 1.0)
 		sc = Vector3(1.9, 1.4, 2.2)
@@ -647,7 +682,7 @@ func select_weapon(w: String) -> void:
 	accent_mat.albedo_color = col
 	accent_mat.emission = col
 	var w_is_swords := (w == "dualswords")
-	var w_is_heavy := (w in ["rocket", "mg", "sniper", "nailgun", "shotgun", "harpoon", "gravity", "saw", "emp", "sticky", "railgun", "flamethrower", "crossbow", "landshark"])
+	var w_is_heavy := (w in ["rocket", "mg", "sniper", "nailgun", "shotgun", "harpoon", "gravity", "saw", "emp", "sticky", "railgun", "flamethrower", "crossbow", "firecrossbow", "landshark"])
 	if left_pistol_model != null:
 		left_pistol_model.visible = (not w_is_heavy and not w_is_swords)
 	if right_pistol_model != null:
@@ -783,19 +818,34 @@ func _handle_jump() -> void:
 		main_ref.spawn_shockwave(global_position, Color(0.22, 0.74, 0.97), 2.6)
 
 func _start_jump_roll() -> void:
+	# Normalized directional jump/dive vector (smooth in all 4 directions + diagonals!)
 	roll_dir_x = 0.0
 	roll_dir_z = 0.0
-	if Input.is_key_pressed(KEY_W):
-		roll_dir_x = -1.0 # Forward horizontal dive!
-	elif Input.is_key_pressed(KEY_S):
-		roll_dir_x = 1.0 # Iconic backward dive!
-	if Input.is_key_pressed(KEY_A):
-		roll_dir_z = 1.0 # Side dive left!
-	elif Input.is_key_pressed(KEY_D):
-		roll_dir_z = -1.0 # Side dive right!
+	if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
+		roll_dir_x = -1.0 # Forward dive
+	elif Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
+		roll_dir_x = 1.0 # Backward dive
+	if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
+		roll_dir_z = 1.0 # Left side dive
+	elif Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
+		roll_dir_z = -1.0 # Right side dive
 	if roll_dir_x != 0.0 or roll_dir_z != 0.0:
+		var dv := Vector2(roll_dir_x, roll_dir_z).normalized()
+		roll_dir_x = dv.x
+		roll_dir_z = dv.y
 		roll_timer = roll_duration
 		main_ref.spawn_smoke_puff(global_position + Vector3(0, 0.25, 0), 0.32, Color(0.85, 0.9, 0.88, 0.12))
+
+func trigger_sword_deflect() -> void:
+	sword_deflect_timer = 0.24
+	sword_deflect_side *= -1.0 # Alternate left/right diagonal cross-slashes on rapid deflects!
+	shake = minf(MAX_TRAUMA, shake + 0.08)
+	recoil = maxf(recoil, 0.26)
+	if muzzle_light != null:
+		muzzle_light.light_color = Color(0.28, 1.0, 0.78)
+		muzzle_light.position = Vector3(0.22 * sword_deflect_side, 1.4, -0.95)
+		muzzle_light.light_energy = 4.2
+		muzzle_timer = 0.08
 
 func toggle_infinite_bt() -> void:
 	infinite_bt = not infinite_bt
@@ -1065,7 +1115,7 @@ func _handle_attack() -> void:
 			rb.freeze = false
 			rb.gravity_scale = 1.0
 			rb.linear_velocity = dir * 48.0
-			main_ref.play_sfx("explosion")
+			main_ref.play_sfx("wall_kick") # Kinetic launch thump instead of explosion SFX
 			main_ref.spawn_shockwave(rb.global_position, Color(1.0, 0.72, 0.18), 3.0)
 			main_ref.show_banner("GRAVITY LAUNCH!", Color(1.0, 0.72, 0.18))
 		else:
@@ -1111,19 +1161,45 @@ func _handle_attack() -> void:
 		fire_cooldown = 0.055
 		recoil = 0.08
 		var fsp := Vector3(randf_range(-0.06, 0.06), randf_range(-0.04, 0.04), randf_range(-0.06, 0.06))
-		main_ref.spawn_flame(origin + dir * 0.8, (dir + fsp).normalized() * 24.0)
+		main_ref.spawn_flame(origin + dir * 0.8, (dir + fsp).normalized() * 48.0) # +100% flame speed (24 -> 48)
 	elif weapon == "bow":
 		fire_cooldown = 0.34 if infinite_fire else 0.52
 		recoil = 0.28
 		shake = maxf(shake, 0.05)
 		main_ref.play_sfx("claw")
-		main_ref.spawn_arrow(origin, (aim - origin).normalized() * 78.0 + Vector3(0, 1.2, 0))
+		main_ref.spawn_arrow(origin, (aim - origin).normalized() * 78.0) # 100% precision (zero spread, zero loft offset)
 	elif weapon == "crossbow":
 		fire_cooldown = 0.48 if infinite_fire else 0.78
 		recoil = 0.42
 		shake = maxf(shake, 0.14)
 		main_ref.play_sfx("ricochet")
 		main_ref.spawn_explosive_bolt(origin, (aim - origin).normalized() * 92.0 + Vector3(0, 0.6, 0))
+	elif weapon == "firecrossbow":
+		fire_cooldown = 0.44 if infinite_fire else 0.68
+		recoil = 0.36
+		shake = maxf(shake, 0.11)
+		main_ref.play_sfx("ricochet")
+		main_ref.spawn_fire_bolt(origin, (aim - origin).normalized() * 88.0 + Vector3(0, 0.6, 0))
+	elif weapon == "revolver":
+		if reload_timer > 0.0:
+			return
+		if not infinite_fire and ammo <= 0:
+			_start_reload()
+			return
+		if not infinite_fire:
+			ammo -= 1
+		fire_cooldown = 0.24 if infinite_fire else 0.38
+		recoil = 0.46
+		shake = maxf(shake, 0.20)
+		muzzle_timer = 0.08
+		if muzzle_light != null:
+			muzzle_light.light_energy = 6.2
+		main_ref.play_sfx("pistol")
+		var r_sp := Vector3(randf_range(-0.004, 0.004), randf_range(-0.004, 0.004), randf_range(-0.004, 0.004))
+		main_ref.spawn_bullet(origin, (dir + r_sp).normalized(), true, 95.0, 138.0, 1.8)
+		main_ref.spawn_shell_casing(origin + Vector3(0, 0.1, 0), Vector3(cos(cam_yaw), 0, -sin(cam_yaw)))
+		if not infinite_fire and ammo == 0:
+			_start_reload()
 	elif weapon == "landshark":
 		fire_cooldown = 0.65 if infinite_fire else 1.2
 		recoil = 0.48
@@ -1243,6 +1319,7 @@ func _physics_process(delta: float) -> void:
 			muzzle_flash_mesh.rotation.z += raw_dt * 30.0
 		if muzzle_timer <= 0.0:
 			muzzle_light.light_energy = 0.0
+			muzzle_light.light_color = Color(1.0, 0.92, 0.42) # Reset color after cyan sword parry flash
 			if muzzle_flash_mesh != null:
 				muzzle_flash_mesh.visible = false
 
@@ -1351,10 +1428,28 @@ func _physics_process(delta: float) -> void:
 	# Sniper Scope Zoom (Right Mouse Button while Sniper [7] is equipped!)
 	sniper_scoped = (weapon == "sniper" and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and not main_ref.bullet_cam_active)
 
-	# Dynamic TPS zoom-in (ultra-tight 16 deg FOV when Sniper Scoped!)
+	# Dynamic TPS weapon-side camera with guaranteed body clearance in EVERY direction!
 	var aim_up := maxf(0.0, cam_pitch)
-	var target_len := 0.25 if sniper_scoped else maxf(1.75, (2.5 if want_bt else 3.7) - aim_up * 1.45)
-	spring_arm.spring_length = lerpf(spring_arm.spring_length, target_len, 0.26 if sniper_scoped else 0.16)
+	var dive_clear := 0.0
+	var target_cam_x := 0.72
+	var target_cam_y_boost := 0.0
+	if roll_timer > 0.0:
+		if roll_dir_z < 0.0:
+			# Diving right: shift camera clearly outside right shoulder & lift slightly
+			target_cam_x = 1.28
+			target_cam_y_boost = 0.24
+			dive_clear = 0.80
+		elif roll_dir_x > 0.0:
+			# Diving backward: lift & pull back so torso/head never eats lens
+			target_cam_x = 0.88
+			target_cam_y_boost = 0.30
+			dive_clear = 0.70
+		else:
+			target_cam_x = 0.85
+			dive_clear = 0.40
+	var target_len := 0.25 if sniper_scoped else maxf(1.0, (0.85 if want_bt else 1.15) - aim_up * 0.35 + dive_clear)
+	spring_arm.spring_length = lerpf(spring_arm.spring_length, target_len, 0.26 if sniper_scoped else 0.20)
+	cam_pivot.position.x = lerpf(cam_pivot.position.x, target_cam_x, minf(1.0, raw_dt * 14.0))
 	var dive_fov_kick := 8.0 if (shootdodge_timer > 0.0 or roll_timer > 0.0) else 0.0
 	camera.fov = lerpf(camera.fov, 16.0 if sniper_scoped else (76.0 if zip_active else (44.0 if weapon == "sniper" else ((52.0 if want_bt else 68.0) + dive_fov_kick))), 0.26 if sniper_scoped else 0.18)
 
@@ -1374,13 +1469,13 @@ func _physics_process(delta: float) -> void:
 	if slide_timer > 0.0:
 		cam_pivot.position.y = lerpf(cam_pivot.position.y, 0.92, 0.28)
 	elif is_on_floor() and move_spd > 1.8:
-		cam_pivot.position.y = 1.72 + sin(anim_time * 13.0) * 0.055
+		cam_pivot.position.y = 1.72 + target_cam_y_boost + sin(anim_time * 13.0) * 0.055
 		footstep_timer -= player_dt
 		if footstep_timer <= 0.0:
 			footstep_timer = 0.34 if move_spd > 7.5 else 0.46
 			main_ref.play_sfx("footstep")
 	else:
-		cam_pivot.position.y = 1.72 + sin(anim_time * 2.2) * 0.015
+		cam_pivot.position.y = 1.72 + target_cam_y_boost + sin(anim_time * 2.2) * 0.015
 
 	if wall_running:
 		wall_dust_timer -= player_dt
@@ -1428,13 +1523,13 @@ func _physics_process(delta: float) -> void:
 		global_position = Vector3(0.0, 0.4, 42.0 if (main_ref != null and main_ref.current_level == "warehouse") else 44.0)
 		velocity = Vector3.ZERO
 
-	# AnimationTree State Machine (walk/strafe/jump_up/jump_down) + BlendSpace2D + BT TimeScale!
+	# AnimationTree State Machine (smooth xfade=0.22s, zero bone-fighting, zero TimeScale jumps!)
 	var mspd := Vector2(velocity.x, velocity.z).length()
 	if anim_tree != null and anim_tree.active:
 		var target_state := "walk"
 		if is_airborne:
 			target_state = "jump_up" if velocity.y > 0.0 else "jump_down"
-		elif bt_active or sniper_scoped or Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+		elif bt_active or sniper_scoped:
 			target_state = "strafe"
 		if target_state != current_anim_state:
 			current_anim_state = target_state
@@ -1444,22 +1539,13 @@ func _physics_process(delta: float) -> void:
 		var move_norm := Vector2(local_vel_anim.x, -local_vel_anim.z) / maxf(1.0, 8.2)
 		if move_norm.length() > 1.0:
 			move_norm = move_norm.normalized()
-		current_blend_pos = current_blend_pos.lerp(move_norm, minf(1.0, raw_dt * 10.0))
+		current_blend_pos = current_blend_pos.lerp(move_norm, minf(1.0, raw_dt * 9.0))
 		anim_tree.set("parameters/movement_blend/blend_position", current_blend_pos)
 		anim_tree.set("parameters/strafe_blend/blend_position", current_blend_pos)
 		var ts_comp: float = (1.0 / maxf(Engine.time_scale, 0.2)) * 0.85
-		var speed_factor: float = clampf(mspd / 6.2, 0.72, 1.85) if mspd > 0.85 else 1.0
-		anim_tree.set("parameters/TimeScale/scale", ts_comp * speed_factor)
-
-		# TPS-Demo upper-body aim pitch tracking (Spine2 & Head follow camera pitch!)
-		if player_skel != null and is_instance_valid(player_skel) and roll_timer <= 0.0:
-			var aim_p := clampf(cam_pitch, -0.58, 0.58)
-			var sp_idx := player_skel.find_bone("mixamorig_Spine2")
-			if sp_idx >= 0:
-				player_skel.set_bone_pose_rotation(sp_idx, player_skel.get_bone_pose_rotation(sp_idx) * Quaternion.from_euler(Vector3(-aim_p * 0.45, 0.0, 0.0)))
-			var hd_idx := player_skel.find_bone("mixamorig_Head")
-			if hd_idx >= 0:
-				player_skel.set_bone_pose_rotation(hd_idx, player_skel.get_bone_pose_rotation(hd_idx) * Quaternion.from_euler(Vector3(-aim_p * 0.35, 0.0, 0.0)))
+		var speed_factor: float = lerpf(1.0, clampf(mspd / 6.2, 0.78, 1.65), clampf(mspd / 2.5, 0.0, 1.0))
+		current_anim_ts = lerpf(current_anim_ts, ts_comp * speed_factor, minf(1.0, raw_dt * 8.0))
+		anim_tree.set("parameters/TimeScale/scale", current_anim_ts)
 	elif anim_player != null:
 		var run_name := "Run" if anim_player.has_animation("Run") else "run"
 		var idle_name := "Idle" if anim_player.has_animation("Idle") else "idle"
@@ -1469,32 +1555,52 @@ func _physics_process(delta: float) -> void:
 			current_anim = target_anim
 	if roll_timer > 0.0:
 		roll_timer = maxf(0.0, roll_timer - player_dt)
-		# Smooth Max-Payne-style horizontal directional dive (ease in -> hold outstretched mid-air -> smooth recovery!)
-		var u := 1.0 - (roll_timer / roll_duration)
-		var env := sin(clampf(u, 0.0, 1.0) * PI)
-		env = pow(env, 0.62) # Crisp fast launch, longer outstretched mid-air hang
-		var target_x := deg_to_rad(-68.0 if roll_dir_x < 0.0 else (62.0 if roll_dir_x > 0.0 else 0.0)) * env
-		var target_z := deg_to_rad(62.0 * roll_dir_z) * env
-		rig_root.position.y = lerpf(rig_root.position.y, 0.42 * env, 0.24)
-		rig_root.rotation.x = lerpf(rig_root.rotation.x, target_x, 0.26)
-		rig_root.rotation.z = lerpf(rig_root.rotation.z, target_z, 0.26)
-		# Keep head tilted slightly upward so the player reads as aiming smoothly through the dive
-		if player_skel != null and is_instance_valid(player_skel):
-			var hidx := player_skel.find_bone("mixamorig_Head")
-			if hidx >= 0:
-				player_skel.set_bone_pose_rotation(hidx, Quaternion.from_euler(Vector3(-target_x * 0.45, 0.0, -target_z * 0.35)))
+		# Overhauled smooth 8-direction Max Payne dive around hip center-of-mass (zero floor clipping, zero gimbal twist!)
+		var u := clampf(1.0 - (roll_timer / maxf(0.01, roll_duration)), 0.0, 1.0)
+		var env := pow(sin(u * PI), 0.72) # Crisp launch, smooth hang, graceful recovery
+		var dive_len := Vector2(roll_dir_x, roll_dir_z).length()
+		var nx := (roll_dir_x / dive_len) if dive_len > 0.01 else 0.0
+		var nz := (roll_dir_z / dive_len) if dive_len > 0.01 else 0.0
+		var pitch_deg := (-52.0 if nx < 0.0 else 48.0) * absf(nx)
+		var roll_deg := 48.0 * nz
+		var target_q := Quaternion.from_euler(Vector3(deg_to_rad(pitch_deg) * env, 0.0, deg_to_rad(roll_deg) * env))
+		# Use quaternion directly so rig_root.scale (squash & stretch) is NEVER wiped or snapped!
+		rig_root.quaternion = rig_root.quaternion.slerp(target_q, minf(1.0, raw_dt * 12.0))
+		# Keep center of mass lifted during horizontal tilt so legs/head never clip the floor
+		rig_root.position.y = lerpf(rig_root.position.y, 0.62 * env, minf(1.0, raw_dt * 12.0))
+		if roll_timer <= 0.0 and is_on_floor():
+			squash_y = minf(squash_y, 0.86)
 	else:
-		# Momentum-driven lean/tilt into turns & strafes (no stiff upright sliding!)
+		# Momentum-driven lean/tilt into turns & strafes (uses quaternion so scale stays intact!)
 		var lvel := global_transform.basis.inverse() * Vector3(velocity.x, 0.0, velocity.z)
 		var lean_z := clampf(-lvel.x * 0.02, -0.18, 0.18)
 		var lean_x := clampf(lvel.z * 0.015, -0.16, 0.16)
-		rig_root.position.y = lerpf(rig_root.position.y, 0.0, 0.22)
-		rig_root.rotation.z = lerpf(rig_root.rotation.z, lean_z, 0.18)
-		var base_rx := deg_to_rad(-66) if shootdodge_timer > 0.0 else (deg_to_rad(-42) if slide_timer > 0.0 else (deg_to_rad(-12) if wall_running else lean_x))
-		rig_root.rotation.x = lerpf(rig_root.rotation.x, base_rx, 0.18)
-	if left_hand_attach != null and right_hand_attach != null:
+		var base_rx := deg_to_rad(-52.0) if shootdodge_timer > 0.0 else (deg_to_rad(-36.0) if slide_timer > 0.0 else (deg_to_rad(-12.0) if wall_running else lean_x))
+		var target_q := Quaternion.from_euler(Vector3(base_rx, 0.0, lean_z))
+		rig_root.quaternion = rig_root.quaternion.slerp(target_q, minf(1.0, raw_dt * 11.0))
+		rig_root.position.y = lerpf(rig_root.position.y, 0.0, minf(1.0, raw_dt * 12.0))
+	if sword_deflect_timer > 0.0:
+		sword_deflect_timer = maxf(0.0, sword_deflect_timer - raw_dt)
+		var su := clampf(1.0 - (sword_deflect_timer / 0.24), 0.0, 1.0)
+		var s_arc := sin(su * PI)
+		var swing_dir := sword_deflect_side
+		var slash_pos := Vector3(swing_dir * 0.28 * s_arc, 0.16 * s_arc, -0.22 * s_arc)
+		var slash_rot := Vector3(deg_to_rad(-65.0) * s_arc, deg_to_rad(swing_dir * 52.0) * s_arc, deg_to_rad(swing_dir * 85.0) * s_arc)
+		if swing_dir > 0.0:
+			right_weapon.position = weapon_base_offset + slash_pos
+			right_weapon.rotation = slash_rot
+			left_weapon.position = weapon_base_offset
+			left_weapon.rotation = left_weapon.rotation.lerp(Vector3.ZERO, minf(1.0, raw_dt * 18.0))
+		else:
+			left_weapon.position = weapon_base_offset + slash_pos
+			left_weapon.rotation = slash_rot
+			right_weapon.position = weapon_base_offset
+			right_weapon.rotation = right_weapon.rotation.lerp(Vector3.ZERO, minf(1.0, raw_dt * 18.0))
+	elif left_hand_attach != null and right_hand_attach != null:
 		left_weapon.position = weapon_base_offset + Vector3(0.0, recoil * 0.04, 0.0)
 		right_weapon.position = weapon_base_offset + Vector3(0.0, recoil * 0.04, 0.0)
+		left_weapon.rotation = left_weapon.rotation.lerp(Vector3.ZERO, minf(1.0, raw_dt * 18.0))
+		right_weapon.rotation = right_weapon.rotation.lerp(Vector3.ZERO, minf(1.0, raw_dt * 18.0))
 	else:
 		left_weapon.position.y = 1.08 + sin(anim_time * 4.0) * 0.02 + recoil * 0.08
 		right_weapon.position.y = 1.08 + sin(anim_time * 4.0) * 0.02 + recoil * 0.08

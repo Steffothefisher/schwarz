@@ -773,6 +773,20 @@ func _build_schwarz_lobby() -> void:
 	_add_static_box(Vector3(-34.75, 7.2, -6), Vector3(0.3, 1.1, 102), rail_mat)
 	_add_static_box(Vector3(34.75, 7.2, -6), Vector3(0.3, 1.1, 102), rail_mat)
 
+	# Upper-floor mezzanine lights (+50% more lobby lights illuminating both balconies cleanly!)
+	for bz in [-38.0, -14.0, 10.0, 34.0]:
+		for bx in [-36.4, 36.4]:
+			var b_sp := SpotLight3D.new()
+			b_sp.position = Vector3(bx, 14.2, bz)
+			b_sp.rotation_degrees = Vector3(-90, 0, 0)
+			b_sp.light_color = Color(0.75, 0.95, 0.80)
+			b_sp.light_energy = 10.5
+			b_sp.spot_range = 18.0
+			b_sp.spot_angle = 52.0
+			b_sp.shadow_enabled = false
+			level_root.add_child(b_sp)
+			_add_static_box(Vector3(bx, 14.5, bz), Vector3(0.45, 0.16, 4.2), neon_mat, false)
+
 	# Interactive Grand Center Elevator Doors (split horizontally on approach!)
 	var elev_door := InteractiveDoor.new()
 	level_root.add_child(elev_door)
@@ -1050,21 +1064,21 @@ func spawn_grenade(origin: Vector3, vel: Vector3) -> void:
 func spawn_knife(origin: Vector3, vel: Vector3) -> void:
 	var p := Projectile.new()
 	add_child(p)
-	p.setup("knife", origin, vel, true, 62.0, self)
+	p.setup("knife", origin, vel, true, 93.0, self) # 150% knife damage (62 -> 93)
 
 func spawn_boomerang(origin: Vector3, vel: Vector3) -> void:
 	var p := Projectile.new()
 	add_child(p)
-	p.setup("boomerang", origin, vel, true, 54.0, self)
+	p.setup("boomerang", origin, vel, true, 135.0, self) # +150% boomerang damage (54 -> 135)
 
 func spawn_molotov(origin: Vector3, vel: Vector3) -> void:
 	var p := Projectile.new()
 	add_child(p)
 	p.setup("molotov", origin, vel, true, 0.0, self)
 
-func spawn_nail(origin: Vector3, vel: Vector3) -> void:
+func spawn_nail(origin: Vector3, vel: Vector3, pierce_walls: bool = true) -> void:
 	var p := Projectile.new()
-	p.pierce_walls = true
+	p.pierce_walls = pierce_walls
 	add_child(p)
 	p.setup("nail", origin, vel, true, 68.0, self)
 
@@ -1158,6 +1172,11 @@ func spawn_explosive_bolt(origin: Vector3, vel: Vector3) -> void:
 	add_child(p)
 	p.setup("explosive_bolt", origin, vel, true, 230.0, self)
 
+func spawn_fire_bolt(origin: Vector3, vel: Vector3) -> void:
+	var p := Projectile.new()
+	add_child(p)
+	p.setup("fire_bolt", origin, vel, true, 95.0, self)
+
 func _spawn_beam(from_p: Vector3, to_p: Vector3, col: Color, radius: float = 0.08, life: float = 0.18) -> void:
 	var d := from_p.distance_to(to_p)
 	if d < 0.05:
@@ -1184,7 +1203,7 @@ func fire_railgun_beam(origin: Vector3, dir: Vector3) -> void:
 	var end_p := origin + dir * 150.0
 	_spawn_beam(origin, end_p, Color(0.28, 1.0, 0.72, 0.95), 0.14, 0.32)
 	spawn_shockwave(origin + dir * 1.5, Color(0.28, 1.0, 0.72), 3.0)
-	play_sfx("explosion")
+	play_sfx("rifle") # Crisp rail crack instead of explosion SFX
 	# Pierce EVERY enemy along the line!
 	for e in enemies:
 		if is_instance_valid(e) and not e.dying:
@@ -1261,7 +1280,7 @@ func fire_gravity_gun(origin: Vector3, dir: Vector3) -> void:
 				e.take_damage(36.0, false, e.global_position + Vector3(0, 1.2, 0), dir)
 				launched += 1
 	spawn_shockwave(origin + dir * 2.2, Color(0.98, 0.65, 0.18), 4.2)
-	play_sfx("explosion")
+	play_sfx("wall_kick") # Kinetic thump instead of explosion SFX
 	show_banner("GRAVITY BLAST ×%d!" % maxi(1, launched), Color(0.98, 0.65, 0.18))
 
 func start_sniper_bullet_cam(start_pos: Vector3, head_pos: Vector3, dir: Vector3, enemy: Enemy) -> void:
@@ -2113,7 +2132,7 @@ func _process(delta: float) -> void:
 					sn.position = Vector3(tgt.global_position.x, 0.0, tgt.global_position.z)
 					spawn_physics_debris(sn.position + Vector3(0, 0.3, 0), Vector3.UP, 10, true)
 					spawn_shockwave(sn.position + Vector3(0, 0.25, 0), Color(0.32, 0.85, 1.0), 4.5)
-					play_sfx("explosion")
+					play_sfx("claw") # Snappy shark breach bite instead of explosion SFX
 					tgt.take_damage(999.0, false, tgt.global_position + Vector3(0, 1.0, 0), Vector3.UP)
 					show_banner("LANDHAI — VERSCHLUCKT!!", Color(0.28, 0.92, 1.0))
 					continue
