@@ -1006,10 +1006,22 @@ func _unhandled_input(event: InputEvent) -> void:
 				DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
 			save_settings()
 
+const MAX_ENEMIES: int = 60
+
 func spawn_wave(w: int) -> void:
-	var count := 4 + w * 2
-	var red_robot_count: int = int(w / 5) # +1 TPS-Demo Red Robot at Wave 5, 10, 15, 20, ...
-	if red_robot_count > 0:
+	var raw_count := 4 + w * 2
+	var raw_robots: int = int(w / 5) # +1 TPS-Demo Red Robot at Wave 5, 10, 15, 20, ...
+	var raw_drones: int = int((w - 15) / 5) if w >= 20 else 0 # Elite LVL-3 Drones from Wave 20+!
+	var drone_count: int = mini(raw_drones, MAX_ENEMIES)
+	var red_robot_count: int = mini(raw_robots, maxi(0, MAX_ENEMIES - drone_count))
+	var count: int = mini(raw_count, maxi(0, MAX_ENEMIES - red_robot_count - drone_count))
+	var overflow: int = maxi(0, (raw_count + raw_robots + raw_drones) - MAX_ENEMIES)
+	var lvl2_count: int = mini(overflow, count)
+	if drone_count > 0:
+		show_banner("WELLE %d — %d× LVL-3 DROHNE, %d× ROBOT!" % [w, drone_count, red_robot_count], Color(0.85, 0.28, 1.0))
+	elif lvl2_count > 0:
+		show_banner("WELLE %d — %d GEGNER (%d× LVL 2, %d× ROBOT)!" % [w, count + red_robot_count, lvl2_count, red_robot_count], Color(1.0, 0.72, 0.16))
+	elif red_robot_count > 0:
 		show_banner("WELLE %d — +%d RED ROBOT!" % [w, red_robot_count], Color(1.0, 0.28, 0.22))
 	else:
 		show_banner("WELLE %d — FEINDKONTAKT" % w, Color(0.22, 0.74, 0.97))
@@ -1020,6 +1032,8 @@ func spawn_wave(w: int) -> void:
 		var e := Enemy.new()
 		add_child(e)
 		e.setup(etype, w, self, player)
+		if i < lvl2_count:
+			e.promote_to_level2()
 		var on_balcony := (current_level == "lobby" and w >= 2 and i % 4 == 2)
 		var lane_x := (-36.4 if i % 2 == 0 else 36.4) if on_balcony else (-10.0 if i % 2 == 0 else 10.0)
 		var sz := -30.0 + float(i % 6) * 10.5
@@ -1033,10 +1047,23 @@ func spawn_wave(w: int) -> void:
 		var rr := Enemy.new()
 		add_child(rr)
 		rr.setup("red_robot", w, self, player)
+		if overflow > count + ri:
+			rr.promote_to_level2()
 		var rx := -12.0 + float(ri % 5) * 6.0
 		var rz := -26.0 - float(int(ri / 5)) * 7.0
 		rr.global_position = Vector3(rx, 0.1, rz)
 		enemies.append(rr)
+
+	# Spawn Elite Level-3 Drones from Wave 20+ (1 at 20, 2 at 25, 3 at 30, ...)
+	for di in drone_count:
+		var dr := Enemy.new()
+		add_child(dr)
+		dr.setup("drone", w, self, player)
+		dr.promote_to_level3()
+		var dx := -16.0 + float(di % 5) * 8.0
+		var dz := -22.0 - float(int(di / 5)) * 8.0
+		dr.global_position = Vector3(dx, 7.5 + float(di % 3) * 1.6, dz)
+		enemies.append(dr)
 
 func set_gravity_scale(v: float) -> void:
 	gravity_scale = v
@@ -1878,7 +1905,7 @@ func on_enemy_killed(e: Enemy, is_headshot: bool) -> void:
 	combo += 1
 	combo_timer = 4.5
 	var mult := 3 if combo >= 10 else (2 if combo >= 5 else 1)
-	var base_pts := 350 if e.enemy_type == "red_robot" else (200 if e.enemy_type == "heavy" else 100)
+	var base_pts := 450 if e.enemy_type == "drone" else (350 if e.enemy_type == "red_robot" else (200 if e.enemy_type == "heavy" else 100))
 	score += (base_pts + (75 if is_headshot else 0)) * mult
 	player.bullet_time = minf(player.max_bullet_time, player.bullet_time + 18.0)
 	player.biomass = minf(100.0, player.biomass + 12.0)

@@ -80,7 +80,7 @@ func setup(p_type: String, p_wave: int, p_main: Node, p_player: CharacterBody3D)
 	collision_mask = 1 | 4 # Collides with Schwarz Lobby walls/columns & other enemies!
 
 	if enemy_type == "red_robot":
-		max_hp = 260.0 + p_wave * 22.0
+		max_hp = 130.0 + p_wave * 11.0 # 50% Red Robot HP (260+22w -> 130+11w)
 	elif enemy_type == "heavy":
 		max_hp = 145.0 + p_wave * 15.0
 	elif enemy_type == "drone":
@@ -432,6 +432,32 @@ func is_headshot_pos(hit_pos: Vector3) -> bool:
 	var head_rad: float = 0.32 if enemy_type == "heavy" else 0.27
 	var head_center: Vector3 = head_node.global_position + Vector3(0, 0.08, 0)
 	return hit_pos.distance_to(head_center) < head_rad
+
+func promote_to_level2() -> void:
+	# Veteran Level-2 enemy (replaces overflow beyond MAX_ENEMIES = 60!)
+	max_hp *= 1.5
+	hp = max_hp
+	if rig_root != null:
+		rig_root.scale *= 1.08
+	if body_mat != null:
+		body_mat.emission_enabled = true
+		body_mat.emission = Color(1.0, 0.72, 0.16) * 0.45
+		body_mat.emission_energy_multiplier = maxf(body_mat.emission_energy_multiplier, 0.95)
+	for em in enemy_mats:
+		em.emission_enabled = true
+		em.emission = Color(1.0, 0.68, 0.14) * 0.35
+		em.emission_energy_multiplier = maxf(em.emission_energy_multiplier, 0.85)
+
+func promote_to_level3() -> void:
+	# Elite Level-3 drone enemy (spawns from Wave 20+!)
+	max_hp *= 2.0
+	hp = max_hp
+	if rig_root != null:
+		rig_root.scale *= 1.15
+	if body_mat != null:
+		body_mat.emission_enabled = true
+		body_mat.emission = Color(0.85, 0.22, 1.0) * 0.65
+		body_mat.emission_energy_multiplier = maxf(body_mat.emission_energy_multiplier, 1.4)
 
 func take_damage(amount: float, is_headshot: bool = false, hit_pos: Vector3 = Vector3.ZERO, hit_dir: Vector3 = Vector3.ZERO) -> void:
 	if dying:
