@@ -5,6 +5,8 @@ class_name Enemy
 ## collision, line-of-sight raycast, enemy separation, walk animation & 2.5x headshots.
 
 var enemy_type: String = "trooper" # "trooper", "heavy", "super_heavy", "drone"
+var floor_tier: int = 1 # 1..10 vertical scaling tier (Spiral Tower Onion-Layer spec)
+var dmg_mult: float = 1.0
 var hp: float = 80.0
 var max_hp: float = 80.0
 var fire_timer: float = 1.2
@@ -33,7 +35,10 @@ var turn_lag: float = 0.0
 var prev_yaw: float = 0.0
 var telegraph_target: Vector3 = Vector3.ZERO
 var laser_mesh: Node3D = null # Holds red '!' Label3D telegraph above head
+var callout_lbl: Label3D = null # Tactical radio/shout callout above enemy head
+var callout_timer: float = 0.0
 var radio_cooldown: float = 0.0
+var vertical_callout_cd: float = 3.0
 var danger_pos: Vector3 = Vector3.INF
 var state_timer: float = 0.0
 var cover_pillar: Node3D = null
@@ -152,6 +157,9 @@ func setup(p_type: String, p_wave: int, p_main: Node, p_player: CharacterBody3D)
 	alert_lbl.visible = false
 	add_child(alert_lbl)
 	laser_mesh = alert_lbl
+
+	# Callout SFX only (floating text labels disabled per user request)
+	callout_lbl = null
 
 	# Subtle amber-red muzzle glint tell right before firing!
 	muzzle_tell = OmniLight3D.new()
@@ -491,6 +499,45 @@ func promote_to_level3() -> void:
 		body_mat.emission = Color(0.85, 0.22, 1.0) * 0.65
 		body_mat.emission_energy_multiplier = maxf(body_mat.emission_energy_multiplier, 1.4)
 
+func apply_floor_tier(tier: int) -> void:
+	floor_tier = clampi(tier, 1, 10)
+	if floor_tier <= 2:
+		max_hp *= 1.0
+		dmg_mult = 1.0
+		fire_timer *= 1.25
+	elif floor_tier == 3:
+		max_hp *= 1.3
+		dmg_mult = 1.2
+		fire_timer *= 1.08
+	elif floor_tier <= 5:
+		max_hp *= 1.6
+		dmg_mult = 1.5
+		fire_timer *= 0.95
+	elif floor_tier <= 7:
+		max_hp *= 2.0
+		dmg_mult = 1.8
+		fire_timer *= 0.84
+	elif floor_tier <= 9:
+		max_hp *= 2.5
+		dmg_mult = 2.2
+		fire_timer *= 0.74
+		if body_mat != null:
+			body_mat.emission_enabled = true
+			body_mat.emission = Color(1.0, 0.16, 0.18) * 0.55
+			body_mat.emission_energy_multiplier = maxf(body_mat.emission_energy_multiplier, 1.15)
+	else:
+		# Etage 10 / Dach Boss!
+		max_hp *= 4.0
+		dmg_mult = 2.5
+		fire_timer *= 0.68
+		if rig_root != null:
+			rig_root.scale *= 1.22
+		if body_mat != null:
+			body_mat.emission_enabled = true
+			body_mat.emission = Color(1.0, 0.28, 0.08) * 0.85
+			body_mat.emission_energy_multiplier = maxf(body_mat.emission_energy_multiplier, 1.6)
+	hp = max_hp
+
 func take_damage(amount: float, is_headshot: bool = false, hit_pos: Vector3 = Vector3.ZERO, hit_dir: Vector3 = Vector3.ZERO) -> void:
 	if dying:
 		return
@@ -555,8 +602,9 @@ func take_damage(amount: float, is_headshot: bool = false, hit_pos: Vector3 = Ve
 					["left_leg", "mixamorig_LeftUpLeg", Vector3(0.20, 0.48, 0.20), "LINKES OBERBEIN AB!", 0.58],
 					["right_leg", "mixamorig_RightUpLeg", Vector3(0.20, 0.48, 0.20), "RECHTES OBERBEIN AB!", 0.58],
 				]
-				var best_c: Array = []
-				var best_d := 1e9
+				# Sort intact bones by distance to hit_pos!
+				var scored: Array = []
+				var force_any := (hp <= 0.0) # Guaranteed dismemberment on EVERY kill (no strict cutoff!)
 				for c in candidates:
 					if severed_limbs.has(c[0]):
 						continue
@@ -565,12 +613,24 @@ func take_damage(amount: float, is_headshot: bool = false, hit_pos: Vector3 = Ve
 						continue
 					var bworld: Vector3 = dskel.to_global(dskel.get_bone_global_pose(bi).origin)
 					var dist: float = hit_pos.distance_to(bworld)
-					if dist < float(c[4]) and dist < best_d:
-						best_d = dist
-						best_c = c
-				if not best_c.is_empty():
-					_sever_limb(best_c[0], best_c[1], hit_pos, hit_dir, best_c[2], best_c[3])
-					var lk := String(best_c[0])
+					if force_any or dist < float(c[4]):
+						scored.append([dist, c])
+				scored.sort_custom(func(a, b): return float(a[0]) < float(b[0]))
+				# Multi-dismemberment on heavy hits/explosions — EXCEPT nailgun/knife/shuriken/arrow ("nail"):
+				# nail-like weapons sever strictly ONLY 1 exact hit bone (no bursting into multiple chunks!)
+				var is_nail_like := (last_hit_kind == "nail")
+				var max_severs: int = 1 if is_nail_like else (3 if amount >= 140.0 else (2 if amount >= 80.0 else 1))
+				if is_nail_like:
+					# Nailgun only severs if the nail actually hit close to that bone (< 0.45m)
+					scored = scored.filter(func(entry): return float(entry[0]) < 0.45)
+				var severed_now := 0
+				for entry in scored:
+					if severed_now >= max_severs:
+						break
+					var chosen: Array = entry[1]
+					_sever_limb(chosen[0], chosen[1], hit_pos, hit_dir, chosen[2], chosen[3])
+					severed_now += 1
+					var lk := String(chosen[0])
 					if lk.find("leg") >= 0 or lk.find("shin") >= 0 or lk.find("foot") >= 0 or lk.find("toes") >= 0:
 						is_leg_hit = true
 
@@ -683,13 +743,58 @@ func _sever_limb(limb_key: String, bone_name: String, hit_pos: Vector3, hit_dir:
 		main_ref.spawn_blood_spray(rb.position, true, idir)
 		main_ref.show_banner(label, Color(0.98, 0.28, 0.22))
 
+func sever_post_mortem(hit_pos: Vector3, hit_dir: Vector3, amount: float = 40.0) -> void:
+	# Allows shooting falling/dead ragdolls (Layer 8) to sever remaining arms, legs, or head!
+	if enemy_type == "drone" or rig_root == null or not is_instance_valid(rig_root):
+		return
+	var dskel := _find_skeleton(rig_root)
+	if dskel == null:
+		return
+	var pm_candidates := [
+		["head", "mixamorig_Head", Vector3(0.28, 0.28, 0.28), "KOPF AB!"],
+		["left_hand", "mixamorig_LeftHand", Vector3(0.11, 0.14, 0.08), "LINKE HAND AB!"],
+		["right_hand", "mixamorig_RightHand", Vector3(0.11, 0.14, 0.08), "RECHTE HAND AB!"],
+		["left_forearm", "mixamorig_LeftForeArm", Vector3(0.13, 0.34, 0.13), "LINKER UNTERARM AB!"],
+		["right_forearm", "mixamorig_RightForeArm", Vector3(0.13, 0.34, 0.13), "RECHTER UNTERARM AB!"],
+		["left_arm", "mixamorig_LeftArm", Vector3(0.16, 0.42, 0.16), "LINKER OBERARM AB!"],
+		["right_arm", "mixamorig_RightArm", Vector3(0.16, 0.42, 0.16), "RECHTER OBERARM AB!"],
+		["left_foot", "mixamorig_LeftFoot", Vector3(0.14, 0.12, 0.26), "LINKER FUSS AB!"],
+		["right_foot", "mixamorig_RightFoot", Vector3(0.14, 0.12, 0.26), "RECHTER FUSS AB!"],
+		["left_shin", "mixamorig_LeftLeg", Vector3(0.16, 0.42, 0.16), "LINKES UNTERBEIN AB!"],
+		["right_shin", "mixamorig_RightLeg", Vector3(0.16, 0.42, 0.16), "RECHTES UNTERBEIN AB!"],
+		["left_leg", "mixamorig_LeftUpLeg", Vector3(0.20, 0.48, 0.20), "LINKES OBERBEIN AB!"],
+		["right_leg", "mixamorig_RightUpLeg", Vector3(0.20, 0.48, 0.20), "RECHTES OBERBEIN AB!"],
+	]
+	var best_c: Array = []
+	var best_d := 1e9
+	for c in pm_candidates:
+		if severed_limbs.has(c[0]):
+			continue
+		var bi := dskel.find_bone(c[1])
+		if bi < 0:
+			continue
+		var bworld: Vector3 = dskel.to_global(dskel.get_bone_global_pose(bi).origin)
+		var dist: float = hit_pos.distance_to(bworld)
+		if dist < best_d:
+			best_d = dist
+			best_c = c
+	if not best_c.is_empty():
+		_sever_limb(best_c[0], best_c[1], hit_pos, hit_dir, best_c[2], best_c[3])
+		if amount >= 100.0:
+			# Bonus extra limb on massive post-mortem hit!
+			for c2 in pm_candidates:
+				if not severed_limbs.has(c2[0]):
+					_sever_limb(c2[0], c2[1], hit_pos, hit_dir, c2[2], c2[3])
+					break
+
 func _spawn_ragdoll(hit_pos: Vector3, hit_dir: Vector3 = Vector3.ZERO, is_headshot: bool = false) -> void:
 	if anim_player != null:
 		anim_player.stop()
 	# Transfer enemy mesh into a real physics RigidBody3D driven by the EXACT bullet impact point & direction!
 	var rb := RigidBody3D.new()
-	rb.collision_layer = 8 # Shootable ragdoll layer so bullets push dead bodies!
+	rb.collision_layer = 8 # Shootable ragdoll layer so bullets push & dismember dead bodies!
 	rb.collision_mask = 1 # World floor, columns & walls
+	rb.set_meta("dismember_owner", self)
 	rb.mass = 2.4 if enemy_type == "super_heavy" else (1.8 if enemy_type == "heavy" else 1.2)
 	if main_ref != null and "debris_phys" in main_ref and main_ref.debris_phys != null:
 		rb.physics_material_override = main_ref.debris_phys
@@ -858,6 +963,10 @@ func apply_suppression(_bullet_pos: Vector3) -> void:
 		if main_ref != null and radio_cooldown <= 0.0:
 			radio_cooldown = 3.2
 			main_ref.play_sfx("radio")
+
+func _say_callout(_txt: String, _col: Color, sfx_name: String = "radio") -> void:
+	if main_ref != null and player_ref != null and global_position.distance_to(player_ref.global_position) < 34.0:
+		main_ref.play_sfx(sfx_name)
 
 func _pick_cover_pillar() -> Node3D:
 	if main_ref == null or not ("pillars" in main_ref) or player_ref == null:
@@ -1031,7 +1140,7 @@ func _physics_process(delta: float) -> void:
 		var ov_w := pow(hit_overlay_timer / 0.34, 0.7)
 		rig_root.rotation.x = maxf(rig_root.rotation.x, 0.52 * ov_w)
 		rig_root.rotation.z = lerpf(rig_root.rotation.z, 0.24 * hit_overlay_side * ov_w, 0.45)
-		rig_root.position.y = maxf(0.0, rig_root.position.y) # Keep feet on floor!
+		# Ground offset managed cleanly below (allows negative Y drop during Quaternius crouch clips!)
 		squash_y = minf(squash_y, 1.0 - 0.14 * ov_w)
 		var ov_skel := _find_skeleton(rig_root)
 		if ov_skel != null:
@@ -1114,18 +1223,23 @@ func _physics_process(delta: float) -> void:
 			tgt_rx = 0.0
 			tgt_sy = 1.0
 			tgt_y = 0.0
-		elif ai_state == "suppressed" or schedule == "SCHED_EVADE_DANGER":
+		elif ai_state == "suppressed":
 			# Real Quaternius crouch_idle / crouch_walk clips play cleanly — no double-squash or tilt!
 			tgt_rx = 0.0
 			tgt_sy = 1.0
 			tgt_y = 0.0
+		elif schedule == "SCHED_EVADE_DANGER":
+			# Panicked full sprint away from incoming grenade/sticky!
+			tgt_rx = -0.26
 		elif schedule == "SCHED_FLANK":
 			# Aggressive forward sprint lean!
 			tgt_rx = -0.2
+		var base_sc: float = 1.38 if enemy_type == "super_heavy" else (1.18 if enemy_type == "heavy" else 1.0)
+		if current_anim == "schwarz/crouch_idle" or current_anim == "schwarz/crouch_walk":
+			tgt_y = -0.36 * base_sc # Ground crouching enemies cleanly (no pelvis Y-drop track in Quaternius clip!)
 		rig_root.rotation.x = lerpf(rig_root.rotation.x, tgt_rx, ease_w)
 		rig_root.rotation.z = lerpf(rig_root.rotation.z, tgt_rz, ease_w)
-		rig_root.position.y = maxf(0.0, lerpf(rig_root.position.y, tgt_y, ease_w))
-		var base_sc: float = 1.38 if enemy_type == "super_heavy" else (1.18 if enemy_type == "heavy" else 1.0)
+		rig_root.position.y = lerpf(rig_root.position.y, tgt_y, ease_w)
 		squash_y = lerpf(squash_y, tgt_sy, ease_w)
 		var sc_xz: float = base_sc / sqrt(maxf(0.5, squash_y))
 		rig_root.scale = Vector3(sc_xz, base_sc * squash_y, sc_xz)
@@ -1187,11 +1301,27 @@ func _physics_process(delta: float) -> void:
 
 		cond_hear_danger = false
 		if sq != null:
-			danger_pos = sq.is_danger_near(global_position, 9.5)
+			danger_pos = sq.is_danger_near(global_position, 11.5)
 			cond_hear_danger = (danger_pos != Vector3.INF)
+
+		if callout_timer > 0.0:
+			callout_timer -= delta
+			if callout_timer <= 0.0 and callout_lbl != null:
+				callout_lbl.visible = false
+		vertical_callout_cd = maxf(0.0, vertical_callout_cd - delta)
+		if vertical_callout_cd <= 0.0 and cond_see_enemy and absf(player_ref.global_position.y - global_position.y) > 4.0 and radio_cooldown <= 0.0:
+			vertical_callout_cd = 9.0
+			radio_cooldown = 4.2
+			if player_ref.global_position.y > global_position.y:
+				_say_callout("OBEN AUF DER RAMPE!", Color(0.98, 0.78, 0.28), "callout_flank")
+			else:
+				_say_callout("UNTEN IM ATRIUM!", Color(0.55, 0.90, 1.0), "callout_flank")
 
 		# 2. Pick / Interrupt SCHEDULE based on Conditions + Squad Slots
 		if cond_hear_danger:
+			if schedule != "SCHED_EVADE_DANGER" and radio_cooldown <= 0.0:
+				radio_cooldown = 3.2
+				_say_callout("GRANATE! WEG DA!", Color(1.0, 0.38, 0.16), "callout_danger")
 			schedule = "SCHED_EVADE_DANGER"
 			ai_state = "evade"
 		elif mag_ammo <= 0:
@@ -1201,14 +1331,18 @@ func _physics_process(delta: float) -> void:
 				if sq != null:
 					sq.release_all(my_id)
 				ai_state = "reload"
-				if main_ref != null and player_ref != null and global_position.distance_to(player_ref.global_position) < 22.0:
-					main_ref.play_sfx("reload")
+				if radio_cooldown <= 0.0 and player_ref != null and global_position.distance_to(player_ref.global_position) < 24.0:
+					radio_cooldown = 3.8
+					_say_callout("LADE NACH!", Color(0.85, 0.90, 0.96), "reload")
 		elif cond_heavy_damage:
 			cond_heavy_damage = false
 			cover_pillar = _pick_cover_pillar()
 			schedule = "SCHED_TAKE_COVER"
 			ai_state = "seek_cover"
 			state_timer = randf_range(1.1, 1.8)
+			if radio_cooldown <= 0.0:
+				radio_cooldown = 3.8
+				_say_callout("IN DECKUNG!", Color(1.0, 0.65, 0.25), "radio")
 		else:
 			state_timer -= delta
 			if state_timer <= 0.0:
@@ -1223,7 +1357,7 @@ func _physics_process(delta: float) -> void:
 					ai_state = "flank"
 					if radio_cooldown <= 0.0:
 						radio_cooldown = 4.0
-						main_ref.play_sfx("radio")
+						_say_callout("ICH FLANKIERE!", Color(0.35, 0.96, 0.78), "callout_flank")
 					peek_side = 1.0 if randf() > 0.5 else -1.0
 					state_timer = randf_range(2.2, 3.4)
 				else:
@@ -1262,9 +1396,9 @@ func _physics_process(delta: float) -> void:
 					var away_d := (global_position - danger_pos)
 					away_d.y = 0.0
 					if away_d.length_squared() > 0.01:
-						target_pt = global_position + away_d.normalized() * 10.0
+						target_pt = global_position + away_d.normalized() * 12.0
 				wants_move = true
-				spd *= 1.35
+				spd *= 1.65
 			"SCHED_RELOAD":
 				reload_timer -= delta
 				if cover_pillar != null:

@@ -487,6 +487,8 @@ func _physics_process(delta: float) -> void:
 	elif kind == "balloon_bolt":
 		velocity.y -= 2.2 * gscale * delta
 	elif kind == "explosive_bolt":
+		if main_ref != null and main_ref.squad != null:
+			main_ref.squad.report_danger(global_position)
 		if stuck_target != null:
 			stuck_fuse -= delta
 			if is_instance_valid(stuck_target):
@@ -496,6 +498,8 @@ func _physics_process(delta: float) -> void:
 			return
 		velocity.y -= 1.6 * gscale * delta
 	elif kind == "sticky":
+		if main_ref != null and main_ref.squad != null:
+			main_ref.squad.report_danger(global_position)
 		if stuck_target != null:
 			stuck_fuse -= delta
 			if is_instance_valid(stuck_target):
@@ -523,6 +527,8 @@ func _physics_process(delta: float) -> void:
 				return
 			velocity = velocity.lerp(to_p.normalized() * 51.0, minf(1.0, delta * 7.5))
 	elif kind == "molotov":
+		if main_ref != null and main_ref.squad != null:
+			main_ref.squad.report_danger(global_position)
 		velocity.y -= 11.0 * gscale * delta # +50% precision molotov arc
 		rotate_x(9.0 * delta)
 		rotate_z(5.5 * delta)
@@ -822,6 +828,10 @@ func _physics_process(delta: float) -> void:
 				rbb.freeze = false
 				rbb.apply_impulse(velocity.normalized() * 8.5, (hit_pos - rbb.global_position).limit_length(1.0))
 				main_ref.spawn_blood_spray(hit_pos, false, velocity.normalized())
+				if rbb.has_meta("dismember_owner"):
+					var downer = rbb.get_meta("dismember_owner")
+					if is_instance_valid(downer) and downer.has_method("sever_post_mortem"):
+						downer.sever_post_mortem(hit_pos, velocity.normalized(), damage)
 			else:
 				# Hit Schwarz lobby marble column, light tube, or wall!
 				if collider != null and collider.has_method("take_wall_damage"):

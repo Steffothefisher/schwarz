@@ -31,10 +31,21 @@ var hitmarker_crit: bool = false
 var crosshair_ticks: Array[ColorRect] = []
 var crosshair_dot: ColorRect
 var crosshair_canvas: Control = null
-var crosshair_style: int = 0 # 0=Plus, 1=Dot, 2=Circle, 3=X-Cross, 4=Brackets
+var crosshair_style: int = 1 # Default: 1=Minimal (Red Dot)
 var crosshair_dropdowns: Array[OptionButton] = []
+var weather_dropdowns: Array[OptionButton] = []
+var weather_idx: int = 0
+const WEATHER_IDS := ["auto", "sun", "rain", "fog", "night", "sunrise"]
+const WEATHER_NAMES := [
+	"Zufall (Offene Maps)",
+	"Sonne",
+	"Regen",
+	"Leichter Nebel",
+	"Nacht",
+	"Sonnenaufgang"
+]
 var crosshair_color_now: Color = Color(1, 1, 1, 0.92)
-var crosshair_dot_color_now: Color = Color(0.22, 0.85, 1.0, 0.95)
+var crosshair_dot_color_now: Color = Color(1.0, 0.16, 0.16, 0.96)
 const CROSSHAIR_NAMES := [
 	"Klassisch (Plus + Punkt)",
 	"Minimal (Nur Punkt)",
@@ -617,14 +628,14 @@ func _make_overlay(title: String, desc: String, btn_text: String, cb: Callable, 
 
 	if title == "SCHWARZ":
 		var grid_lbl := Label.new()
-		grid_lbl.text = "LEVEL AUSWÄHLEN (8 MAPS · HOOK [STRG] FÜR ETAGE 1–3)"
+		grid_lbl.text = "LEVEL AUSWÄHLEN (9 MAPS · HOOK [Z] FÜR ETAGE 1–3)"
 		grid_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		grid_lbl.add_theme_font_size_override("font_size", 11)
 		grid_lbl.add_theme_color_override("font_color", Color(0.55, 0.92, 0.75))
 		vb.add_child(grid_lbl)
 
 		var map_grid := GridContainer.new()
-		map_grid.columns = 4
+		map_grid.columns = 3
 		map_grid.add_theme_constant_override("h_separation", 8)
 		map_grid.add_theme_constant_override("v_separation", 8)
 		vb.add_child(map_grid)
@@ -638,6 +649,7 @@ func _make_overlay(title: String, desc: String, btn_text: String, cb: Callable, 
 			["city", "STADT", "3 Ebenen · Neon-Dach"],
 			["cellar", "RIESENKELLER", "3 Ebenen · Gewölbe"],
 			["subway", "U-BAHN", "3 Ebenen · Bahnsteig"],
+			["spiral", "SPIRALTURM", "2,5 Runden · Autos"],
 		]
 		for m in maps:
 			var mid: String = m[0]
@@ -673,6 +685,25 @@ func _make_overlay(title: String, desc: String, btn_text: String, cb: Callable, 
 	ch_opt.item_selected.connect(func(idx: int): set_crosshair_style(idx))
 	ch_row.add_child(ch_opt)
 	crosshair_dropdowns.append(ch_opt)
+
+	# Weather / Time-of-Day Dropdown (only affects open maps: Castle, Forest, City, Spiral!)
+	var wt_row := HBoxContainer.new()
+	wt_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	wt_row.add_theme_constant_override("separation", 10)
+	vb.add_child(wt_row)
+	var wt_lbl := Label.new()
+	wt_lbl.text = "WETTER:"
+	wt_lbl.add_theme_font_size_override("font_size", 12)
+	wt_lbl.add_theme_color_override("font_color", Color(0.75, 0.85, 0.82))
+	wt_row.add_child(wt_lbl)
+	var wt_opt := OptionButton.new()
+	wt_opt.custom_minimum_size = Vector2(220, 32)
+	for wname in WEATHER_NAMES:
+		wt_opt.add_item(wname)
+	wt_opt.selected = weather_idx
+	wt_opt.item_selected.connect(func(idx: int): set_weather_style(idx))
+	wt_row.add_child(wt_opt)
+	weather_dropdowns.append(wt_opt)
 
 	if is_pause:
 		var lbtn := Button.new()
@@ -710,6 +741,16 @@ func set_crosshair_style(idx: int) -> void:
 			dd.selected = crosshair_style
 	if crosshair_canvas != null:
 		crosshair_canvas.queue_redraw()
+
+func set_weather_style(idx: int) -> void:
+	weather_idx = clampi(idx, 0, WEATHER_IDS.size() - 1)
+	for dd in weather_dropdowns:
+		if is_instance_valid(dd) and dd.selected != weather_idx:
+			dd.selected = weather_idx
+	if main_ref != null and main_ref.has_method("set_weather_preference"):
+		main_ref.set_weather_preference(WEATHER_IDS[weather_idx])
+		if main_ref.current_level in ["castle", "forest", "city", "spiral"]:
+			main_ref.show_banner("WETTER: " + WEATHER_NAMES[weather_idx].to_upper(), Color(0.65, 0.88, 1.0))
 
 func _draw_crosshair() -> void:
 	if crosshair_canvas == null:
@@ -830,11 +871,11 @@ func _process(delta: float) -> void:
 			crosshair_dot.color = hc
 	else:
 		crosshair_color_now = Color(1, 1, 1, 0.92)
-		crosshair_dot_color_now = Color(0.22, 0.85, 1.0, 0.95)
+		crosshair_dot_color_now = Color(1.0, 0.16, 0.16, 0.96)
 		for tk in crosshair_ticks:
 			tk.color = Color(1, 1, 1, 0.92)
 		if crosshair_dot != null:
-			crosshair_dot.color = Color(0.22, 0.85, 1.0, 0.95)
+			crosshair_dot.color = Color(1.0, 0.16, 0.16, 0.96)
 
 	if main_ref == null or main_ref.player == null:
 		return

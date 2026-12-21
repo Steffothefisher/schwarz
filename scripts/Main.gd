@@ -11,8 +11,13 @@ const HALL_H := 26.0
 var is_running: bool = false
 var is_paused: bool = false
 var is_game_over: bool = false
-const ALL_LEVELS := ["lobby", "warehouse", "castle", "cave", "forest", "city", "cellar", "subway"]
-var current_level: String = "lobby" # "lobby", "warehouse", "castle", "cave", "forest", "city", "cellar", "subway"
+const ALL_LEVELS := ["lobby", "warehouse", "castle", "cave", "forest", "city", "cellar", "subway", "spiral"]
+const OPEN_MAPS := ["castle", "forest", "city", "spiral"]
+const WEATHER_MODES := ["sun", "rain", "fog", "night", "sunrise"]
+var current_level: String = "lobby" # "lobby", "warehouse", "castle", "cave", "forest", "city", "cellar", "subway", "spiral"
+var selected_weather: String = "auto" # "auto", "sun", "rain", "fog", "night", "sunrise"
+var active_weather: String = "sun"
+var weather_rain_particles: GPUParticles3D = null
 var hook_anchors: Array[Vector3] = []
 const MAP_SCALE_X: float = 0.5 # Compact width (50%)
 const MAP_SCALE_Z: float = 1.0 # Doubled length (2x previous 0.5 -> full 1.0 corridor for enemies!)
@@ -100,6 +105,8 @@ func _ready() -> void:
 	level_root.scale = Vector3(MAP_SCALE_X, 1.0, MAP_SCALE_Z)
 	add_child(level_root)
 	_build_schwarz_lobby()
+	var lb_init: GDScript = load("res://scripts/LevelBuilder.gd")
+	lb_init.call("add_map_details", self, current_level)
 	_scale_hook_anchors()
 	_load_highscore()
 
@@ -543,16 +550,141 @@ func _load_level_geometry(lvl: String) -> void:
 	destructible_lights.clear()
 	hook_anchors.clear()
 	flicker_light = null
+	if level_root != null:
+		level_root.scale = Vector3.ONE if lvl == "spiral" else Vector3(MAP_SCALE_X, 1.0, MAP_SCALE_Z)
 	if lvl == "warehouse":
 		_build_warehouse_level()
 	elif lvl == "castle":
 		_build_castle_level()
-	elif lvl in ["cave", "forest", "city", "cellar", "subway"]:
+	elif lvl in ["cave", "forest", "city", "cellar", "subway", "spiral"]:
 		var lb_script: GDScript = load("res://scripts/LevelBuilder.gd")
 		lb_script.call("build_map", self, lvl)
 	else:
 		_build_schwarz_lobby()
-	_scale_hook_anchors()
+	var lb_det: GDScript = load("res://scripts/LevelBuilder.gd")
+	lb_det.call("add_map_details", self, lvl)
+	if lvl != "spiral":
+		_scale_hook_anchors()
+	apply_weather(selected_weather)
+
+func _ensure_rain_particles() -> GPUParticles3D:
+	if weather_rain_particles != null and is_instance_valid(weather_rain_particles):
+		return weather_rain_particles
+	var rain := GPUParticles3D.new()
+	rain.amount = 650
+	rain.lifetime = 0.85
+	rain.visibility_aabb = AABB(Vector3(-30, -28, -30), Vector3(60, 40, 60))
+	var pmat := ParticleProcessMaterial.new()
+	pmat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	pmat.emission_box_extents = Vector3(26.0, 1.5, 26.0)
+	pmat.direction = Vector3(0.08, -1.0, 0.04)
+	pmat.spread = 3.5
+	pmat.initial_velocity_min = 24.0
+	pmat.initial_velocity_max = 32.0
+	pmat.gravity = Vector3(0.0, -22.0, 0.0)
+	rain.process_material = pmat
+	var streak := BoxMesh.new()
+	streak.size = Vector3(0.025, 0.85, 0.025)
+	var smat := StandardMaterial3D.new()
+	smat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	smat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	smat.albedo_color = Color(0.76, 0.86, 0.96, 0.42)
+	streak.material = smat
+	rain.draw_pass_1 = streak
+	rain.emitting = false
+	rain.visible = false
+	add_child(rain)
+	weather_rain_particles = rain
+	return rain
+
+func set_weather_preference(mode: String) -> void:
+	selected_weather = mode
+	apply_weather(mode)
+
+func apply_weather(mode: String = "") -> void:
+	if mode != "":
+		selected_weather = mode
+	# Always disable rain on closed indoor maps (lobby, warehouse, cave, cellar, subway)
+	if not (current_level in OPEN_MAPS):
+		if weather_rain_particles != null and is_instance_valid(weather_rain_particles):
+			weather_rain_particles.emitting = false
+			weather_rain_particles.visible = false
+		return
+
+	var chosen: String = selected_weather
+	if chosen == "auto" or not (chosen in WEATHER_MODES):
+		chosen = WEATHER_MODES[randi() % WEATHER_MODES.size()]
+	active_weather = chosen
+
+	var rain := _ensure_rain_particles()
+	rain.emitting = (chosen == "rain")
+	rain.visible = (chosen == "rain")
+	if player != null and is_instance_valid(player):
+		rain.global_position = player.global_position + Vector3(0.0, 14.0, 0.0)
+
+	if world_env == null:
+		return
+	world_env.background_mode = Environment.BG_COLOR
+	world_env.volumetric_fog_enabled = false
+
+	match chosen:
+		"sun":
+			world_env.background_color = Color(0.50, 0.70, 0.92)
+			world_env.ambient_light_color = Color(0.86, 0.92, 1.0)
+			world_env.ambient_light_energy = 0.58
+			world_env.fog_enabled = false
+			if sun_light != null:
+				sun_light.light_color = Color(1.0, 0.96, 0.86)
+				sun_light.light_energy = 1.65
+				sun_light.rotation_degrees = Vector3(-42.0, 32.0, 0.0)
+		"rain":
+			world_env.background_color = Color(0.22, 0.28, 0.34)
+			world_env.ambient_light_color = Color(0.56, 0.66, 0.76)
+			world_env.ambient_light_energy = 0.38
+			world_env.fog_enabled = true
+			world_env.fog_light_color = Color(0.30, 0.36, 0.42)
+			world_env.fog_density = 0.011
+			world_env.fog_aerial_perspective = 0.35
+			if sun_light != null:
+				sun_light.light_color = Color(0.72, 0.82, 0.96)
+				sun_light.light_energy = 0.58
+				sun_light.rotation_degrees = Vector3(-55.0, 18.0, 0.0)
+		"fog":
+			world_env.background_color = Color(0.62, 0.68, 0.72)
+			world_env.ambient_light_color = Color(0.78, 0.83, 0.86)
+			world_env.ambient_light_energy = 0.50
+			world_env.fog_enabled = true
+			world_env.fog_light_color = Color(0.68, 0.74, 0.78)
+			world_env.fog_density = 0.018
+			world_env.fog_aerial_perspective = 0.45
+			if sun_light != null:
+				sun_light.light_color = Color(0.94, 0.96, 0.98)
+				sun_light.light_energy = 0.85
+				sun_light.rotation_degrees = Vector3(-36.0, 40.0, 0.0)
+		"night":
+			world_env.background_color = Color(0.03, 0.05, 0.11)
+			world_env.ambient_light_color = Color(0.22, 0.30, 0.48)
+			world_env.ambient_light_energy = 0.22
+			world_env.fog_enabled = true
+			world_env.fog_light_color = Color(0.05, 0.08, 0.16)
+			world_env.fog_density = 0.008
+			world_env.fog_aerial_perspective = 0.25
+			if sun_light != null:
+				sun_light.light_color = Color(0.62, 0.74, 1.0)
+				sun_light.light_energy = 0.42
+				sun_light.rotation_degrees = Vector3(-48.0, -35.0, 0.0)
+		"sunrise":
+			world_env.background_color = Color(0.84, 0.48, 0.32)
+			world_env.ambient_light_color = Color(0.98, 0.68, 0.48)
+			world_env.ambient_light_energy = 0.48
+			world_env.fog_enabled = true
+			world_env.fog_light_color = Color(0.94, 0.60, 0.38)
+			world_env.fog_density = 0.009
+			world_env.fog_aerial_perspective = 0.40
+			if sun_light != null:
+				sun_light.light_color = Color(1.0, 0.68, 0.38)
+				sun_light.light_energy = 1.55
+				sun_light.rotation_degrees = Vector3(-14.0, 52.0, 0.0)
 
 func switch_level(lvl: String) -> void:
 	_load_level_geometry(lvl)
@@ -1105,12 +1237,19 @@ func start_game() -> void:
 	is_paused = false
 	is_running = true
 
-	player.global_position = Vector3(0, 0.2, (42.0 if current_level == "warehouse" else (44.0 if current_level == "castle" else 51.0)) * MAP_SCALE_Z)
+	if current_level == "spiral":
+		player.global_position = Vector3(14.8, 0.9, 2.2)
+		player.cam_yaw = PI
+		player.rotation.y = PI
+		player.spiral_unlocked_floor = 1
+		player.select_weapon("melee_fists")
+	else:
+		player.global_position = Vector3(0, 0.2, (42.0 if current_level == "warehouse" else (44.0 if current_level == "castle" else 51.0)) * MAP_SCALE_Z)
+		player.cam_yaw = 0.0
+		player.rotation.y = 0.0
 	player.velocity = Vector3.ZERO
-	player.cam_yaw = 0.0
 	player.cam_pitch = -0.1
 	player.cam_roll = 0.0
-	player.rotation.y = 0.0
 	player.shootdodge_timer = 0.0
 	player.wall_running = false
 	player.wall_kick_lock = 0.0
@@ -1235,7 +1374,17 @@ func spawn_wave(w: int) -> void:
 		var sz := -30.0 + float(i % 6) * 10.5
 		if on_balcony:
 			sz = -48.0 + float(i % 6) * 12.0
-		e.global_position = _ensure_safe_spawn(Vector3(lane_x * MAP_SCALE_X, 6.9 if on_balcony else 0.1, sz * MAP_SCALE_Z))
+		if current_level == "spiral":
+			var su: float = clampf((float(i) + 1.0) / float(maxi(1, count + 2)), 0.06, 0.96)
+			var sang: float = su * 5.0 * TAU
+			var tier: int = clampi(int(su * 10.0) + 1, 1, 10)
+			e.apply_floor_tier(tier)
+			# Every 4th enemy on floors 4+ acts as an exterior balcony outpost guarding the facade/ziplines!
+			var is_outpost: bool = (tier >= 4 and i % 4 == 0)
+			var sr: float = 23.2 if is_outpost else 15.5
+			e.global_position = Vector3(cos(sang) * sr, su * 50.0 + 0.45, sin(sang) * sr)
+		else:
+			e.global_position = _ensure_safe_spawn(Vector3(lane_x * MAP_SCALE_X, 6.9 if on_balcony else 0.1, sz * MAP_SCALE_Z))
 		enemies.append(e)
 
 	# Spawn Super Heavy (220 HP) reinforcements (1 at wave 5, 2 at wave 10, 3 at wave 15, ...)
@@ -1247,7 +1396,13 @@ func spawn_wave(w: int) -> void:
 			sh.promote_to_level2()
 		var rx := -12.0 + float(ri % 5) * 6.0
 		var rz := -26.0 - float(int(ri / 5)) * 7.0
-		sh.global_position = _ensure_safe_spawn(Vector3(rx * MAP_SCALE_X, 0.1, rz * MAP_SCALE_Z))
+		if current_level == "spiral":
+			var rsu: float = clampf(0.35 + float(ri) * 0.15, 0.25, 0.96)
+			var rsang: float = rsu * 5.0 * TAU
+			sh.apply_floor_tier(clampi(int(rsu * 10.0) + 1, 1, 10))
+			sh.global_position = Vector3(cos(rsang) * 15.5, rsu * 50.0 + 0.45, sin(rsang) * 15.5)
+		else:
+			sh.global_position = _ensure_safe_spawn(Vector3(rx * MAP_SCALE_X, 0.1, rz * MAP_SCALE_Z))
 		enemies.append(sh)
 
 	# Spawn Elite Level-3 Drones from Wave 20+ (1 at 20, 2 at 25, 3 at 30, ...)
@@ -1258,8 +1413,23 @@ func spawn_wave(w: int) -> void:
 		dr.promote_to_level3()
 		var dx := -16.0 + float(di % 5) * 8.0
 		var dz := -22.0 - float(int(di / 5)) * 8.0
-		dr.global_position = _ensure_safe_spawn(Vector3(dx * MAP_SCALE_X, 7.5 + float(di % 3) * 1.6, dz * MAP_SCALE_Z))
+		if current_level == "spiral":
+			var dsu: float = clampf(0.4 + float(di) * 0.18, 0.25, 0.96)
+			var dsang: float = dsu * 5.0 * TAU
+			dr.apply_floor_tier(clampi(int(dsu * 10.0) + 1, 1, 10))
+			dr.global_position = Vector3(cos(dsang) * 22.8, dsu * 50.0 + 4.8, sin(dsang) * 22.8)
+		else:
+			dr.global_position = _ensure_safe_spawn(Vector3(dx * MAP_SCALE_X, 7.5 + float(di % 3) * 1.6, dz * MAP_SCALE_Z))
 		enemies.append(dr)
+
+	# Roof Helipad Mini-Boss / Boss (Floor 10) on Spiral Tower!
+	if current_level == "spiral":
+		var boss := Enemy.new()
+		add_child(boss)
+		boss.setup("super_heavy", w, self, player)
+		boss.apply_floor_tier(10)
+		boss.global_position = Vector3(0.0, 50.6, 0.0)
+		enemies.append(boss)
 
 func set_gravity_scale(v: float) -> void:
 	gravity_scale = v
@@ -2479,6 +2649,10 @@ func _process(delta: float) -> void:
 	if not is_running or is_paused or is_game_over:
 		return
 
+	# Keep 3D rain box centered above the player on open rainy maps
+	if weather_rain_particles != null and is_instance_valid(weather_rain_particles) and weather_rain_particles.emitting and player != null:
+		weather_rain_particles.global_position = player.global_position + Vector3(0.0, 14.0, 0.0)
+
 	# Centralized Smooth BulletTimeManager (0.15s smooth blend + Sniper Headshot Bullet-Cam!)
 	var real_dt := delta / maxf(0.01, Engine.time_scale)
 	if bullet_cam_active:
@@ -2579,9 +2753,17 @@ func _process(delta: float) -> void:
 				var next_lvl: String = str(ALL_LEVELS[(cur_idx + 1) % ALL_LEVELS.size()])
 				_load_level_geometry(next_lvl)
 				if player != null:
-					player.global_position = Vector3(0.0, 0.2, (42.0 if current_level == "warehouse" else (44.0 if current_level == "castle" else 51.0)) * MAP_SCALE_Z)
+					if current_level == "spiral":
+						player.global_position = Vector3(14.8, 0.9, 2.2)
+						player.cam_yaw = PI
+						player.rotation.y = PI
+						player.spiral_unlocked_floor = 1
+						player.select_weapon("melee_fists")
+					else:
+						player.global_position = Vector3(0.0, 0.2, (42.0 if current_level == "warehouse" else (44.0 if current_level == "castle" else 51.0)) * MAP_SCALE_Z)
+						player.cam_yaw = 0.0
+						player.rotation.y = 0.0
 					player.velocity = Vector3.ZERO
-					player.cam_yaw = 0.0
 					player.cam_pitch = 0.0
 				flow_phase = 3
 				flow_timer = 0.8

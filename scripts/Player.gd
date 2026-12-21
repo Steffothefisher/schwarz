@@ -59,7 +59,48 @@ const WEAPON_LABELS := {
 	"heavy_axe": "FEUERWEHRAXT (OVERHEAD)",
 	"force_push": "TELEKINESE (FORCE PUSH)"
 }
-var weapon: String = "pistols" # 1..18
+var weapon: String = "pistols" # 1..33
+var spiral_unlocked_floor: int = 1
+const SPIRAL_FLOOR_WEAPONS := {
+	1: ["melee_fists", "dualswords", "heavy_axe", "riot_shield"],
+	2: ["pistols", "silenced_pistol", "revolver", "knife"],
+	3: ["uzi", "mg", "shotgun", "boomerang"],
+	4: ["sniper", "nailgun", "shuriken", "bow"],
+	5: ["molotov", "flamethrower", "saw", "firecrossbow"],
+	6: ["harpoon", "balloon_crossbow", "sticky", "force_push"],
+	7: ["heavy_mg", "crossbow", "rocket"],
+	8: ["emp", "railgun", "gravity"],
+	9: ["landshark", "dog"],
+	10: ["landshark_sticky"],
+}
+
+func get_weapon_floor(w: String) -> int:
+	for f in SPIRAL_FLOOR_WEAPONS.keys():
+		if w in SPIRAL_FLOOR_WEAPONS[f]:
+			return int(f)
+	return 1
+
+func is_weapon_unlocked(w: String) -> bool:
+	if main_ref == null or not ("current_level" in main_ref) or main_ref.current_level != "spiral":
+		return true
+	return get_weapon_floor(w) <= spiral_unlocked_floor
+
+func _update_spiral_unlocks() -> void:
+	if main_ref == null or not ("current_level" in main_ref) or main_ref.current_level != "spiral":
+		return
+	var cur_floor: int = clampi(int((global_position.y + 1.0) / 5.0) + 1, 1, 10)
+	if cur_floor > spiral_unlocked_floor:
+		var new_list: Array = []
+		for f in range(spiral_unlocked_floor + 1, cur_floor + 1):
+			for w in SPIRAL_FLOOR_WEAPONS.get(f, []):
+				new_list.append(WEAPON_LABELS.get(w, w))
+		spiral_unlocked_floor = cur_floor
+		if main_ref.has_method("play_sfx"):
+			main_ref.play_sfx("heal")
+		var msg := "ETAGE %d FREIGESCHALTET: +%d WAFFEN!" % [cur_floor, new_list.size()]
+		if cur_floor == 10:
+			msg = "DACH-ETAGE 10: ALLE 33 WAFFEN + LANDSHARK STICKY!"
+		main_ref.show_banner(msg, Color(0.28, 1.0, 0.72))
 
 var jumps_left: int = 2
 var wall_running: bool = false
@@ -757,6 +798,10 @@ func _make_box(sz: Vector3, pos: Vector3, mat: Material, parent: Node) -> MeshIn
 	return mi
 
 func select_weapon(w: String) -> void:
+	if not is_weapon_unlocked(w):
+		if main_ref != null:
+			main_ref.show_banner("GESPERRT — ERST AB ETAGE %d!" % get_weapon_floor(w), Color(1.0, 0.55, 0.22))
+		return
 	var prev_w := weapon
 	weapon = w
 	if w == "revolver":
@@ -985,8 +1030,11 @@ func _cycle_weapon(step: int) -> void:
 	var idx := WEAPON_ORDER.find(weapon)
 	if idx < 0:
 		idx = 0
-	var next_idx := posmod(idx + step, WEAPON_ORDER.size())
-	select_weapon(WEAPON_ORDER[next_idx])
+	for _i in range(WEAPON_ORDER.size()):
+		idx = posmod(idx + step, WEAPON_ORDER.size())
+		if is_weapon_unlocked(WEAPON_ORDER[idx]):
+			select_weapon(WEAPON_ORDER[idx])
+			return
 
 func _handle_jump() -> void:
 	if zip_active:
@@ -1013,13 +1061,13 @@ func _handle_jump() -> void:
 		return
 	if is_on_floor():
 		cancel_action_anim()
-		velocity.y = 13.5
+		velocity.y = 11.4
 		jumps_left = 1
 		_start_jump_roll()
 		main_ref.play_sfx("jump")
 		return
 	if jumps_left > 0:
-		velocity.y = 12.6
+		velocity.y = 10.6
 		jumps_left -= 1
 		used_ninja_jump = true
 		play_action_anim("wall_kick_flip")
@@ -1806,11 +1854,13 @@ func _physics_process(delta: float) -> void:
 			velocity.x = lerpf(velocity.x, 0.0, minf(1.0, player_dt * 2.2))
 			velocity.z = lerpf(velocity.z, 0.0, minf(1.0, player_dt * 2.2))
 		elif wall_kick_lock <= 0.0:
-			# Snappy inertia: crisp acceleration, strong ground friction & clean air_control!
-			var target_spd := 16.5 if wall_running else 13.0
-			var accel := 72.0
-			var friction := 56.0
-			var air_control := 18.0
+			# Onion-Layer ("Zwiebel-Prinzip") tempo split:
+			# Interior spiral = weighty Duck & Cover (9.2); Exterior facade on spiral = High-Mobility flank (11.4)!
+			var on_spiral_ext: bool = (main_ref != null and "current_level" in main_ref and main_ref.current_level == "spiral" and Vector2(global_position.x, global_position.z).length() > 20.6)
+			var target_spd := (13.6 if on_spiral_ext else 12.2) if wall_running else (11.4 if on_spiral_ext else 9.2)
+			var accel := 54.0 if on_spiral_ext else 46.0
+			var friction := 42.0
+			var air_control := 15.5 if on_spiral_ext else 12.5
 			var target_vel := move_dir * target_spd
 			if is_on_floor() or wall_running:
 				var rate := accel if move_dir.length_squared() > 0.01 else friction
@@ -1828,6 +1878,7 @@ func _physics_process(delta: float) -> void:
 			velocity.y -= grav_val * grav_mult * player_dt
 
 	move_and_slide()
+	_update_spiral_unlocks()
 
 	if is_on_floor():
 		if not was_on_floor:
@@ -1970,6 +2021,10 @@ func _physics_process(delta: float) -> void:
 			current_anim_state = target_state
 			anim_tree.set("parameters/state/transition_request", target_state)
 
+		# Ground the visual rig cleanly during slide/crouch (applied below after roll_timer check!)
+		if roll_timer <= 0.0 and target_state == "slide":
+			cam_pivot.position.y = lerpf(cam_pivot.position.y, 0.96, minf(1.0, raw_dt * 12.0))
+
 		# Feed pure speed ratio along +Y into BlendSpace2D so Walk/Run always face straight forward with zero diagonal twist!
 		var move_blend_y: float = 0.0 if mspd < 0.45 else (0.48 if mspd < 5.2 else 1.0)
 		var move_norm := Vector2(0.0, move_blend_y)
@@ -2014,7 +2069,8 @@ func _physics_process(delta: float) -> void:
 		var base_rx := deg_to_rad(-52.0) if shootdodge_timer > 0.0 else (deg_to_rad(-36.0) if slide_timer > 0.0 else (deg_to_rad(-12.0) if wall_running else lean_x))
 		var target_q := Quaternion.from_euler(Vector3(base_rx, 0.0, lean_z))
 		rig_root.quaternion = rig_root.quaternion.slerp(target_q, minf(1.0, raw_dt * 11.0))
-		rig_root.position.y = lerpf(rig_root.position.y, 0.0, minf(1.0, raw_dt * 12.0))
+		var rest_y: float = -0.68 if current_anim_state == "slide" else (-0.28 if current_anim_state == "crouch" else 0.0)
+		rig_root.position.y = lerpf(rig_root.position.y, rest_y, minf(1.0, raw_dt * 14.0))
 	# Smooth blue 5-sided Riot Shield raise (RMB) & 3m dash (LMB)
 	shield_raised = (weapon == "riot_shield" and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT))
 	if riot_shield_mesh != null:

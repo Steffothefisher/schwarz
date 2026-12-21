@@ -22,6 +22,9 @@ static func build_map(main: Node, lvl: String) -> bool:
 		"subway":
 			_build_subway(main)
 			return true
+		"spiral":
+			_build_spiral(main)
+			return true
 	return false
 
 static func _make_mat(col: Color, rough: float = 0.78, metal: float = 0.05, tex_src: StandardMaterial3D = null, uv_s: float = 0.25) -> StandardMaterial3D:
@@ -437,3 +440,658 @@ static func _build_subway(main: Node) -> void:
 		_add_hook_anchor(main, Vector3(20, 8.2, az), Color(0.98, 0.82, 0.16))
 		_add_hook_anchor(main, Vector3(-12, 14.6, az), Color(0.28, 0.96, 1.0))
 		_add_hook_anchor(main, Vector3(12, 14.6, az), Color(0.28, 0.96, 1.0))
+
+static func _add_parked_car(main: Node, pos: Vector3, yaw_rad: float, body_col: Color) -> void:
+	var car := Node3D.new()
+	car.position = pos
+	car.rotation.y = yaw_rad
+	main.level_root.add_child(car)
+
+	var body_mat := _make_mat(body_col, 0.28, 0.62)
+	var glass_mat := _make_mat(Color(0.10, 0.16, 0.22), 0.10, 0.40)
+	var wheel_mat := _make_mat(Color(0.08, 0.08, 0.09), 0.88, 0.05)
+	var head_mat := StandardMaterial3D.new()
+	head_mat.albedo_color = Color(1.0, 0.96, 0.82)
+	head_mat.emission_enabled = true
+	head_mat.emission = Color(1.0, 0.92, 0.72)
+	head_mat.emission_energy_multiplier = 2.0
+	var tail_mat := StandardMaterial3D.new()
+	tail_mat.albedo_color = Color(1.0, 0.16, 0.12)
+	tail_mat.emission_enabled = true
+	tail_mat.emission = Color(1.0, 0.16, 0.12)
+	tail_mat.emission_energy_multiplier = 1.8
+
+	# Lower chassis + collider
+	var ch_mesh := BoxMesh.new()
+	ch_mesh.size = Vector3(2.05, 0.68, 4.45)
+	var ch_mi := MeshInstance3D.new()
+	ch_mi.mesh = ch_mesh
+	ch_mi.position = Vector3(0.0, 0.64, 0.0)
+	ch_mi.material_override = body_mat
+	car.add_child(ch_mi)
+
+	var sb := StaticBody3D.new()
+	sb.collision_layer = 1
+	sb.collision_mask = 0
+	var cs := CollisionShape3D.new()
+	var bs := BoxShape3D.new()
+	bs.size = Vector3(2.08, 1.42, 4.48)
+	cs.shape = bs
+	cs.position = Vector3(0.0, 0.78, 0.0)
+	sb.add_child(cs)
+	car.add_child(sb)
+
+	# Upper cabin
+	var cab_mesh := BoxMesh.new()
+	cab_mesh.size = Vector3(1.82, 0.60, 2.35)
+	var cab_mi := MeshInstance3D.new()
+	cab_mi.mesh = cab_mesh
+	cab_mi.position = Vector3(0.0, 1.24, -0.15)
+	cab_mi.material_override = glass_mat
+	car.add_child(cab_mi)
+
+	# Roof cap matching car body
+	var roof_mesh := BoxMesh.new()
+	roof_mesh.size = Vector3(1.76, 0.10, 2.18)
+	var roof_mi := MeshInstance3D.new()
+	roof_mi.mesh = roof_mesh
+	roof_mi.position = Vector3(0.0, 1.56, -0.15)
+	roof_mi.material_override = body_mat
+	car.add_child(roof_mi)
+
+	# 4 Wheels
+	var w_cyl := CylinderMesh.new()
+	w_cyl.top_radius = 0.34
+	w_cyl.bottom_radius = 0.34
+	w_cyl.height = 0.28
+	w_cyl.radial_segments = 10
+	for wx in [-0.98, 0.98]:
+		for wz in [-1.35, 1.35]:
+			var wmi := MeshInstance3D.new()
+			wmi.mesh = w_cyl
+			wmi.position = Vector3(wx, 0.34, wz)
+			wmi.rotation_degrees = Vector3(0.0, 0.0, 90.0)
+			wmi.material_override = wheel_mat
+			car.add_child(wmi)
+
+	# Headlights & taillights
+	var l_box := BoxMesh.new()
+	l_box.size = Vector3(0.42, 0.18, 0.08)
+	for lx in [-0.66, 0.66]:
+		var hl := MeshInstance3D.new()
+		hl.mesh = l_box
+		hl.position = Vector3(lx, 0.72, -2.24)
+		hl.material_override = head_mat
+		car.add_child(hl)
+		var tl := MeshInstance3D.new()
+		tl.mesh = l_box
+		tl.position = Vector3(lx, 0.72, 2.24)
+		tl.material_override = tail_mat
+		car.add_child(tl)
+
+static func _build_spiral(main: Node) -> void:
+	# SPIRALTURM: Fight from ground floor (y=0) UP a 2.5-turn ascending spiral parking ramp (y=20m)!
+	var conc_src: StandardMaterial3D = main.concrete_mat_pbr if "concrete_mat_pbr" in main else null
+	var ramp_mat := _make_mat(Color(0.30, 0.32, 0.34), 0.78, 0.04, conc_src, 0.18)
+	var core_mat := _make_mat(Color(0.18, 0.20, 0.22), 0.72, 0.12, conc_src, 0.20)
+	var wall_mat := _make_mat(Color(0.42, 0.44, 0.45), 0.80, 0.05, conc_src, 0.22)
+	var hazard_mat := _make_mat(Color(0.95, 0.72, 0.10), 0.52, 0.10)
+	var drum_mat := _make_mat(Color(0.76, 0.18, 0.12), 0.55, 0.35)
+	var crate_mat := _make_mat(Color(0.46, 0.34, 0.20), 0.86, 0.02)
+
+	# Massive central cylindrical tower core (r = 8.5m, h = 60m for 10-floor 50m tower)
+	_add_cyl_col(main, Vector3(0.0, 29.0, 0.0), 8.5, 60.0, core_mat)
+	# Wide ground floor base slab (60x60m reference footprint)
+	main._add_static_box(Vector3(0.0, -0.5, 0.0), Vector3(64.0, 1.0, 64.0), ramp_mat)
+
+	var total_turns: float = 5.0
+	var total_angle: float = total_turns * TAU
+	var total_height: float = 50.0 # 10 floors x 5.0m rise (10.0m clearance per full turn, ~9.5% real garage slope!)
+	var ramp_r: float = 15.5
+	var ramp_w: float = 11.0
+	var segs: int = 200
+
+	# Build a 100% seamless continuous poured-concrete spiral parking garage ramp (zero stairs, zero seams!)
+	var r_in: float = 8.4 # Slightly overlaps central core (r=8.5) so zero gap
+	var r_out: float = ramp_r + ramp_w * 0.5
+	var thick: float = 0.8
+	var st_deck := SurfaceTool.new()
+	st_deck.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var st_par := SurfaceTool.new()
+	st_par.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	var par_in: float = r_out - 0.55
+	var par_out: float = r_out + 0.05
+	var par_h: float = 1.45
+
+	for i in range(segs):
+		var u0: float = float(i) / float(segs)
+		var u1: float = float(i + 1) / float(segs)
+		var a0: float = u0 * total_angle
+		var a1: float = u1 * total_angle
+		var y0: float = u0 * total_height
+		var y1: float = u1 * total_height
+
+		# Deck corners (top & bottom)
+		var t_in0 := Vector3(cos(a0) * r_in, y0, sin(a0) * r_in)
+		var t_out0 := Vector3(cos(a0) * r_out, y0, sin(a0) * r_out)
+		var t_in1 := Vector3(cos(a1) * r_in, y1, sin(a1) * r_in)
+		var t_out1 := Vector3(cos(a1) * r_out, y1, sin(a1) * r_out)
+
+		var b_in0 := t_in0 - Vector3(0.0, thick, 0.0)
+		var b_out0 := t_out0 - Vector3(0.0, thick, 0.0)
+		var b_in1 := t_in1 - Vector3(0.0, thick, 0.0)
+		var b_out1 := t_out1 - Vector3(0.0, thick, 0.0)
+
+		# Smooth top road surface (winding upward normal)
+		_add_quad(st_deck, t_in0, t_out0, t_out1, t_in1, Vector2(0, u0 * 18.0), Vector2(1, u1 * 18.0))
+		# Underside ceiling
+		_add_quad(st_deck, b_out0, b_in0, b_in1, b_out1, Vector2(0, u0 * 18.0), Vector2(1, u1 * 18.0))
+		# Outer slab thickness edge
+		_add_quad(st_deck, b_out0, b_out1, t_out1, t_out0, Vector2(0, u0 * 18.0), Vector2(1, u1 * 18.0))
+
+		# Continuous outer concrete safety parapet wall
+		var p_bi0 := Vector3(cos(a0) * par_in, y0, sin(a0) * par_in)
+		var p_bo0 := Vector3(cos(a0) * par_out, y0, sin(a0) * par_out)
+		var p_bi1 := Vector3(cos(a1) * par_in, y1, sin(a1) * par_in)
+		var p_bo1 := Vector3(cos(a1) * par_out, y1, sin(a1) * par_out)
+		var p_ti0 := p_bi0 + Vector3(0.0, par_h, 0.0)
+		var p_to0 := p_bo0 + Vector3(0.0, par_h, 0.0)
+		var p_ti1 := p_bi1 + Vector3(0.0, par_h, 0.0)
+		var p_to1 := p_bo1 + Vector3(0.0, par_h, 0.0)
+
+		_add_quad(st_par, p_bi0, p_ti0, p_ti1, p_bi1, Vector2(0, u0 * 18.0), Vector2(1, u1 * 18.0)) # inner face
+		_add_quad(st_par, p_bo1, p_to1, p_to0, p_bo0, Vector2(0, u0 * 18.0), Vector2(1, u1 * 18.0)) # outer face
+		_add_quad(st_par, p_ti0, p_to0, p_to1, p_ti1, Vector2(0, u0 * 18.0), Vector2(1, u1 * 18.0)) # top cap
+
+	st_deck.generate_normals()
+	var deck_arr_mesh := st_deck.commit()
+	var deck_mi := MeshInstance3D.new()
+	deck_mi.mesh = deck_arr_mesh
+	deck_mi.material_override = ramp_mat
+	main.level_root.add_child(deck_mi)
+	var deck_sb := StaticBody3D.new()
+	deck_sb.collision_layer = 1
+	deck_sb.collision_mask = 0
+	var deck_cs := CollisionShape3D.new()
+	deck_cs.shape = deck_arr_mesh.create_trimesh_shape()
+	deck_sb.add_child(deck_cs)
+	main.level_root.add_child(deck_sb)
+
+	st_par.generate_normals()
+	var par_arr_mesh := st_par.commit()
+	var par_mi := MeshInstance3D.new()
+	par_mi.mesh = par_arr_mesh
+	par_mi.material_override = wall_mat
+	main.level_root.add_child(par_mi)
+	var par_sb := StaticBody3D.new()
+	par_sb.collision_layer = 1
+	par_sb.collision_mask = 0
+	var par_cs := CollisionShape3D.new()
+	par_cs.shape = par_arr_mesh.create_trimesh_shape()
+	par_sb.add_child(par_cs)
+	main.level_root.add_child(par_sb)
+
+	var car_colors := [
+		Color(0.78, 0.14, 0.16),
+		Color(0.16, 0.34, 0.68),
+		Color(0.86, 0.86, 0.88),
+		Color(0.94, 0.74, 0.12),
+		Color(0.28, 0.32, 0.34),
+		Color(0.18, 0.44, 0.28),
+	]
+
+	var slope_rad: float = atan2(total_height / float(100), ramp_r * (total_angle / 100.0))
+	for i in range(100):
+		var u: float = (float(i) + 0.5) / 100.0
+		var ang: float = u * total_angle
+		var y: float = u * total_height
+		var px: float = cos(ang) * ramp_r
+		var pz: float = sin(ang) * ramp_r
+		var yaw: float = -ang
+
+		# Yellow parking garage hazard stripes flush along outer parapet
+		if i % 3 == 0:
+			var stripe_mesh := BoxMesh.new()
+			stripe_mesh.size = Vector3(0.62, 0.20, 1.8)
+			var st_mi := _add_mesh(main, stripe_mesh, Vector3(cos(ang) * (r_out - 0.26), y + 1.15, sin(ang) * (r_out - 0.26)), Vector3(-rad_to_deg(slope_rad), rad_to_deg(yaw), 0.0), hazard_mat)
+			st_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+		# Every ~9m (every 2 steps): parked cars, jersey barriers, crates, drums & lighting!
+		if i >= 2 and i % 2 == 0:
+			var side_sign: float = -1.0 if ((i / 2) % 2 == 0) else 1.0
+			var radial_off: float = side_sign * 3.05
+			var ox: float = cos(ang) * (ramp_r + radial_off)
+			var oz: float = sin(ang) * (ramp_r + radial_off)
+			var kind_idx: int = (i / 2) % 3
+			if kind_idx == 0:
+				# Parked 3D car obstacle!
+				var c_col: Color = car_colors[(i / 2) % car_colors.size()]
+				_add_parked_car(main, Vector3(ox, y, oz), yaw + (0.14 if side_sign > 0.0 else -0.14), c_col)
+			elif kind_idx == 1:
+				# Concrete jersey barrier + hazard bollard
+				var b_mesh := BoxMesh.new()
+				b_mesh.size = Vector3(3.4, 1.15, 0.85)
+				var b_mi := _add_mesh(main, b_mesh, Vector3(ox, y + 0.58, oz), Vector3(0.0, rad_to_deg(yaw), 0.0), wall_mat)
+				var bsb := StaticBody3D.new()
+				bsb.collision_layer = 1
+				bsb.collision_mask = 0
+				bsb.position = b_mi.position
+				bsb.rotation = b_mi.rotation
+				var bcs := CollisionShape3D.new()
+				var bbs := BoxShape3D.new()
+				bbs.size = Vector3(3.4, 1.15, 0.85)
+				bcs.shape = bbs
+				bsb.add_child(bcs)
+				main.level_root.add_child(bsb)
+			else:
+				# Oil drum + wooden crate cluster
+				var drum_cyl := CylinderMesh.new()
+				drum_cyl.top_radius = 0.42
+				drum_cyl.bottom_radius = 0.42
+				drum_cyl.height = 1.18
+				_add_mesh(main, drum_cyl, Vector3(ox, y + 0.59, oz), Vector3.ZERO, drum_mat)
+				var cr_box := BoxMesh.new()
+				cr_box.size = Vector3(1.25, 1.1, 1.25)
+				var cr_pos := Vector3(ox - sin(ang) * 1.35, y + 0.55, oz + cos(ang) * 1.35)
+				var c_mi := _add_mesh(main, cr_box, cr_pos, Vector3(0.0, rad_to_deg(yaw) + 18.0, 0.0), crate_mat)
+				var csb := StaticBody3D.new()
+				csb.collision_layer = 1
+				csb.collision_mask = 0
+				csb.position = c_mi.position
+				csb.rotation = c_mi.rotation
+				var ccs := CollisionShape3D.new()
+				var cbs := BoxShape3D.new()
+				cbs.size = Vector3(1.25, 1.1, 1.25)
+				ccs.shape = cbs
+				csb.add_child(ccs)
+				main.level_root.add_child(csb)
+
+		# Overhead warm garage lights + inner atrium & outer facade zipline anchors
+		if i % 6 == 0:
+			_add_light(main, Vector3(px, y + 4.8, pz), Color(0.95, 0.88, 0.72), 3.6, 22.0)
+			_add_hook_anchor(main, Vector3(cos(ang) * 11.0, y + 2.8, sin(ang) * 11.0), Color(0.98, 0.82, 0.16))
+
+	# --- ONION-LAYER EXTERIOR FACADE: 10 Floors, Scaffolding Balconies, Red Emergency Entries & Ziplines ---
+	var exit_red := StandardMaterial3D.new()
+	exit_red.albedo_color = Color(0.95, 0.14, 0.16)
+	exit_red.emission_enabled = true
+	exit_red.emission = Color(0.95, 0.14, 0.16)
+	exit_red.emission_energy_multiplier = 2.8
+	var balc_mat := _make_mat(Color(0.24, 0.26, 0.28), 0.76, 0.35)
+
+	for fl in range(10):
+		var floor_num: int = fl + 1
+		var fu: float = (float(fl) + 0.5) / 10.0
+		var fang: float = fu * total_angle
+		var fy: float = fu * total_height
+		var fyaw: float = -fang
+
+		# Exterior Scaffolding Balcony projecting out past parapet (High-Mobility flanking zone!)
+		var br: float = 22.8
+		var bx: float = cos(fang) * br
+		var bz: float = sin(fang) * br
+		var balc := Node3D.new()
+		balc.position = Vector3(bx, fy, bz)
+		balc.rotation = Vector3(0.0, fyaw, 0.0)
+		main.level_root.add_child(balc)
+
+		var deck_b := BoxMesh.new(); deck_b.size = Vector3(4.6, 0.45, 7.6)
+		var db_mi := MeshInstance3D.new(); db_mi.mesh = deck_b; db_mi.position = Vector3(0, -0.22, 0); db_mi.material_override = balc_mat; balc.add_child(db_mi)
+		var db_sb := StaticBody3D.new(); db_sb.collision_layer = 1; db_sb.collision_mask = 0
+		var db_cs := CollisionShape3D.new(); var db_bs := BoxShape3D.new(); db_bs.size = Vector3(4.6, 0.45, 7.6); db_cs.shape = db_bs; db_cs.position = Vector3(0, -0.22, 0)
+		db_sb.add_child(db_cs); balc.add_child(db_sb)
+
+		# Clear Visual Affordance: Red Emergency Exit Frame leading from Balcony onto Ramp!
+		var post_m := BoxMesh.new(); post_m.size = Vector3(0.32, 3.2, 0.32)
+		var lint_m := BoxMesh.new(); lint_m.size = Vector3(0.36, 0.36, 3.2)
+		for sz in [-1.45, 1.45]:
+			var pmi := MeshInstance3D.new(); pmi.mesh = post_m; pmi.position = Vector3(-2.1, 1.6, sz); pmi.material_override = exit_red; balc.add_child(pmi)
+		var lmi := MeshInstance3D.new(); lmi.mesh = lint_m; lmi.position = Vector3(-2.1, 3.15, 0.0); lmi.material_override = exit_red; balc.add_child(lmi)
+
+		# Exterior high-mobility Zipline Hook Anchor on EVERY floor balcony!
+		_add_hook_anchor(main, Vector3(cos(fang) * 24.4, fy + 3.2, sin(fang) * 24.4), Color(0.24, 0.98, 0.72))
+
+		# Glowing Floor Number Sign (01..10) visible from both exterior & ramp
+		var fl_lbl := Label3D.new()
+		fl_lbl.text = "ETAGE %02d" % floor_num
+		fl_lbl.font_size = 72
+		fl_lbl.pixel_size = 0.014
+		fl_lbl.modulate = Color(1.0, 0.25, 0.22) if floor_num >= 8 else (Color(1.0, 0.78, 0.20) if floor_num >= 4 else Color(0.28, 1.0, 0.72))
+		fl_lbl.outline_modulate = Color(0.0, 0.0, 0.0, 0.92)
+		fl_lbl.outline_size = 14
+		fl_lbl.billboard = BaseMaterial3D.BILLBOARD_FIXED_Y
+		fl_lbl.position = Vector3(0.0, 4.1, 0.0)
+		balc.add_child(fl_lbl)
+
+	# --- 4 CORNER STAIRWELL SHAFTS (NW, NO, SO, SW) with red emergency lighting ---
+	var shaft_mat := _make_mat(Color(0.20, 0.22, 0.24), 0.78, 0.14, conc_src, 0.20)
+	var sw_box := BoxMesh.new(); sw_box.size = Vector3(4.8, 52.0, 4.8)
+	var red_strip := BoxMesh.new(); red_strip.size = Vector3(5.05, 0.28, 5.05)
+	for sx in [-25.5, 25.5]:
+		for sz in [-25.5, 25.5]:
+			var smi := _add_mesh(main, sw_box, Vector3(sx, 26.0, sz), Vector3.ZERO, shaft_mat)
+			smi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			var ssb := StaticBody3D.new(); ssb.collision_layer = 1; ssb.collision_mask = 0
+			ssb.position = Vector3(sx, 26.0, sz)
+			var scs := CollisionShape3D.new(); var sbs := BoxShape3D.new(); sbs.size = Vector3(4.8, 52.0, 4.8); scs.shape = sbs
+			ssb.add_child(scs); main.level_root.add_child(ssb)
+			# Red emergency bands every 10m (marking stairwell entries!)
+			for ry in [5.0, 15.0, 25.0, 35.0, 45.0]:
+				_add_mesh(main, red_strip, Vector3(sx, ry, sz), Vector3.ZERO, exit_red)
+
+	# --- ROOF HELIPAD BOSS ARENA (y = 50.0 m) ---
+	var heli_mat := _make_mat(Color(0.16, 0.18, 0.20), 0.72, 0.18, conc_src, 0.20)
+	var white_paint := _make_mat(Color(0.92, 0.92, 0.90), 0.65, 0.05)
+	main._add_static_box(Vector3(0.0, 49.6, 0.0), Vector3(24.0, 0.8, 24.0), heli_mat)
+	# Painted white "H" Helipad marking
+	_add_mesh(main, BoxMesh.new(), Vector3(-3.0, 50.02, 0.0), Vector3.ZERO, white_paint).scale = Vector3(1.1, 0.06, 9.0)
+	_add_mesh(main, BoxMesh.new(), Vector3(3.0, 50.02, 0.0), Vector3.ZERO, white_paint).scale = Vector3(1.1, 0.06, 9.0)
+	_add_mesh(main, BoxMesh.new(), Vector3(0.0, 50.02, 0.0), Vector3.ZERO, white_paint).scale = Vector3(6.2, 0.06, 1.1)
+	_add_hook_anchor(main, Vector3(12.0, 51.8, 0.0), Color(0.28, 1.0, 0.72))
+	_add_hook_anchor(main, Vector3(-12.0, 51.8, 0.0), Color(0.28, 1.0, 0.72))
+	_add_hook_anchor(main, Vector3(0.0, 51.8, 12.0), Color(0.28, 1.0, 0.72))
+	_add_hook_anchor(main, Vector3(0.0, 51.8, -12.0), Color(0.28, 1.0, 0.72))
+
+static func _add_quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3, uv0: Vector2, uv1: Vector2) -> void:
+	st.set_uv(Vector2(uv0.x, uv0.y)); st.add_vertex(a)
+	st.set_uv(Vector2(uv1.x, uv0.y)); st.add_vertex(b)
+	st.set_uv(Vector2(uv1.x, uv1.y)); st.add_vertex(c)
+	st.set_uv(Vector2(uv0.x, uv0.y)); st.add_vertex(a)
+	st.set_uv(Vector2(uv1.x, uv1.y)); st.add_vertex(c)
+	st.set_uv(Vector2(uv0.x, uv1.y)); st.add_vertex(d)
+
+static func _add_pine_tree(main: Node, pos: Vector3, s: float = 1.0, trunk_mat: Material = null, leaf_mat: Material = null) -> void:
+	var t_mat: Material = trunk_mat if trunk_mat != null else _make_mat(Color(0.32, 0.21, 0.13), 0.94, 0.0)
+	var l_mat: Material = leaf_mat if leaf_mat != null else _make_mat(Color(0.11, 0.30, 0.14), 0.84, 0.0)
+	var trunk := CylinderMesh.new()
+	trunk.top_radius = 0.28 * s
+	trunk.bottom_radius = 0.42 * s
+	trunk.height = 3.2 * s
+	trunk.radial_segments = 8
+	_add_mesh(main, trunk, pos + Vector3(0.0, 1.6 * s, 0.0), Vector3.ZERO, t_mat)
+	# 3 layered alpine pine cone tiers
+	for ti in range(3):
+		var cone := CylinderMesh.new()
+		cone.top_radius = 0.08 * s
+		cone.bottom_radius = (2.3 - float(ti) * 0.55) * s
+		cone.height = (3.4 - float(ti) * 0.45) * s
+		cone.radial_segments = 8
+		_add_mesh(main, cone, pos + Vector3(0.0, (3.8 + float(ti) * 2.05) * s, 0.0), Vector3.ZERO, l_mat)
+
+static func _add_brazier(main: Node, pos: Vector3) -> void:
+	var iron := _make_mat(Color(0.16, 0.16, 0.18), 0.55, 0.75)
+	var ember := StandardMaterial3D.new()
+	ember.albedo_color = Color(1.0, 0.45, 0.08)
+	ember.emission_enabled = true
+	ember.emission = Color(1.0, 0.45, 0.08)
+	ember.emission_energy_multiplier = 3.2
+	var stand := CylinderMesh.new()
+	stand.top_radius = 0.45
+	stand.bottom_radius = 0.30
+	stand.height = 1.15
+	stand.radial_segments = 8
+	_add_mesh(main, stand, pos + Vector3(0.0, 0.58, 0.0), Vector3.ZERO, iron)
+	var coal := SphereMesh.new()
+	coal.radius = 0.34
+	coal.height = 0.38
+	_add_mesh(main, coal, pos + Vector3(0.0, 1.22, 0.0), Vector3.ZERO, ember)
+	_add_light(main, pos + Vector3(0.0, 1.85, 0.0), Color(1.0, 0.52, 0.14), 3.4, 16.0)
+
+static func add_map_details(main: Node, lvl: String) -> void:
+	var conc_src: StandardMaterial3D = main.concrete_mat_pbr if "concrete_mat_pbr" in main else null
+	var wood_mat := _make_mat(Color(0.42, 0.28, 0.16), 0.88, 0.02)
+	var dark_metal := _make_mat(Color(0.18, 0.20, 0.22), 0.45, 0.78)
+	var stone_mat := _make_mat(Color(0.50, 0.52, 0.50), 0.82, 0.04, conc_src, 0.22)
+	var drum_mat := _make_mat(Color(0.76, 0.16, 0.12), 0.52, 0.35)
+	var yellow_mat := _make_mat(Color(0.95, 0.76, 0.10), 0.52, 0.12)
+	var leaf_alpine := _make_mat(Color(0.10, 0.28, 0.15), 0.84, 0.0)
+	var leaf_lush := _make_mat(Color(0.14, 0.38, 0.14), 0.82, 0.0)
+	var trunk_mat := _make_mat(Color(0.30, 0.19, 0.11), 0.94, 0.0)
+
+	match lvl:
+		"castle":
+			# Alpine pine trees framing the courtyard + stone fountain + flickering braziers!
+			for tpos in [
+				Vector3(-24, 0, -28), Vector3(24, 0, -28), Vector3(-26, 0, -10), Vector3(26, 0, -10),
+				Vector3(-22, 0, 12), Vector3(22, 0, 12), Vector3(-28, 0, 28), Vector3(28, 0, 28),
+				Vector3(-16, 0, 36), Vector3(16, 0, 36), Vector3(-18, 0, -34), Vector3(18, 0, -34),
+			]:
+				_add_pine_tree(main, tpos, randf_range(0.95, 1.55), trunk_mat, leaf_alpine)
+			# Courtyard stone fountain
+			var basin := CylinderMesh.new(); basin.top_radius = 4.2; basin.bottom_radius = 4.5; basin.height = 0.85; basin.radial_segments = 12
+			_add_mesh(main, basin, Vector3(0, 0.42, -6), Vector3.ZERO, stone_mat)
+			var water_mat := _make_mat(Color(0.14, 0.48, 0.68), 0.08, 0.18)
+			var water := CylinderMesh.new(); water.top_radius = 3.6; water.bottom_radius = 3.6; water.height = 0.2; water.radial_segments = 12
+			_add_mesh(main, water, Vector3(0, 0.82, -6), Vector3.ZERO, water_mat)
+			var spire := CylinderMesh.new(); spire.top_radius = 0.35; spire.bottom_radius = 0.72; spire.height = 2.8; spire.radial_segments = 10
+			_add_mesh(main, spire, Vector3(0, 1.9, -6), Vector3.ZERO, stone_mat)
+			# Torch braziers lining the main castle approach
+			for bz in [-26.0, -12.0, 8.0, 24.0]:
+				_add_brazier(main, Vector3(-11.0, 0.0, bz))
+				_add_brazier(main, Vector3(11.0, 0.0, bz))
+
+		"forest":
+			# Dense extra pine & bush clusters + fallen mossy logs + warm campfire!
+			for tpos in [
+				Vector3(-18, 0, -40), Vector3(18, 0, -40), Vector3(-28, 0, -24), Vector3(28, 0, -24),
+				Vector3(-14, 0, -18), Vector3(14, 0, -18), Vector3(-24, 0, -2), Vector3(24, 0, -2),
+				Vector3(-16, 0, 14), Vector3(16, 0, 14), Vector3(-26, 0, 26), Vector3(26, 0, 26),
+				Vector3(-10, 0, 36), Vector3(10, 0, 36), Vector3(-30, 0, 10), Vector3(30, 0, 10),
+			]:
+				_add_pine_tree(main, tpos, randf_range(0.9, 1.65), trunk_mat, leaf_lush)
+			# Low fern / bush clusters
+			for bpos in [
+				Vector3(-8, 0, -28), Vector3(9, 0, -22), Vector3(-12, 0, 4), Vector3(11, 0, 12),
+				Vector3(-6, 0, 24), Vector3(8, 0, 30), Vector3(-20, 0, -12), Vector3(19, 0, 2),
+			]:
+				var bush := SphereMesh.new(); bush.radius = randf_range(0.9, 1.45); bush.height = randf_range(1.1, 1.6)
+				_add_mesh(main, bush, bpos + Vector3(0, 0.45, 0), Vector3.ZERO, leaf_lush)
+			# Fallen mossy logs
+			var log_m := CylinderMesh.new(); log_m.top_radius = 0.48; log_m.bottom_radius = 0.54; log_m.height = 6.2; log_m.radial_segments = 8
+			_add_mesh(main, log_m, Vector3(-7.5, 0.45, -8.0), Vector3(0, 24, 90), trunk_mat)
+			_add_mesh(main, log_m, Vector3(8.5, 0.45, 16.0), Vector3(0, -32, 90), trunk_mat)
+			_add_brazier(main, Vector3(0.0, 0.0, 4.0))
+
+		"lobby":
+			# Sleek emerald planters with trimmed shrubs + security turnstile counters
+			var planter_mat := _make_mat(Color(0.14, 0.16, 0.15), 0.35, 0.55)
+			for pz in [-32.0, -12.0, 8.0, 28.0]:
+				for px in [-20.0, 20.0]:
+					var pbox := BoxMesh.new(); pbox.size = Vector3(2.8, 0.9, 1.8)
+					_add_mesh(main, pbox, Vector3(px, 0.45, pz), Vector3.ZERO, planter_mat)
+					var shrub := BoxMesh.new(); shrub.size = Vector3(2.3, 0.75, 1.3)
+					_add_mesh(main, shrub, Vector3(px, 1.15, pz), Vector3.ZERO, leaf_alpine)
+			# Security desk island near lobby entrance
+			var desk := BoxMesh.new(); desk.size = Vector3(7.0, 1.1, 1.8)
+			_add_mesh(main, desk, Vector3(0, 0.55, 36.0), Vector3.ZERO, planter_mat)
+
+		"warehouse":
+			# Cargo pallets, oil drums & yellow hazard safety strips
+			for pz in [-28.0, -12.0, 6.0, 22.0]:
+				for px in [-18.0, 18.0]:
+					var crate := BoxMesh.new(); crate.size = Vector3(2.1, 1.6, 2.1)
+					_add_mesh(main, crate, Vector3(px, 0.8, pz), Vector3(0, randf_range(-12, 12), 0), wood_mat)
+					var drum := CylinderMesh.new(); drum.top_radius = 0.44; drum.bottom_radius = 0.44; drum.height = 1.2
+					_add_mesh(main, drum, Vector3(px + (2.0 if px < 0 else -2.0), 0.6, pz + 0.6), Vector3.ZERO, drum_mat)
+			var stripe := BoxMesh.new(); stripe.size = Vector3(14.0, 0.04, 0.35)
+			_add_mesh(main, stripe, Vector3(0, 0.03, 18.0), Vector3.ZERO, yellow_mat)
+			_add_mesh(main, stripe, Vector3(0, 0.03, -18.0), Vector3.ZERO, yellow_mat)
+
+		"city":
+			# Parked 3D cars + glowing streetlamps along the avenue!
+			_add_parked_car(main, Vector3(-14.0, 0.0, -24.0), 0.12, Color(0.82, 0.16, 0.14))
+			_add_parked_car(main, Vector3(14.0, 0.0, -10.0), PI - 0.10, Color(0.95, 0.76, 0.12))
+			_add_parked_car(main, Vector3(-14.0, 0.0, 14.0), 0.05, Color(0.18, 0.36, 0.68))
+			_add_parked_car(main, Vector3(14.0, 0.0, 26.0), PI + 0.08, Color(0.86, 0.88, 0.90))
+			for lz in [-30.0, -6.0, 18.0]:
+				for lx in [-20.0, 20.0]:
+					var pole := CylinderMesh.new(); pole.top_radius = 0.14; pole.bottom_radius = 0.18; pole.height = 7.5
+					_add_mesh(main, pole, Vector3(lx, 3.75, lz), Vector3.ZERO, dark_metal)
+					_add_light(main, Vector3(lx * 0.88, 7.6, lz), Color(0.75, 0.88, 1.0), 4.0, 22.0)
+
+		"cave":
+			# Glowing crystal clusters & hanging ceiling stalactites
+			var cry_cyan := StandardMaterial3D.new()
+			cry_cyan.albedo_color = Color(0.18, 0.92, 1.0)
+			cry_cyan.emission_enabled = true
+			cry_cyan.emission = Color(0.18, 0.92, 1.0)
+			cry_cyan.emission_energy_multiplier = 2.6
+			var cry_viol := StandardMaterial3D.new()
+			cry_viol.albedo_color = Color(0.78, 0.28, 1.0)
+			cry_viol.emission_enabled = true
+			cry_viol.emission = Color(0.78, 0.28, 1.0)
+			cry_viol.emission_energy_multiplier = 2.4
+			for ci in range(10):
+				var cx: float = (-18.0 if ci % 2 == 0 else 18.0) + randf_range(-4, 4)
+				var cz: float = -36.0 + float(ci) * 8.0
+				var c_mesh := CylinderMesh.new(); c_mesh.top_radius = 0.08; c_mesh.bottom_radius = 0.55; c_mesh.height = randf_range(2.2, 3.8); c_mesh.radial_segments = 6
+				_add_mesh(main, c_mesh, Vector3(cx, 1.2, cz), Vector3(randf_range(-18, 18), 0, randf_range(-18, 18)), cry_cyan if ci % 2 == 0 else cry_viol)
+				var st_mesh := CylinderMesh.new(); st_mesh.top_radius = 0.85; st_mesh.bottom_radius = 0.08; st_mesh.height = randf_range(3.5, 6.0); st_mesh.radial_segments = 6
+				_add_mesh(main, st_mesh, Vector3(cx * 0.7, 17.5, cz), Vector3.ZERO, stone_mat)
+
+		"cellar":
+			# Warm candle lanterns & stacked oak wine barrels
+			for bz in [-30.0, -10.0, 10.0, 30.0]:
+				_add_brazier(main, Vector3(-14.0, 0.0, bz))
+				_add_brazier(main, Vector3(14.0, 0.0, bz))
+				var brl := CylinderMesh.new(); brl.top_radius = 1.05; brl.bottom_radius = 1.05; brl.height = 1.65; brl.radial_segments = 12
+				_add_mesh(main, brl, Vector3(-22.0, 0.82, bz + 3.0), Vector3(0, 0, 90), wood_mat)
+				_add_mesh(main, brl, Vector3(22.0, 0.82, bz - 3.0), Vector3(0, 0, 90), wood_mat)
+
+		"subway":
+			# Platform benches & glowing yellow ticket kiosks
+			var bench := BoxMesh.new(); bench.size = Vector3(1.1, 0.55, 3.6)
+			var kiosk := BoxMesh.new(); kiosk.size = Vector3(1.4, 2.2, 1.8)
+			for bz in [-26.0, -4.0, 18.0]:
+				for sx in [-24.0, 24.0]:
+					_add_mesh(main, bench, Vector3(sx, 6.85, bz), Vector3.ZERO, wood_mat)
+					_add_mesh(main, kiosk, Vector3(sx * 1.12, 7.6, bz + 6.5), Vector3.ZERO, yellow_mat)
+
+		"spiral":
+			# Entrance warning bollards & glowing emerald crown beacon at top of tower!
+			for bx in [-4.5, 4.5]:
+				var bol := CylinderMesh.new(); bol.top_radius = 0.22; bol.bottom_radius = 0.24; bol.height = 1.15
+				_add_mesh(main, bol, Vector3(15.0 + bx, 0.58, 0.0), Vector3.ZERO, yellow_mat)
+			var beacon_mat := StandardMaterial3D.new()
+			beacon_mat.albedo_color = Color(0.28, 1.0, 0.72)
+			beacon_mat.emission_enabled = true
+			beacon_mat.emission = Color(0.28, 1.0, 0.72)
+			beacon_mat.emission_energy_multiplier = 3.5
+			var b_sph := SphereMesh.new(); b_sph.radius = 2.2; b_sph.height = 4.4
+			_add_mesh(main, b_sph, Vector3(0.0, 61.0, 0.0), Vector3.ZERO, beacon_mat)
+			_add_light(main, Vector3(0.0, 61.0, 0.0), Color(0.28, 1.0, 0.72), 6.5, 52.0)
+
+			# --- ENVIRONMENTAL STORYTELLING & FLOOR LANDMARKS ---
+			_add_spiral_storytelling(main, wood_mat, dark_metal, stone_mat, yellow_mat)
+
+static func _spiral_pt(u: float, rad_off: float = 0.0) -> Dictionary:
+	var ang: float = u * 5.0 * TAU
+	var y: float = u * 50.0
+	var r: float = 15.5 + rad_off
+	return {"pos": Vector3(cos(ang) * r, y, sin(ang) * r), "yaw": -ang, "ang": ang}
+
+static func _add_spiral_storytelling(main: Node, wood_mat: Material, dark_metal: Material, stone_mat: Material, yellow_mat: Material) -> void:
+	# ETAGE 1 LANDMARK: Abandoned Moving Van with open tailgate, scattered boxes & blood trail to stairwell!
+	var f1 := _spiral_pt(0.09, 2.2)
+	var van := Node3D.new()
+	van.position = f1["pos"]
+	van.rotation = Vector3(0.0, f1["yaw"] + 0.12, 0.0)
+	main.level_root.add_child(van)
+	var white_mat := _make_mat(Color(0.86, 0.85, 0.82), 0.52, 0.18)
+	var glass_mat := _make_mat(Color(0.10, 0.16, 0.22), 0.10, 0.72)
+	var wheel_mat := _make_mat(Color(0.08, 0.08, 0.09), 0.88, 0.04)
+	# Cargo box
+	var cbox := BoxMesh.new(); cbox.size = Vector3(2.55, 2.65, 5.4)
+	var cmi := MeshInstance3D.new(); cmi.mesh = cbox; cmi.position = Vector3(0, 1.85, 0.4); cmi.material_override = white_mat; van.add_child(cmi)
+	var csb := StaticBody3D.new(); csb.collision_layer = 1; csb.collision_mask = 0
+	var ccs := CollisionShape3D.new(); var cbs := BoxShape3D.new(); cbs.size = Vector3(2.55, 2.65, 5.4); ccs.shape = cbs; ccs.position = Vector3(0, 1.85, 0.4)
+	csb.add_child(ccs); van.add_child(csb)
+	# Cab
+	var cab := BoxMesh.new(); cab.size = Vector3(2.35, 2.0, 2.1)
+	var cab_mi := MeshInstance3D.new(); cab_mi.mesh = cab; cab_mi.position = Vector3(0, 1.45, -3.2); cab_mi.material_override = white_mat; van.add_child(cab_mi)
+	var ws := BoxMesh.new(); ws.size = Vector3(2.1, 0.85, 0.12)
+	var ws_mi := MeshInstance3D.new(); ws_mi.mesh = ws; ws_mi.position = Vector3(0, 1.88, -4.22); ws_mi.material_override = glass_mat; van.add_child(ws_mi)
+	# Open tilted rear loading ramp!
+	var ramp_m := BoxMesh.new(); ramp_m.size = Vector3(2.2, 0.12, 2.6)
+	var ramp_mi := MeshInstance3D.new(); ramp_mi.mesh = ramp_m; ramp_mi.position = Vector3(0, 0.55, 4.15); ramp_mi.rotation_degrees = Vector3(24, 0, 0); ramp_mi.material_override = dark_metal; van.add_child(ramp_mi)
+	# 4 Wheels
+	var w_cyl := CylinderMesh.new(); w_cyl.top_radius = 0.42; w_cyl.bottom_radius = 0.42; w_cyl.height = 0.30; w_cyl.radial_segments = 10
+	for wx in [-1.18, 1.18]:
+		for wz in [-2.8, 1.9]:
+			var wmi := MeshInstance3D.new(); wmi.mesh = w_cyl; wmi.position = Vector3(wx, 0.42, wz); wmi.rotation_degrees = Vector3(0, 0, 90); wmi.material_override = wheel_mat; van.add_child(wmi)
+	# Scattered moving boxes + crimson blood trail leading toward central stairwell core!
+	for bi in range(4):
+		var bx := BoxMesh.new(); bx.size = Vector3(0.95, 0.72, 0.85)
+		var bmi := MeshInstance3D.new(); bmi.mesh = bx; bmi.position = Vector3(-1.8 + float(bi) * 0.9, 0.36, 4.8 + float(bi % 2) * 0.9); bmi.rotation_degrees = Vector3(0, 22.0 * float(bi), 0); bmi.material_override = wood_mat; van.add_child(bmi)
+	var blood_mat := StandardMaterial3D.new()
+	blood_mat.albedo_color = Color(0.42, 0.03, 0.04)
+	blood_mat.roughness = 0.22
+	blood_mat.metallic = 0.15
+	for ti in range(5):
+		var bspot := CylinderMesh.new(); bspot.top_radius = 0.42 - float(ti) * 0.04; bspot.bottom_radius = 0.45; bspot.height = 0.03; bspot.radial_segments = 10
+		var smi := MeshInstance3D.new(); smi.mesh = bspot; smi.position = Vector3(-2.6 - float(ti) * 0.75, 0.04, 3.6 - float(ti) * 0.45); smi.material_override = blood_mat; van.add_child(smi)
+
+	# ETAGE 2 LANDMARK: Bright Yellow Crane/Tow Truck with angled boom & orange strobe beacon!
+	var f2 := _spiral_pt(0.42, 2.35)
+	var crane := Node3D.new()
+	crane.position = f2["pos"]
+	crane.rotation = Vector3(0.0, f2["yaw"] - 0.18, 0.0)
+	main.level_root.add_child(crane)
+	var cr_body := BoxMesh.new(); cr_body.size = Vector3(2.4, 1.8, 5.2)
+	var cb_mi := MeshInstance3D.new(); cb_mi.mesh = cr_body; cb_mi.position = Vector3(0, 1.25, 0); cb_mi.material_override = yellow_mat; crane.add_child(cb_mi)
+	var cr_sb := StaticBody3D.new(); cr_sb.collision_layer = 1; cr_sb.collision_mask = 0
+	var cr_cs := CollisionShape3D.new(); var cr_bs := BoxShape3D.new(); cr_bs.size = Vector3(2.4, 1.8, 5.2); cr_cs.shape = cr_bs; cr_cs.position = Vector3(0, 1.25, 0)
+	cr_sb.add_child(cr_cs); crane.add_child(cr_sb)
+	# Angled steel crane boom towering upward as a clear visual landmark
+	var boom := BoxMesh.new(); boom.size = Vector3(0.55, 0.55, 6.2)
+	var boom_mi := MeshInstance3D.new(); boom_mi.mesh = boom; boom_mi.position = Vector3(0, 3.4, 1.5); boom_mi.rotation_degrees = Vector3(-38, 0, 0); boom_mi.material_override = yellow_mat; crane.add_child(boom_mi)
+	var strobe_mat := StandardMaterial3D.new()
+	strobe_mat.albedo_color = Color(1.0, 0.55, 0.08)
+	strobe_mat.emission_enabled = true
+	strobe_mat.emission = Color(1.0, 0.55, 0.08)
+	strobe_mat.emission_energy_multiplier = 4.2
+	var strobe := SphereMesh.new(); strobe.radius = 0.28; strobe.height = 0.42
+	var st_mi := MeshInstance3D.new(); st_mi.mesh = strobe; st_mi.position = Vector3(0, 2.38, -1.6); st_mi.material_override = strobe_mat; crane.add_child(st_mi)
+	_add_light(main, f2["pos"] + Vector3(0, 3.0, 0), Color(1.0, 0.62, 0.14), 4.6, 20.0)
+
+	# ETAGE 3 LANDMARK: Collapsed Ventilation Shaft + Survivor Camp (sleeping bags + flickering generator!)
+	var f3 := _spiral_pt(0.72, -2.1)
+	var camp := Node3D.new()
+	camp.position = f3["pos"]
+	camp.rotation = Vector3(0.0, f3["yaw"], 0.0)
+	main.level_root.add_child(camp)
+	# Collapsed metallic air duct lying diagonally on deck
+	var duct := BoxMesh.new(); duct.size = Vector3(1.5, 1.15, 5.2)
+	var duct_mi := MeshInstance3D.new(); duct_mi.mesh = duct; duct_mi.position = Vector3(-1.8, 0.58, 0.2); duct_mi.rotation_degrees = Vector3(4, 24, 10); duct_mi.material_override = stone_mat; camp.add_child(duct_mi)
+	# 2 Sleeping bags
+	var bag1_mat := _make_mat(Color(0.16, 0.42, 0.66), 0.85, 0.0)
+	var bag2_mat := _make_mat(Color(0.68, 0.22, 0.18), 0.85, 0.0)
+	var bag_m := BoxMesh.new(); bag_m.size = Vector3(0.95, 0.22, 2.1)
+	var b1 := MeshInstance3D.new(); b1.mesh = bag_m; b1.position = Vector3(1.2, 0.12, -1.1); b1.rotation_degrees = Vector3(0, 14, 0); b1.material_override = bag1_mat; camp.add_child(b1)
+	var b2 := MeshInstance3D.new(); b2.mesh = bag_m; b2.position = Vector3(2.2, 0.12, 0.4); b2.rotation_degrees = Vector3(0, -18, 0); b2.material_override = bag2_mat; camp.add_child(b2)
+	# Emergency generator (Notstromaggregat) with warm camp glow
+	var gen := BoxMesh.new(); gen.size = Vector3(1.15, 0.92, 0.82)
+	var gen_mi := MeshInstance3D.new(); gen_mi.mesh = gen; gen_mi.position = Vector3(0.6, 0.46, 1.8); gen_mi.material_override = yellow_mat; camp.add_child(gen_mi)
+	var gen_lamp := SphereMesh.new(); gen_lamp.radius = 0.18; gen_lamp.height = 0.36
+	var gl_mi := MeshInstance3D.new(); gl_mi.mesh = gen_lamp; gl_mi.position = Vector3(0.6, 1.12, 1.8); gl_mi.material_override = strobe_mat; camp.add_child(gl_mi)
+	_add_light(main, f3["pos"] + Vector3(0.6, 2.1, 1.8), Color(1.0, 0.72, 0.26), 4.2, 18.0)
+
+	# ETAGE 8-10: Death Zone red warning braziers & heavy roadblocks!
+	for d_u in [0.76, 0.86, 0.95]:
+		var dp := _spiral_pt(d_u, 0.0)
+		_add_brazier(main, dp["pos"] + Vector3(0.0, 0.0, 0.0))
+
+	# ROOF LANDMARK: Giant Glowing Neon Rooftop Sign ("SCHWARZ") above Helipad
+	var roof_sign := Label3D.new()
+	roof_sign.text = "SCHWARZ"
+	roof_sign.font_size = 180
+	roof_sign.pixel_size = 0.052
+	roof_sign.modulate = Color(0.28, 1.0, 0.76, 1.0)
+	roof_sign.outline_modulate = Color(0.02, 0.12, 0.10, 0.95)
+	roof_sign.outline_size = 24
+	roof_sign.billboard = BaseMaterial3D.BILLBOARD_FIXED_Y
+	roof_sign.position = Vector3(0.0, 57.5, 0.0)
+	main.level_root.add_child(roof_sign)
+	var pole_m := CylinderMesh.new(); pole_m.top_radius = 0.35; pole_m.bottom_radius = 0.45; pole_m.height = 10.0
+	_add_mesh(main, pole_m, Vector3(0.0, 54.0, 0.0), Vector3.ZERO, dark_metal)

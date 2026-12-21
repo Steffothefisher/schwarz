@@ -67,6 +67,8 @@ func _ready() -> void:
 	clips["ricochet"] = _make_synth(0.09, 1650.0, 720.0, 0.14, "sine")
 	clips["glass_break"] = _make_synth(0.26, 2200.0, 480.0, 0.22, "noise_mix")
 	clips["radio"] = _make_synth(0.09, 1320.0, 1760.0, 0.12, "square")
+	clips["callout_danger"] = _make_callout_danger()
+	clips["callout_flank"] = _make_synth(0.14, 1480.0, 1020.0, 0.16, "triangle")
 	clips["whistle"] = _make_dog_whistle()
 	clips["silenced"] = _make_silenced_shot()
 
@@ -284,6 +286,28 @@ func _make_silenced_shot() -> AudioStreamWAV:
 	wav.stereo = false
 	wav.data = data
 	return wav
+func _make_callout_danger() -> AudioStreamWAV:
+	# Urgent tactical double-chirp radio alarm when enemies spot a grenade/sticky!
+	var dur: float = 0.24
+	var count := int(dur * float(SAMPLE_RATE))
+	var data := PackedByteArray()
+	data.resize(count * 2)
+	var phase: float = 0.0
+	for i in count:
+		var t: float = float(i) / float(count)
+		var burst: float = 1.0 if (t < 0.36 or (t > 0.50 and t < 0.90)) else 0.0
+		var freq: float = lerpf(1680.0, 1180.0, t) if t < 0.50 else lerpf(1420.0, 860.0, (t - 0.50) * 2.0)
+		phase += (TAU * freq) / float(SAMPLE_RATE)
+		var env: float = burst * (1.0 - t * 0.25)
+		var sample: float = clampf((sin(phase) * 0.72 + randf_range(-1.0, 1.0) * 0.14) * env * 0.20, -1.0, 1.0)
+		data.encode_s16(i * 2, int(sample * 32767.0))
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = SAMPLE_RATE
+	wav.stereo = false
+	wav.data = data
+	return wav
+
 func _make_dog_whistle() -> AudioStreamWAV:
 	# Subtle, airy, non-intrusive dog whistle (soft glide + gentle breath whisper)
 	var dur: float = 0.28
