@@ -11,7 +11,9 @@ const HALL_H := 26.0
 var is_running: bool = false
 var is_paused: bool = false
 var is_game_over: bool = false
-var current_level: String = "lobby" # "lobby", "warehouse", or "castle"
+const ALL_LEVELS := ["lobby", "warehouse", "castle", "cave", "forest", "city", "cellar", "subway"]
+var current_level: String = "lobby" # "lobby", "warehouse", "castle", "cave", "forest", "city", "cellar", "subway"
+var hook_anchors: Array[Vector3] = []
 var level_root: Node3D = null
 var sun_light: DirectionalLight3D = null
 var wave: int = 1
@@ -76,6 +78,8 @@ var plinth_mat_pbr: StandardMaterial3D = null
 var concrete_mat_pbr: StandardMaterial3D = null
 var soft_puff_tex: Texture2D = null
 var blob_shadow_tex: Texture2D = null
+var blood_drop_tex: Texture2D = null
+var blood_splat_variants: Array[Texture2D] = []
 
 func _ready() -> void:
 	_build_textures()
@@ -304,6 +308,70 @@ func _build_textures() -> void:
 	ptex.height = 64
 	soft_puff_tex = ptex
 
+	# Procedural elongated blood teardrop texture (sharp tail, heavy liquid tip)
+	var dimg := Image.create(32, 64, false, Image.FORMAT_RGBA8)
+	for py in range(64):
+		var v: float = float(py) / 63.0 # 0 = tail (top), 1 = heavy head (bottom)
+		var half_w: float = pow(v, 0.65) * 0.44 if v < 0.78 else sqrt(maxf(0.0, 1.0 - pow((v - 0.78) / 0.22, 2.0))) * 0.40
+		for px in range(32):
+			var u: float = absf((float(px) / 31.0) - 0.5)
+			if half_w > 0.001 and u < half_w:
+				var edge: float = 1.0 - smoothstep(half_w * 0.55, half_w, u)
+				var alpha: float = clampf(edge * smoothstep(0.0, 0.22, v), 0.0, 1.0)
+				# Darker rim, slightly brighter core for liquid depth
+				var core: float = 0.72 + 0.28 * (1.0 - u / half_w)
+				dimg.set_pixel(px, py, Color(core, core * 0.85, core * 0.85, alpha))
+			else:
+				dimg.set_pixel(px, py, Color(1.0, 1.0, 1.0, 0.0))
+	blood_drop_tex = ImageTexture.create_from_image(dimg)
+
+	# 3 organic asymmetric blood splatter decal textures (pool + radial streaks + satellite drops)
+	blood_splat_variants.clear()
+	var srng := RandomNumberGenerator.new()
+	for vi in range(3):
+		srng.seed = 4100 + vi * 733
+		var simg := Image.create(96, 96, false, Image.FORMAT_RGBA8)
+		var blobs: Array[Vector3] = [] # x, y, radius in UV space
+		# Central irregular pool
+		blobs.append(Vector3(0.5, 0.5, srng.randf_range(0.16, 0.22)))
+		for bi in range(6):
+			var ang: float = srng.randf_range(0.0, TAU)
+			var dist: float = srng.randf_range(0.08, 0.19)
+			blobs.append(Vector3(0.5 + cos(ang) * dist, 0.5 + sin(ang) * dist, srng.randf_range(0.06, 0.13)))
+		# Radial splatter streaks
+		for si in range(7):
+			var sang: float = srng.randf_range(0.0, TAU)
+			var sdist_end: float = srng.randf_range(0.26, 0.41)
+			for step_i in range(4):
+				var t: float = float(step_i + 1) / 4.0
+				var sd: float = lerpf(0.16, sdist_end, t)
+				blobs.append(Vector3(0.5 + cos(sang) * sd, 0.5 + sin(sang) * sd, lerpf(0.036, 0.014, t)))
+		# Tiny outer satellite droplets
+		for di in range(12):
+			var dang: float = srng.randf_range(0.0, TAU)
+			var ddist: float = srng.randf_range(0.24, 0.46)
+			blobs.append(Vector3(0.5 + cos(dang) * ddist, 0.5 + sin(dang) * ddist, srng.randf_range(0.012, 0.028)))
+		for py in range(96):
+			var uy: float = float(py) / 95.0
+			for px in range(96):
+				var ux: float = float(px) / 95.0
+				var field: float = 0.0
+				for b in blobs:
+					var dx: float = ux - b.x
+					var dy: float = uy - b.y
+					var r2: float = b.z * b.z
+					var d2: float = dx * dx + dy * dy
+					if d2 < r2 * 2.4:
+						field += r2 / maxf(d2, 0.00015)
+				if field > 1.0:
+					var a: float = clampf((field - 1.0) * 2.2, 0.0, 1.0)
+					# Coagulated dark rim, slightly richer crimson inner pool
+					var shade: float = clampf(0.52 + minf(field - 1.0, 2.2) * 0.22, 0.52, 1.0)
+					simg.set_pixel(px, py, Color(shade, shade * 0.65, shade * 0.65, a))
+				else:
+					simg.set_pixel(px, py, Color(1.0, 1.0, 1.0, 0.0))
+		blood_splat_variants.append(ImageTexture.create_from_image(simg))
+
 	# Soft radial contact blob shadow texture (inspired by godotengine/tps-demo effects_shared/blob_shadow.tres)
 	var bgrad := Gradient.new()
 	bgrad.offsets = PackedFloat32Array([0.0, 0.45, 1.0])
@@ -366,11 +434,15 @@ func switch_level(lvl: String) -> void:
 	lobby_lights.clear()
 	pillars.clear()
 	destructible_lights.clear()
+	hook_anchors.clear()
 	flicker_light = null
 	if lvl == "warehouse":
 		_build_warehouse_level()
 	elif lvl == "castle":
 		_build_castle_level()
+	elif lvl in ["cave", "forest", "city", "cellar", "subway"]:
+		var lb_script: GDScript = load("res://scripts/LevelBuilder.gd")
+		lb_script.call("build_map", self, lvl)
 	else:
 		_build_schwarz_lobby()
 	start_game()
@@ -1010,19 +1082,19 @@ const MAX_ENEMIES: int = 60
 
 func spawn_wave(w: int) -> void:
 	var raw_count := 4 + w * 2
-	var raw_robots: int = int(w / 5) # +1 TPS-Demo Red Robot at Wave 5, 10, 15, 20, ...
+	var raw_super_heavy: int = int(w / 5) # +1 Super Heavy (220 HP) at Wave 5, 10, 15, 20, ...
 	var raw_drones: int = int((w - 15) / 5) if w >= 20 else 0 # Elite LVL-3 Drones from Wave 20+!
 	var drone_count: int = mini(raw_drones, MAX_ENEMIES)
-	var red_robot_count: int = mini(raw_robots, maxi(0, MAX_ENEMIES - drone_count))
-	var count: int = mini(raw_count, maxi(0, MAX_ENEMIES - red_robot_count - drone_count))
-	var overflow: int = maxi(0, (raw_count + raw_robots + raw_drones) - MAX_ENEMIES)
+	var super_heavy_count: int = mini(raw_super_heavy, maxi(0, MAX_ENEMIES - drone_count))
+	var count: int = mini(raw_count, maxi(0, MAX_ENEMIES - super_heavy_count - drone_count))
+	var overflow: int = maxi(0, (raw_count + raw_super_heavy + raw_drones) - MAX_ENEMIES)
 	var lvl2_count: int = mini(overflow, count)
 	if drone_count > 0:
-		show_banner("WELLE %d — %d× LVL-3 DROHNE, %d× ROBOT!" % [w, drone_count, red_robot_count], Color(0.85, 0.28, 1.0))
+		show_banner("WELLE %d — %d× LVL-3 DROHNE, %d× SUPER HEAVY!" % [w, drone_count, super_heavy_count], Color(0.85, 0.28, 1.0))
 	elif lvl2_count > 0:
-		show_banner("WELLE %d — %d GEGNER (%d× LVL 2, %d× ROBOT)!" % [w, count + red_robot_count, lvl2_count, red_robot_count], Color(1.0, 0.72, 0.16))
-	elif red_robot_count > 0:
-		show_banner("WELLE %d — +%d RED ROBOT!" % [w, red_robot_count], Color(1.0, 0.28, 0.22))
+		show_banner("WELLE %d — %d GEGNER (%d× LVL 2, %d× SUPER HEAVY)!" % [w, count + super_heavy_count, lvl2_count, super_heavy_count], Color(1.0, 0.72, 0.16))
+	elif super_heavy_count > 0:
+		show_banner("WELLE %d — +%d SUPER HEAVY!" % [w, super_heavy_count], Color(1.0, 0.28, 0.22))
 	else:
 		show_banner("WELLE %d — FEINDKONTAKT" % w, Color(0.22, 0.74, 0.97))
 	for i in count:
@@ -1042,17 +1114,17 @@ func spawn_wave(w: int) -> void:
 		e.global_position = Vector3(lane_x, 6.9 if on_balcony else 0.1, sz)
 		enemies.append(e)
 
-	# Spawn TPS-Demo Red Robot reinforcements (1 at wave 5, 2 at wave 10, 3 at wave 15, ...)
-	for ri in red_robot_count:
-		var rr := Enemy.new()
-		add_child(rr)
-		rr.setup("red_robot", w, self, player)
+	# Spawn Super Heavy (220 HP) reinforcements (1 at wave 5, 2 at wave 10, 3 at wave 15, ...)
+	for ri in super_heavy_count:
+		var sh := Enemy.new()
+		add_child(sh)
+		sh.setup("super_heavy", w, self, player)
 		if overflow > count + ri:
-			rr.promote_to_level2()
+			sh.promote_to_level2()
 		var rx := -12.0 + float(ri % 5) * 6.0
 		var rz := -26.0 - float(int(ri / 5)) * 7.0
-		rr.global_position = Vector3(rx, 0.1, rz)
-		enemies.append(rr)
+		sh.global_position = Vector3(rx, 0.1, rz)
+		enemies.append(sh)
 
 	# Spawn Elite Level-3 Drones from Wave 20+ (1 at 20, 2 at 25, 3 at 30, ...)
 	for di in drone_count:
@@ -1134,8 +1206,8 @@ func spawn_arrow(origin: Vector3, vel: Vector3) -> void:
 	add_child(p)
 	p.setup("arrow", origin, vel, true, 74.0, self)
 
-func spawn_land_shark(origin: Vector3, dir: Vector3) -> void:
-	# Land Shark Gun (Armed and Dangerous style): fin slices through marble floor, homes onto enemy & breaches to swallow!
+func spawn_land_shark(origin: Vector3, dir: Vector3, sticky_mode: bool = false) -> void:
+	# Land Shark Gun: fin slices through floor, homes onto enemy & either swallows or plants a live sticky grenade!
 	var shark := Node3D.new()
 	var fdir := Vector3(dir.x, 0.0, dir.z).normalized()
 	if fdir.length_squared() < 0.01:
@@ -1144,11 +1216,15 @@ func spawn_land_shark(origin: Vector3, dir: Vector3) -> void:
 	add_child(shark)
 
 	var shark_mat := StandardMaterial3D.new()
-	shark_mat.albedo_color = Color(0.24, 0.34, 0.42)
+	shark_mat.albedo_color = Color(0.16, 0.42, 0.24) if sticky_mode else Color(0.24, 0.34, 0.42)
 	shark_mat.roughness = 0.28
 	shark_mat.metallic = 0.35
 	shark_mat.rim_enabled = true
 	shark_mat.rim = 0.9
+	if sticky_mode:
+		shark_mat.emission_enabled = true
+		shark_mat.emission = Color(0.22, 0.98, 0.48)
+		shark_mat.emission_energy_multiplier = 0.75
 
 	var belly_mat := StandardMaterial3D.new()
 	belly_mat.albedo_color = Color(0.86, 0.89, 0.92)
@@ -1183,15 +1259,16 @@ func spawn_land_shark(origin: Vector3, dir: Vector3) -> void:
 	shark.add_child(belly)
 
 	play_sfx("wall_kick")
-	show_banner("LANDHAI UNTERWEGS!", Color(0.32, 0.78, 0.98))
+	show_banner("LANDHAI-STICKY UNTERWEGS!" if sticky_mode else "LANDHAI UNTERWEGS!", Color(0.22, 0.98, 0.48) if sticky_mode else Color(0.32, 0.78, 0.98))
 	land_sharks.append({
 		"node": shark,
 		"dir": fdir,
-		"phase": 0, # 0 = swimming under floor, 1 = breaching up & swallowing!
+		"phase": 0, # 0 = swimming under floor, 1 = breaching up!
 		"life": 5.0,
 		"dust_timer": 0.0,
 		"breach_t": 0.0,
-		"target": null
+		"target": null,
+		"sticky_mode": sticky_mode
 	})
 
 func spawn_explosive_bolt(origin: Vector3, vel: Vector3) -> void:
@@ -1743,19 +1820,33 @@ func spawn_smoke_puff(pos: Vector3, scale_val: float = 0.65, col: Color = Color(
 	add_child(mi)
 	active_fx.append({"node": mi, "mat": mat, "life": 0.45, "max_life": 0.45, "max_scale": 2.2, "type": "ripple"})
 
-func spawn_blood_splatter(pos: Vector3) -> void:
+func spawn_blood_splatter(pos: Vector3, is_headshot: bool = false, hit_dir: Vector3 = Vector3.ZERO) -> void:
 	var decal := MeshInstance3D.new()
 	var qm := QuadMesh.new()
-	qm.size = Vector2(randf_range(0.55, 1.15), randf_range(0.55, 1.15))
+	var base_sz: float = randf_range(0.75, 1.42) if is_headshot else randf_range(0.52, 1.08)
+	qm.size = Vector2(base_sz, base_sz * randf_range(0.82, 1.24))
 	decal.mesh = qm
 	var dmat := StandardMaterial3D.new()
 	dmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	dmat.albedo_color = Color(0.52, 0.04, 0.06, 0.72)
-	dmat.albedo_texture = soft_puff_tex
-	dmat.roughness = 0.25
+	dmat.albedo_color = Color(randf_range(0.32, 0.44), randf_range(0.01, 0.02), randf_range(0.015, 0.028), randf_range(0.78, 0.92))
+	if not blood_splat_variants.is_empty():
+		dmat.albedo_texture = blood_splat_variants[randi() % blood_splat_variants.size()]
+	else:
+		dmat.albedo_texture = soft_puff_tex
+	dmat.roughness = 0.10
+	dmat.metallic = 0.0
+	dmat.clearcoat_enabled = true
+	dmat.clearcoat = 0.85
+	dmat.clearcoat_roughness = 0.08
 	decal.material_override = dmat
-	decal.position = Vector3(pos.x, 0.03, pos.z)
-	decal.rotation_degrees.x = -90.0
+	var flat_dir := Vector3(hit_dir.x, 0.0, hit_dir.z)
+	var offset := Vector3.ZERO
+	if flat_dir.length_squared() > 0.01:
+		offset = flat_dir.normalized() * randf_range(0.35, 1.25 if is_headshot else 0.85) + Vector3(randf_range(-0.28, 0.28), 0.0, randf_range(-0.28, 0.28))
+	else:
+		offset = Vector3(randf_range(-0.35, 0.35), 0.0, randf_range(-0.35, 0.35))
+	decal.position = Vector3(pos.x + offset.x, 0.026 + randf_range(0.0, 0.008), pos.z + offset.z)
+	decal.rotation_degrees = Vector3(-90.0, randf_range(0.0, 360.0), 0.0)
 	add_child(decal)
 	bullet_decals.append(decal)
 	if bullet_decals.size() > 160:
@@ -1771,47 +1862,137 @@ func register_ragdoll(rb: RigidBody3D) -> void:
 			spawn_smoke_puff(old.global_position + Vector3(0, 0.35, 0), 0.75, Color(0.55, 0.62, 0.60, 0.32))
 			old.queue_free()
 
-func spawn_blood_spray(pos: Vector3, is_headshot: bool = false) -> void:
-	# High-impact directional crimson blood droplet spray (GPUParticles3D)!
-	var bp := GPUParticles3D.new()
-	bp.position = pos
-	bp.one_shot = true
-	bp.explosiveness = 0.94
-	bp.amount = 38 if is_headshot else 20
-	bp.lifetime = 0.72
-	var bproc := ParticleProcessMaterial.new()
-	bproc.direction = Vector3(0, 0.5, 0)
-	bproc.spread = 85.0
-	bproc.initial_velocity_min = 3.2
-	bproc.initial_velocity_max = 9.5 if is_headshot else 6.8
-	bproc.gravity = Vector3(0, -16.0, 0)
-	bproc.scale_min = 0.14 if is_headshot else 0.1
-	bproc.scale_max = 0.34 if is_headshot else 0.24
-	var bgrad := Gradient.new()
-	bgrad.colors = PackedColorArray([Color(0.85, 0.04, 0.06, 0.95), Color(0.32, 0.01, 0.02, 0.0)])
-	var bgt := GradientTexture1D.new()
-	bgt.gradient = bgrad
-	bproc.color_ramp = bgt
-	bp.process_material = bproc
-	var bquad := QuadMesh.new()
-	bquad.size = Vector2(0.45, 0.45)
-	var bmat := StandardMaterial3D.new()
-	bmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	bmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	bmat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-	bmat.vertex_color_use_as_albedo = true
-	bmat.albedo_texture = soft_puff_tex
-	bquad.material = bmat
-	bp.draw_pass_1 = bquad
-	add_child(bp)
-	bp.emitting = true
-	active_fx.append({"node": bp, "life": 1.1, "max_life": 1.1, "type": "particle"})
+func spawn_blood_spray(pos: Vector3, is_headshot: bool = false, hit_dir: Vector3 = Vector3.ZERO) -> void:
+	# Multi-layer realistic arterial blood spray:
+	# 1) Fast elongated velocity-aligned liquid droplets exiting along hit_dir
+	# 2) Finer dark oxblood scatter droplets
+	# 3) Short-lived low-alpha deep hemoglobin mist
+	var has_dir: bool = hit_dir.length_squared() > 0.01
+	var spray_dir: Vector3 = (hit_dir.normalized() + Vector3(0.0, 0.16, 0.0)).normalized() if has_dir else Vector3(0.0, 0.55, 0.0)
 
-func on_enemy_hit(e: Enemy, dmg: float, is_headshot: bool, pos: Vector3) -> void:
+	# --- Layer 1: Elongated arterial liquid droplets ---
+	var drops := GPUParticles3D.new()
+	drops.position = pos
+	drops.one_shot = true
+	drops.explosiveness = 0.96
+	drops.amount = 40 if is_headshot else 22
+	drops.lifetime = 0.68 if is_headshot else 0.56
+	drops.transform_align = GPUParticles3D.TRANSFORM_ALIGN_Z_BILLBOARD_Y_TO_VELOCITY
+	var dproc := ParticleProcessMaterial.new()
+	dproc.direction = spray_dir
+	dproc.spread = (34.0 if is_headshot else 28.0) if has_dir else 58.0
+	dproc.initial_velocity_min = 4.6 if is_headshot else 3.4
+	dproc.initial_velocity_max = 12.8 if is_headshot else 8.8
+	dproc.gravity = Vector3(0.0, -24.0, 0.0)
+	dproc.damping_min = 0.6
+	dproc.damping_max = 1.6
+	dproc.scale_min = 0.45 if is_headshot else 0.35
+	dproc.scale_max = 1.15 if is_headshot else 0.85
+	var dgrad := Gradient.new()
+	dgrad.offsets = PackedFloat32Array([0.0, 0.45, 1.0])
+	dgrad.colors = PackedColorArray([
+		Color(0.58, 0.015, 0.022, 0.98),
+		Color(0.32, 0.008, 0.012, 0.92),
+		Color(0.14, 0.003, 0.006, 0.0)
+	])
+	var dgt := GradientTexture1D.new()
+	dgt.gradient = dgrad
+	dproc.color_ramp = dgt
+	drops.process_material = dproc
+	var dquad := QuadMesh.new()
+	dquad.size = Vector2(0.08, 0.32)
+	var dmat := StandardMaterial3D.new()
+	dmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	dmat.vertex_color_use_as_albedo = true
+	dmat.albedo_texture = blood_drop_tex if blood_drop_tex != null else soft_puff_tex
+	dmat.roughness = 0.14
+	dmat.metallic = 0.0
+	dmat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	dquad.material = dmat
+	drops.draw_pass_1 = dquad
+	add_child(drops)
+	drops.emitting = true
+	active_fx.append({"node": drops, "life": 0.95, "max_life": 0.95, "type": "particle"})
+
+	# --- Layer 2: Wide dark oxblood micro-droplets ---
+	var scatter := GPUParticles3D.new()
+	scatter.position = pos
+	scatter.one_shot = true
+	scatter.explosiveness = 0.92
+	scatter.amount = 24 if is_headshot else 12
+	scatter.lifetime = 0.58
+	var sproc := ParticleProcessMaterial.new()
+	sproc.direction = spray_dir
+	sproc.spread = 60.0 if has_dir else 85.0
+	sproc.initial_velocity_min = 2.0
+	sproc.initial_velocity_max = 6.2 if is_headshot else 4.6
+	sproc.gravity = Vector3(0.0, -21.0, 0.0)
+	sproc.scale_min = 0.06
+	sproc.scale_max = 0.15 if is_headshot else 0.12
+	var sgrad := Gradient.new()
+	sgrad.colors = PackedColorArray([Color(0.30, 0.008, 0.012, 0.94), Color(0.10, 0.002, 0.004, 0.0)])
+	var sgt := GradientTexture1D.new()
+	sgt.gradient = sgrad
+	sproc.color_ramp = sgt
+	scatter.process_material = sproc
+	var squad := QuadMesh.new()
+	squad.size = Vector2(0.24, 0.24)
+	var smat := StandardMaterial3D.new()
+	smat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	smat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	smat.vertex_color_use_as_albedo = true
+	smat.albedo_texture = soft_puff_tex
+	smat.roughness = 0.16
+	squad.material = smat
+	scatter.draw_pass_1 = squad
+	add_child(scatter)
+	scatter.emitting = true
+	active_fx.append({"node": scatter, "life": 0.85, "max_life": 0.85, "type": "particle"})
+
+	# --- Layer 3: Subtle short-lived deep crimson mist ---
+	var mist := GPUParticles3D.new()
+	mist.position = pos
+	mist.one_shot = true
+	mist.explosiveness = 0.90
+	mist.amount = 12 if is_headshot else 6
+	mist.lifetime = 0.36
+	var mproc := ParticleProcessMaterial.new()
+	mproc.direction = spray_dir
+	mproc.spread = 48.0 if has_dir else 72.0
+	mproc.initial_velocity_min = 0.9
+	mproc.initial_velocity_max = 3.2 if is_headshot else 2.2
+	mproc.gravity = Vector3(0.0, -3.5, 0.0)
+	mproc.damping_min = 5.5
+	mproc.damping_max = 8.5
+	mproc.scale_min = 0.35 if is_headshot else 0.24
+	mproc.scale_max = 0.72 if is_headshot else 0.50
+	var mgrad := Gradient.new()
+	mgrad.colors = PackedColorArray([Color(0.36, 0.012, 0.018, 0.36), Color(0.14, 0.004, 0.008, 0.0)])
+	var mgt := GradientTexture1D.new()
+	mgt.gradient = mgrad
+	mproc.color_ramp = mgt
+	mist.process_material = mproc
+	var mquad := QuadMesh.new()
+	mquad.size = Vector2(0.42, 0.42)
+	var mmat := StandardMaterial3D.new()
+	mmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mmat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	mmat.vertex_color_use_as_albedo = true
+	mmat.albedo_texture = soft_puff_tex
+	mmat.roughness = 0.9
+	mquad.material = mmat
+	mist.draw_pass_1 = mquad
+	add_child(mist)
+	mist.emitting = true
+	active_fx.append({"node": mist, "life": 0.65, "max_life": 0.65, "type": "particle"})
+
+func on_enemy_hit(e: Enemy, dmg: float, is_headshot: bool, pos: Vector3, hit_dir: Vector3 = Vector3.ZERO) -> void:
 	if hud != null:
 		hud.flash_hitmarker(is_headshot)
-	spawn_blood_spray(pos, is_headshot)
-	spawn_blood_splatter(e.global_position)
+	spawn_blood_spray(pos, is_headshot, hit_dir)
+	spawn_blood_splatter(e.global_position, is_headshot, hit_dir)
+	if is_headshot:
+		spawn_blood_splatter(e.global_position, false, hit_dir + Vector3(randf_range(-0.4, 0.4), 0.0, randf_range(-0.4, 0.4)))
 	if is_headshot:
 		headshots += 1
 		play_sfx("headshot")
@@ -1905,7 +2086,7 @@ func on_enemy_killed(e: Enemy, is_headshot: bool) -> void:
 	combo += 1
 	combo_timer = 4.5
 	var mult := 3 if combo >= 10 else (2 if combo >= 5 else 1)
-	var base_pts := 450 if e.enemy_type == "drone" else (350 if e.enemy_type == "red_robot" else (200 if e.enemy_type == "heavy" else 100))
+	var base_pts := 450 if e.enemy_type == "drone" else (350 if e.enemy_type == "super_heavy" else (200 if e.enemy_type == "heavy" else 100))
 	score += (base_pts + (75 if is_headshot else 0)) * mult
 	player.bullet_time = minf(player.max_bullet_time, player.bullet_time + 18.0)
 	player.biomass = minf(100.0, player.biomass + 12.0)
@@ -2159,9 +2340,20 @@ func _process(delta: float) -> void:
 					sn.position = Vector3(tgt.global_position.x, 0.0, tgt.global_position.z)
 					spawn_physics_debris(sn.position + Vector3(0, 0.3, 0), Vector3.UP, 10, true)
 					spawn_shockwave(sn.position + Vector3(0, 0.25, 0), Color(0.32, 0.85, 1.0), 4.5)
-					play_sfx("claw") # Snappy shark breach bite instead of explosion SFX
-					tgt.take_damage(999.0, false, tgt.global_position + Vector3(0, 1.0, 0), Vector3.UP)
-					show_banner("LANDHAI — VERSCHLUCKT!!", Color(0.28, 0.92, 1.0))
+					if bool(ls.get("sticky_mode", false)):
+						# Landshark Sticky Grenade: breach & plant live sticky grenade onto enemy instead of biting!
+						var sp_p := Projectile.new()
+						add_child(sp_p)
+						sp_p.setup("sticky", tgt.global_position + Vector3(0.0, 1.15, 0.0), Vector3.ZERO, true, 210.0, self)
+						sp_p.stuck_target = tgt
+						sp_p.stuck_offset = Vector3(0.0, 1.15, 0.0)
+						sp_p.stuck_fuse = 1.25
+						play_sfx("radio")
+						show_banner("HAI-STICKY GELEGT!", Color(0.22, 0.98, 0.48))
+					else:
+						play_sfx("claw") # Snappy shark breach bite instead of explosion SFX
+						tgt.take_damage(999.0, false, tgt.global_position + Vector3(0, 1.0, 0), Vector3.UP)
+						show_banner("LANDHAI — VERSCHLUCKT!!", Color(0.28, 0.92, 1.0))
 					continue
 			sn.position += cur_dir * (24.0 * delta)
 			sn.look_at(sn.position + cur_dir, Vector3.UP)

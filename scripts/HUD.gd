@@ -42,6 +42,8 @@ var start_overlay: PanelContainer
 var pause_overlay: PanelContainer
 var gameover_overlay: PanelContainer
 var gameover_desc: Label
+var level_cards: Dictionary = {}
+var selected_start_level: String = "lobby"
 
 func setup(p_main: Node) -> void:
 	main_ref = p_main
@@ -444,10 +446,10 @@ func _make_stat(parent: Control, txt: String) -> Label:
 func _make_overlay(title: String, desc: String, btn_text: String, cb: Callable, is_pause: bool = false) -> PanelContainer:
 	var p := PanelContainer.new()
 	p.set_anchors_preset(Control.PRESET_CENTER)
-	p.offset_left = -380
-	p.offset_right = 380
-	p.offset_top = -175
-	p.offset_bottom = 175
+	p.offset_left = -430
+	p.offset_right = 430
+	p.offset_top = -235
+	p.offset_bottom = 235
 	var st := StyleBoxFlat.new()
 	st.bg_color = Color(0.05, 0.06, 0.1, 0.92)
 	st.border_color = Color(0.92, 0.25, 0.25, 0.7)
@@ -581,28 +583,53 @@ func _make_overlay(title: String, desc: String, btn_text: String, cb: Callable, 
 	btn_row.add_child(btn)
 
 	if title == "SCHWARZ":
-		var wbtn := Button.new()
-		wbtn.text = "LAGERRAUM (TEST)"
-		wbtn.custom_minimum_size = Vector2(180, 42)
-		wbtn.pressed.connect(func(): main_ref.switch_level("warehouse"))
-		btn_row.add_child(wbtn)
+		var grid_lbl := Label.new()
+		grid_lbl.text = "LEVEL AUSWÄHLEN (8 MAPS · HOOK [STRG] FÜR ETAGE 1–3)"
+		grid_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		grid_lbl.add_theme_font_size_override("font_size", 11)
+		grid_lbl.add_theme_color_override("font_color", Color(0.55, 0.92, 0.75))
+		vb.add_child(grid_lbl)
 
-		var cbtn := Button.new()
-		cbtn.text = "SCHLOSS"
-		cbtn.custom_minimum_size = Vector2(160, 42)
-		cbtn.pressed.connect(func(): main_ref.switch_level("castle"))
-		btn_row.add_child(cbtn)
+		var map_grid := GridContainer.new()
+		map_grid.columns = 4
+		map_grid.add_theme_constant_override("h_separation", 8)
+		map_grid.add_theme_constant_override("v_separation", 8)
+		vb.add_child(map_grid)
+
+		var maps := [
+			["lobby", "LOBBY", "2 Ebenen · Marmor"],
+			["warehouse", "LAGERRAUM", "Test-Arena · Beton"],
+			["castle", "SCHLOSS", "Neuschwanstein"],
+			["cave", "HÖHLE", "3 Ebenen · Kristall"],
+			["forest", "WALD", "3 Ebenen · Baumstege"],
+			["city", "STADT", "3 Ebenen · Neon-Dach"],
+			["cellar", "RIESENKELLER", "3 Ebenen · Gewölbe"],
+			["subway", "U-BAHN", "3 Ebenen · Bahnsteig"],
+		]
+		for m in maps:
+			var mid: String = m[0]
+			var card := Button.new()
+			card.text = "%s\n%s" % [m[1], m[2]]
+			card.custom_minimum_size = Vector2(184, 54)
+			card.add_theme_font_size_override("font_size", 11)
+			card.pressed.connect(func():
+				selected_start_level = mid
+				_highlight_level_card(mid)
+				if main_ref != null:
+					main_ref.switch_level(mid)
+			)
+			map_grid.add_child(card)
+			level_cards[mid] = card
+		_highlight_level_card(selected_start_level)
 
 	if is_pause:
 		var lbtn := Button.new()
 		lbtn.text = "MAP WECHSELN"
 		lbtn.custom_minimum_size = Vector2(170, 42)
 		lbtn.pressed.connect(func():
-			var next_lvl := "warehouse"
-			if main_ref.current_level == "warehouse":
-				next_lvl = "castle"
-			elif main_ref.current_level == "castle":
-				next_lvl = "lobby"
+			var lvls: Array = main_ref.ALL_LEVELS if (main_ref != null and "ALL_LEVELS" in main_ref) else ["lobby", "warehouse", "castle"]
+			var cur_i: int = lvls.find(main_ref.current_level)
+			var next_lvl: String = str(lvls[(cur_i + 1) % lvls.size()])
 			main_ref.switch_level(next_lvl)
 		)
 		btn_row.add_child(lbtn)
@@ -619,6 +646,14 @@ func _make_overlay(title: String, desc: String, btn_text: String, cb: Callable, 
 		qbtn.pressed.connect(func(): main_ref.get_tree().quit())
 		btn_row.add_child(qbtn)
 	return p
+
+func _highlight_level_card(active_id: String) -> void:
+	for k in level_cards.keys():
+		var b: Button = level_cards[k]
+		if k == active_id:
+			b.add_theme_color_override("font_color", Color(0.28, 1.0, 0.72))
+		else:
+			b.add_theme_color_override("font_color", Color(0.86, 0.90, 0.94))
 
 func set_active_weapon(w: String) -> void:
 	for k in weapon_buttons.keys():

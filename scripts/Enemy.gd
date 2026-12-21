@@ -4,7 +4,7 @@ class_name Enemy
 ## Articulated 3D Enemy (Trooper / Heavy / Quadcopter Drone) with full environment
 ## collision, line-of-sight raycast, enemy separation, walk animation & 2.5x headshots.
 
-var enemy_type: String = "trooper" # "trooper", "heavy", "drone"
+var enemy_type: String = "trooper" # "trooper", "heavy", "super_heavy", "drone"
 var hp: float = 80.0
 var max_hp: float = 80.0
 var fire_timer: float = 1.2
@@ -79,8 +79,8 @@ func setup(p_type: String, p_wave: int, p_main: Node, p_player: CharacterBody3D)
 	collision_layer = 4 # Enemy
 	collision_mask = 1 | 4 # Collides with Schwarz Lobby walls/columns & other enemies!
 
-	if enemy_type == "red_robot":
-		max_hp = 130.0 + p_wave * 11.0 # 50% Red Robot HP (260+22w -> 130+11w)
+	if enemy_type == "super_heavy":
+		max_hp = 220.0 # Fixed 220 HP Super Heavy (replaces Red Robot)
 	elif enemy_type == "heavy":
 		max_hp = 145.0 + p_wave * 15.0
 	elif enemy_type == "drone":
@@ -95,10 +95,10 @@ func setup(p_type: String, p_wave: int, p_main: Node, p_player: CharacterBody3D)
 	if enemy_type == "drone":
 		shape.radius = 0.56
 		shape.height = 1.12
-	elif enemy_type == "red_robot":
-		shape.radius = 0.72
-		shape.height = 2.65
-		col.position.y = 1.325
+	elif enemy_type == "super_heavy":
+		shape.radius = 0.50
+		shape.height = 2.72
+		col.position.y = 1.36
 	elif enemy_type == "heavy":
 		shape.radius = 0.42
 		shape.height = 2.32
@@ -115,10 +115,9 @@ func setup(p_type: String, p_wave: int, p_main: Node, p_player: CharacterBody3D)
 
 	if enemy_type == "drone":
 		_build_drone_rig()
-	elif enemy_type == "red_robot":
-		_build_red_robot_rig()
 	else:
-		_build_humanoid_rig(1.18 if enemy_type == "heavy" else 1.0)
+		var rig_scale: float = 1.38 if enemy_type == "super_heavy" else (1.18 if enemy_type == "heavy" else 1.0)
+		_build_humanoid_rig(rig_scale)
 
 	# Crisp red exclamation mark (!) telegraph above enemy's head before firing (MGS-style!)
 	var alert_lbl := Label3D.new()
@@ -130,7 +129,7 @@ func setup(p_type: String, p_wave: int, p_main: Node, p_player: CharacterBody3D)
 	alert_lbl.outline_size = 18
 	alert_lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	alert_lbl.no_depth_test = true
-	alert_lbl.position = Vector3(0.0, 1.65 if enemy_type == "drone" else (3.68 if enemy_type == "red_robot" else (3.25 if enemy_type == "heavy" else 2.88)), 0.0)
+	alert_lbl.position = Vector3(0.0, 1.65 if enemy_type == "drone" else (3.72 if enemy_type == "super_heavy" else (3.25 if enemy_type == "heavy" else 2.88)), 0.0)
 	alert_lbl.visible = false
 	add_child(alert_lbl)
 	laser_mesh = alert_lbl
@@ -148,8 +147,8 @@ func _build_coat_fold_normal() -> ImageTexture:
 func _build_humanoid_rig(s: float) -> void:
 	rig_root.scale = Vector3.ONE * s
 	# Brighter cool tactical slate / amber palette so enemies read clearly against the dark lobby!
-	var coat_col := Color(0.48, 0.44, 0.36) if enemy_type == "heavy" else Color(0.42, 0.46, 0.48)
-	var emis_col := Color(0.95, 0.48, 0.1) if enemy_type == "heavy" else Color(0.88, 0.14, 0.24)
+	var coat_col := Color(0.54, 0.34, 0.28) if enemy_type == "super_heavy" else (Color(0.48, 0.44, 0.36) if enemy_type == "heavy" else Color(0.42, 0.46, 0.48))
+	var emis_col := Color(1.0, 0.26, 0.14) if enemy_type == "super_heavy" else (Color(0.95, 0.48, 0.1) if enemy_type == "heavy" else Color(0.88, 0.14, 0.24))
 
 	body_mat = StandardMaterial3D.new()
 	body_mat.albedo_color = coat_col
@@ -233,17 +232,17 @@ func _apply_enemy_mat(n: Node) -> void:
 				if orig_m is StandardMaterial3D:
 					var m: StandardMaterial3D = orig_m.duplicate()
 					# Preserve Soldier.glb's real textures at full brightness with matte roughness & clear rim!
-					m.albedo_color = Color(0.95, 0.98, 0.98) if enemy_type == "trooper" else Color(1.0, 0.92, 0.78)
+					m.albedo_color = Color(0.95, 0.98, 0.98) if enemy_type == "trooper" else (Color(1.0, 0.78, 0.70) if enemy_type == "super_heavy" else Color(1.0, 0.92, 0.78))
 					m.roughness = 0.76
-					m.metallic = 0.08
+					m.metallic = 0.22 if enemy_type == "super_heavy" else 0.08
 					m.clearcoat_enabled = false
 					m.clearcoat = 0.0
 					m.rim_enabled = true
-					m.rim = 0.55
+					m.rim = 0.65 if enemy_type == "super_heavy" else 0.55
 					m.rim_tint = 0.65
 					var lobby_glow_m := 1.20 if (main_ref != null and "current_level" in main_ref and main_ref.current_level == "lobby") else 1.0
 					m.emission_enabled = true
-					m.emission = Color(0.88, 0.22, 0.28) * 0.28 if enemy_type == "trooper" else Color(0.98, 0.55, 0.18) * 0.30
+					m.emission = Color(0.88, 0.22, 0.28) * 0.28 if enemy_type == "trooper" else (Color(1.0, 0.28, 0.14) * 0.40 if enemy_type == "super_heavy" else Color(0.98, 0.55, 0.18) * 0.30)
 					m.emission_energy_multiplier = 0.62 * lobby_glow_m
 					mi.set_surface_override_material(s_idx, m)
 					enemy_mats.append(m)
@@ -383,7 +382,7 @@ func _build_drone_rig() -> void:
 
 func _build_hp_bar() -> void:
 	hp_bar_root = Node3D.new()
-	hp_bar_root.position.y = 1.25 if enemy_type == "drone" else (3.25 if enemy_type == "red_robot" else (2.82 if enemy_type == "heavy" else 2.48))
+	hp_bar_root.position.y = 1.25 if enemy_type == "drone" else (3.30 if enemy_type == "super_heavy" else (2.82 if enemy_type == "heavy" else 2.48))
 	add_child(hp_bar_root)
 
 	var bg := MeshInstance3D.new()
@@ -429,7 +428,7 @@ func _make_box(sz: Vector3, pos: Vector3, mat: Material, parent: Node) -> MeshIn
 func is_headshot_pos(hit_pos: Vector3) -> bool:
 	if enemy_type == "drone" or head_node == null:
 		return false
-	var head_rad: float = 0.32 if enemy_type == "heavy" else 0.27
+	var head_rad: float = 0.36 if enemy_type == "super_heavy" else (0.32 if enemy_type == "heavy" else 0.27)
 	var head_center: Vector3 = head_node.global_position + Vector3(0, 0.08, 0)
 	return hit_pos.distance_to(head_center) < head_rad
 
@@ -555,7 +554,7 @@ func take_damage(amount: float, is_headshot: bool = false, hit_pos: Vector3 = Ve
 
 	var burst_pos := hit_pos if hit_pos != Vector3.ZERO else global_position + Vector3(0, 1.3, 0)
 	if main_ref != null:
-		main_ref.on_enemy_hit(self, amount, is_headshot, burst_pos)
+		main_ref.on_enemy_hit(self, amount, is_headshot, burst_pos, hit_dir)
 
 	if hp <= 0.0:
 		dying = true
@@ -620,7 +619,7 @@ func _sever_limb(limb_key: String, bone_name: String, hit_pos: Vector3, hit_dir:
 
 	if main_ref != null:
 		main_ref.register_ragdoll(rb)
-		main_ref.spawn_blood_spray(rb.position, true)
+		main_ref.spawn_blood_spray(rb.position, true, idir)
 		main_ref.show_banner(label, Color(0.98, 0.28, 0.22))
 
 func _spawn_ragdoll(hit_pos: Vector3, hit_dir: Vector3 = Vector3.ZERO, is_headshot: bool = false) -> void:
@@ -630,7 +629,7 @@ func _spawn_ragdoll(hit_pos: Vector3, hit_dir: Vector3 = Vector3.ZERO, is_headsh
 	var rb := RigidBody3D.new()
 	rb.collision_layer = 8 # Shootable ragdoll layer so bullets push dead bodies!
 	rb.collision_mask = 1 # World floor, columns & walls
-	rb.mass = 1.8 if enemy_type == "heavy" else 1.2
+	rb.mass = 2.4 if enemy_type == "super_heavy" else (1.8 if enemy_type == "heavy" else 1.2)
 	if main_ref != null and "debris_phys" in main_ref and main_ref.debris_phys != null:
 		rb.physics_material_override = main_ref.debris_phys
 	rb.position = global_position + Vector3(0, 1.0, 0)
@@ -744,10 +743,10 @@ func _physics_process(delta: float) -> void:
 		limb_ctrl.setup(rb, skel, impulse_dir, offset, is_headshot)
 
 	ragdoll_rb = rb
-	if main_ref != null and enemy_type == "red_robot":
-		# Signature tps-demo Red Robot blast shatter effect on death!
-		main_ref.spawn_shockwave(global_position + Vector3(0, 1.4, 0), Color(1.0, 0.32, 0.12), 4.6)
-		main_ref.spawn_smoke_puff(global_position + Vector3(0, 1.6, 0), 2.2, Color(0.28, 0.24, 0.24, 0.72))
+	if main_ref != null and enemy_type == "super_heavy":
+		# Heavy armored shatter impact on Super Heavy death
+		main_ref.spawn_shockwave(global_position + Vector3(0, 1.4, 0), Color(1.0, 0.32, 0.12), 4.0)
+		main_ref.spawn_smoke_puff(global_position + Vector3(0, 1.6, 0), 1.9, Color(0.28, 0.24, 0.24, 0.68))
 		for _i in range(4):
 			var shard := RigidBody3D.new()
 			shard.collision_layer = 0
@@ -1160,7 +1159,7 @@ func _physics_process(delta: float) -> void:
 			var comp_target := telegraph_target + Vector3(0, 0.5 * e_drop * gscale * flight_t * flight_t, 0)
 			main_ref.spawn_bullet(gun_pos, (comp_target - gun_pos).normalized(), false, dmg, e_speed, e_drop)
 			recoil_follow_timer = 0.28 # Smooth damped follow-through recoil settle!
-			fire_timer = 1.2 if enemy_type == "heavy" else 1.7
+			fire_timer = 1.0 if enemy_type == "super_heavy" else (1.2 if enemy_type == "heavy" else 1.7)
 	else:
 		if laser_mesh != null:
 			laser_mesh.visible = false

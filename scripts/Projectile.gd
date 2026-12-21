@@ -744,7 +744,7 @@ func _physics_process(delta: float) -> void:
 				var rbb := collider as RigidBody3D
 				rbb.freeze = false
 				rbb.apply_impulse(velocity.normalized() * 8.5, (hit_pos - rbb.global_position).limit_length(1.0))
-				main_ref.spawn_blood_spray(hit_pos, false)
+				main_ref.spawn_blood_spray(hit_pos, false, velocity.normalized())
 			else:
 				# Hit Schwarz lobby marble column, light tube, or wall!
 				if collider != null and collider.has_method("take_wall_damage"):

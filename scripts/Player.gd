@@ -22,7 +22,7 @@ var painkillers: int = 2
 const WEAPON_ORDER := [
 	"pistols", "mg", "knife", "boomerang", "molotov", "rocket", "sniper", "nailgun",
 	"shotgun", "harpoon", "gravity", "saw", "uzi", "emp", "sticky", "railgun", "shuriken", "flamethrower",
-	"bow", "crossbow", "firecrossbow", "revolver", "landshark", "dualswords"
+	"bow", "crossbow", "firecrossbow", "revolver", "landshark", "landshark_sticky", "dualswords"
 ]
 const WEAPON_LABELS := {
 	"pistols": "DUAL PISTOLS",
@@ -48,6 +48,7 @@ const WEAPON_LABELS := {
 	"firecrossbow": "BRENNPFEIL-ARMBRUST",
 	"revolver": "REVOLVER (.44 MAGNUM)",
 	"landshark": "LAND SHARK GUN",
+	"landshark_sticky": "LANDSHARK STICKY",
 	"dualswords": "DUAL SWORDS (AUTO-DEFLECT)"
 }
 var weapon: String = "pistols" # 1..18
@@ -673,6 +674,9 @@ func select_weapon(w: String) -> void:
 	elif w == "landshark":
 		col = Color(0.28, 0.78, 1.0)
 		sc = Vector3(1.9, 1.4, 2.2)
+	elif w == "landshark_sticky":
+		col = Color(0.22, 0.98, 0.48)
+		sc = Vector3(1.9, 1.4, 2.2)
 	elif w == "dualswords":
 		col = Color(0.22, 1.0, 0.72)
 		sc = Vector3(1.0, 1.0, 1.0)
@@ -682,7 +686,7 @@ func select_weapon(w: String) -> void:
 	accent_mat.albedo_color = col
 	accent_mat.emission = col
 	var w_is_swords := (w == "dualswords")
-	var w_is_heavy := (w in ["rocket", "mg", "sniper", "nailgun", "shotgun", "harpoon", "gravity", "saw", "emp", "sticky", "railgun", "flamethrower", "crossbow", "firecrossbow", "landshark"])
+	var w_is_heavy := (w in ["rocket", "mg", "sniper", "nailgun", "shotgun", "harpoon", "gravity", "saw", "emp", "sticky", "railgun", "flamethrower", "crossbow", "firecrossbow", "landshark", "landshark_sticky"])
 	if left_pistol_model != null:
 		left_pistol_model.visible = (not w_is_heavy and not w_is_swords)
 	if right_pistol_model != null:
@@ -875,6 +879,27 @@ func _toggle_zipline() -> void:
 	var vp := get_viewport().get_visible_rect().size * 0.5
 	var ray_from := camera.project_ray_origin(vp)
 	var ray_dir := camera.project_ray_normal(vp)
+	# Magnetic Hook-Anchor snap (checks glowing floor 1-3 anchors first, falls back to free raycast!)
+	var best_anchor := Vector3.INF
+	var best_dot := 0.88
+	if main_ref != null and "hook_anchors" in main_ref:
+		for ap in main_ref.hook_anchors:
+			var a_pos: Vector3 = ap
+			var to_a := a_pos - ray_from
+			var dist := to_a.length()
+			if dist > 2.8 and dist < 95.0:
+				var d := to_a.normalized().dot(ray_dir)
+				if d > best_dot:
+					best_dot = d
+					best_anchor = a_pos
+	if best_anchor.is_finite():
+		zip_target = best_anchor
+		zip_active = true
+		wall_running = false
+		slide_timer = 0.0
+		main_ref.play_sfx("wall_kick")
+		main_ref.show_banner("HOOK-ANKER!", Color(0.28, 0.96, 0.72))
+		return
 	var q := PhysicsRayQueryParameters3D.create(ray_from, ray_from + ray_dir * 95.0)
 	q.collision_mask = 1 # World walls, pillars, balconies & ceiling
 	var hit := get_world_3d().direct_space_state.intersect_ray(q)
@@ -1204,7 +1229,12 @@ func _handle_attack() -> void:
 		fire_cooldown = 0.65 if infinite_fire else 1.2
 		recoil = 0.48
 		shake = maxf(shake, 0.16)
-		main_ref.spawn_land_shark(origin, dir)
+		main_ref.spawn_land_shark(origin, dir, false)
+	elif weapon == "landshark_sticky":
+		fire_cooldown = 0.65 if infinite_fire else 1.2
+		recoil = 0.48
+		shake = maxf(shake, 0.16)
+		main_ref.spawn_land_shark(origin, dir, true)
 	elif weapon == "dualswords":
 		fire_cooldown = 0.24
 		recoil = 0.48
