@@ -115,26 +115,27 @@ func setup(p_type: String, p_wave: int, p_main: Node, p_player: CharacterBody3D)
 	collision_mask = 1 | 4 # Collides with Schwarz Lobby walls/columns & other enemies!
 
 	if enemy_type == "super_heavy":
-		max_hp = 220.0 # Fixed 220 HP Super Heavy (replaces Red Robot)
+		max_hp = 220.0 + float(maxi(0, p_wave - 15)) * 12.0
 	elif enemy_type == "shield_breacher":
-		max_hp = 135.0 + p_wave * 10.0
+		max_hp = 110.0 + p_wave * 6.0
 	elif enemy_type == "heavy":
-		max_hp = 145.0 + p_wave * 15.0
+		max_hp = 120.0 + p_wave * 8.0
 	elif enemy_type == "katana_ninja":
-		max_hp = 92.0 + p_wave * 6.0
+		max_hp = 75.0 + p_wave * 4.0
 	elif enemy_type == "kamikaze":
-		max_hp = 60.0 + p_wave * 4.0
+		max_hp = 55.0 + p_wave * 3.0
 	elif enemy_type == "laser_sniper":
-		max_hp = 72.0 + p_wave * 5.0
+		max_hp = 65.0 + p_wave * 4.0
 	elif enemy_type == "shotgun_flanker":
-		max_hp = 105.0 + p_wave * 8.0
+		max_hp = 85.0 + p_wave * 5.0
 	elif enemy_type == "drone" or enemy_type == "support_drone":
-		max_hp = 75.0 + p_wave * 6.0
+		max_hp = 65.0 + p_wave * 4.0
 	else:
-		max_hp = 80.0 + p_wave * 8.0
+		max_hp = 65.0 + p_wave * 4.0
 	hp = max_hp
 	if main_ref != null and "game_mode" in main_ref and main_ref.game_mode == "all_guns":
-		dmg_mult = 2.0 # Double enemy damage in all_guns mode!
+		# Smooth damage curve: W1 = 0.45x, W10 = 0.81x, W20 = 1.20x, W30 = 1.60x, W40+ = 2.00x
+		dmg_mult = clampf(0.45 + (float(maxi(1, p_wave) - 1) / 29.0) * 1.15, 0.45, 2.0)
 
 	# Tight form-fitting Capsule collider matching actual silhouette
 	var col := CollisionShape3D.new()
@@ -579,7 +580,8 @@ func apply_floor_tier(tier: int) -> void:
 			body_mat.emission_energy_multiplier = maxf(body_mat.emission_energy_multiplier, 1.6)
 	hp = max_hp
 	if main_ref != null and "game_mode" in main_ref and main_ref.game_mode == "all_guns":
-		dmg_mult = 2.0 # Double enemy damage in all_guns mode!
+		var w_cur: int = int(main_ref.wave) if ("wave" in main_ref) else tier
+		dmg_mult = clampf(0.45 + (float(maxi(1, w_cur) - 1) / 29.0) * 1.15, 0.45, 2.0)
 
 func _attach_enemy_weapon(scn_name: String, sc: float, pos: Vector3, rot_deg: Vector3 = Vector3.ZERO) -> void:
 	var wscn: PackedScene = load("res://assets/weapons/fc/" + scn_name)
@@ -1790,7 +1792,7 @@ func _physics_process(delta: float) -> void:
 			if enemy_type != "drone" and enemy_type != "support_drone":
 				mag_ammo -= 1
 			# Distinct weapon firing & SFX per enemy archetype!
-			var base_cd := 0.85
+			var base_cd := 1.05
 			if enemy_type == "shotgun_flanker":
 				# Pump Shotgun: 5-pellet spread + booming shotgun SFX!
 				for _pi in range(5):
@@ -1798,7 +1800,7 @@ func _physics_process(delta: float) -> void:
 					main_ref.spawn_bullet(gun_pos, s_dir.normalized(), false, 6.0 * dmg_mult, 68.0, 4.8)
 				if main_ref != null:
 					main_ref.play_sfx_at("rocket", gun_pos)
-				base_cd = 1.15
+				base_cd = 1.35
 			else:
 				var e_speed := 82.0
 				var e_drop := 4.5
@@ -1810,7 +1812,7 @@ func _physics_process(delta: float) -> void:
 					e_speed = 115.0
 					e_drop = 2.8
 					e_sfx = "rifle"
-					base_cd = 0.55
+					base_cd = 0.78
 				elif enemy_type == "super_heavy":
 					# Heavy LMG: heavy suppression fire + booming roar!
 					dmg = 15.0 * dmg_mult
@@ -1818,21 +1820,21 @@ func _physics_process(delta: float) -> void:
 					e_drop = 2.2
 					e_sfx = "rocket"
 					e_spread = 0.03
-					base_cd = 0.42
+					base_cd = 0.62
 				elif enemy_type == "drone" or enemy_type == "support_drone":
 					# Tactical pulse turret!
 					dmg = 7.5 * dmg_mult
 					e_speed = 95.0
 					e_drop = 1.5
 					e_sfx = "silenced"
-					base_cd = 0.90
+					base_cd = 1.05
 				elif enemy_type == "shield_breacher":
 					# Riot Shield sidearm!
 					dmg = 8.5 * dmg_mult
 					e_speed = 78.0
 					e_drop = 4.5
 					e_sfx = "shoot"
-					base_cd = 1.05
+					base_cd = 1.20
 				var gscale: float = main_ref.gravity_scale if main_ref != null else 1.0
 				var dist_t := gun_pos.distance_to(telegraph_target)
 				var flight_t := dist_t / e_speed

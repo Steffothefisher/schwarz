@@ -63,7 +63,7 @@ var bullet_cam_enemy: Enemy = null
 var bullet_cam_node: Camera3D = null
 var bullet_cam_slug: MeshInstance3D = null
 var gravity_scale: float = 1.0
-var base_time_scale: float = 0.8
+var base_time_scale: float = 0.6
 var destruction_mult: float = 1.0
 var mouse_sensitivity: float = 0.5
 var world_env: Environment = null
@@ -1476,7 +1476,7 @@ func _load_settings() -> void:
 	gravity_scale = float(cfg.get_value("gameplay", "gravity_scale", gravity_scale))
 	base_time_scale = float(cfg.get_value("gameplay", "base_time_scale", base_time_scale))
 	if base_time_scale <= 0.0:
-		base_time_scale = 0.8 # Always start unfrozen; 0.0 is allowed live for screenshots!
+		base_time_scale = 0.6 # Always start unfrozen; 0.0 is allowed live for screenshots!
 	destruction_mult = float(cfg.get_value("gameplay", "destruction_mult", destruction_mult))
 	var want_fs := bool(cfg.get_value("display", "fullscreen", false))
 	if want_fs:
@@ -1605,11 +1605,11 @@ func spawn_wave(w: int) -> void:
 		show_banner("SPIRAL PHASE %d / 30 — 50 ENEMIES (5 PER FLOOR)!" % spiral_phase, Color(0.98, 0.78, 0.22))
 		return
 
-	var enemy_mult: int = 2 # Double enemies on ALL maps!
 	var cap_max: int = MAX_ENEMIES
-	var raw_count := (6 + w * 2) * enemy_mult # Doubled enemies per round!
-	var raw_super_heavy: int = int(w / 5) * enemy_mult
-	var raw_drones: int = (int((w - 15) / 5) if w >= 20 else 0) * enemy_mult
+	# Smooth 1-30 difficulty ramp (old brutal Wave 5 intensity now lands around Wave 30!)
+	var raw_count := int(round(6.0 + float(w) * 1.45)) # W1=7, W5=13, W10=21, W20=35, W30=50, W38+=60 cap
+	var raw_super_heavy: int = int((w - 10) / 5) if w >= 15 else 0 # First Super Heavy at W15
+	var raw_drones: int = int((w - 15) / 5) if w >= 20 else 0 # First Drones at W20
 	var drone_count: int = mini(raw_drones, cap_max)
 	var super_heavy_count: int = mini(raw_super_heavy, maxi(0, cap_max - drone_count))
 	var count: int = mini(raw_count, maxi(0, cap_max - super_heavy_count - drone_count))
@@ -1625,11 +1625,11 @@ func spawn_wave(w: int) -> void:
 		show_banner("WAVE %d — HOSTILES DETECTED" % w, Color(0.22, 0.74, 0.97))
 	for i in count:
 		var slot: int = i % 5
-		var etype := "super_heavy" if (w >= 10 and i == count - 1) else (
-			"shield_breacher" if (w >= 3 and slot == 2) else (
-			"katana_ninja" if (w >= 2 and slot == 1) else (
-			"shotgun_flanker" if (w >= 3 and slot == 0) else (
-			"heavy" if (w >= 7 and slot == 3) else "trooper"))))
+		var etype := "super_heavy" if (w >= 25 and i == count - 1) else (
+			"shield_breacher" if (w >= 12 and slot == 2) else (
+			"katana_ninja" if (w >= 4 and slot == 1) else (
+			"shotgun_flanker" if (w >= 8 and slot == 0) else (
+			"heavy" if (w >= 16 and slot == 3) else "trooper"))))
 		var e := Enemy.new()
 		add_child(e)
 		e.setup(etype, w, self, player)

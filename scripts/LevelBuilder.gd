@@ -1398,6 +1398,73 @@ static func _build_disco(main: Node) -> void:
 	dsign.position = Vector3(0.0, 9.5, -42.0)
 	main.level_root.add_child(dsign)
 
+	# Outer-wall perimeter neon strips, vertical sconces & wall-wash lights so edges are bright & readable!
+	var side_strip_m := BoxMesh.new()
+	side_strip_m.size = Vector3(0.18, 0.28, 114.0)
+	var end_strip_m := BoxMesh.new()
+	end_strip_m.size = Vector3(39.0, 0.28, 0.18)
+	var sconce_m := BoxMesh.new()
+	sconce_m.size = Vector3(0.22, 6.2, 0.34)
+	var end_sconce_m := BoxMesh.new()
+	end_sconce_m.size = Vector3(0.34, 6.2, 0.22)
+
+	for sgn in [-1.0, 1.0]:
+		var wx: float = sgn * 19.65
+		var s_col: Color = Color(1.0, 0.18, 0.72) if sgn < 0.0 else Color(0.14, 0.92, 1.0)
+		var smat := StandardMaterial3D.new()
+		smat.albedo_color = s_col
+		smat.emission_enabled = true
+		smat.emission = s_col
+		smat.emission_energy_multiplier = 2.8
+		# Lower & upper full-length perimeter LED strips
+		_add_mesh(main, side_strip_m, Vector3(wx, 2.8, 0.0), Vector3.ZERO, smat)
+		_add_mesh(main, side_strip_m, Vector3(wx, 9.2, 0.0), Vector3.ZERO, smat)
+		_add_mesh(main, side_strip_m, Vector3(wx, 15.2, 0.0), Vector3.ZERO, smat)
+		# Vertical glowing wall sconces + wall-wash OmniLight3Ds along the entire side wall
+		var side_zs := [-46.0, -30.0, -14.0, 2.0, 18.0, 34.0, 48.0]
+		for si in range(side_zs.size()):
+			var wz: float = side_zs[si]
+			var wcol: Color = palette[(si + (0 if sgn < 0.0 else 3)) % palette.size()]
+			var vmat := StandardMaterial3D.new()
+			vmat.albedo_color = wcol
+			vmat.emission_enabled = true
+			vmat.emission = wcol
+			vmat.emission_energy_multiplier = 3.0
+			_add_mesh(main, sconce_m, Vector3(wx, 8.8, wz), Vector3.ZERO, vmat)
+			var wl := OmniLight3D.new()
+			wl.position = Vector3(sgn * 17.8, 8.6, wz)
+			wl.light_color = wcol.lerp(Color.WHITE, 0.25)
+			wl.light_energy = 3.4
+			wl.omni_range = 24.0
+			wl.shadow_enabled = false
+			main.level_root.add_child(wl)
+			if "disco_lights" in main:
+				main.disco_lights.append(wl)
+
+	# North & South outer end walls (behind DJ booth & behind player spawn)
+	for esgn in [-1.0, 1.0]:
+		var ez: float = esgn * 57.6
+		var ecol: Color = Color(0.68, 0.24, 1.0) if esgn < 0.0 else Color(0.22, 0.88, 1.0)
+		var emat_end := StandardMaterial3D.new()
+		emat_end.albedo_color = ecol
+		emat_end.emission_enabled = true
+		emat_end.emission = ecol
+		emat_end.emission_energy_multiplier = 2.8
+		_add_mesh(main, end_strip_m, Vector3(0.0, 3.0, ez), Vector3.ZERO, emat_end)
+		_add_mesh(main, end_strip_m, Vector3(0.0, 9.6, ez), Vector3.ZERO, emat_end)
+		_add_mesh(main, end_strip_m, Vector3(0.0, 15.2, ez), Vector3.ZERO, emat_end)
+		for ex in [-12.0, 0.0, 12.0]:
+			_add_mesh(main, end_sconce_m, Vector3(ex, 8.8, ez), Vector3.ZERO, emat_end)
+			var el := OmniLight3D.new()
+			el.position = Vector3(ex, 8.4, esgn * 54.5)
+			el.light_color = ecol.lerp(Color.WHITE, 0.30)
+			el.light_energy = 3.6
+			el.omni_range = 26.0
+			el.shadow_enabled = false
+			main.level_root.add_child(el)
+			if "disco_lights" in main:
+				main.disco_lights.append(el)
+
 static func _build_dust2(main: Node) -> void:
 	# Iconic Dust 2 inspired 3-lane desert sandstone arena (Mid Doors, A-Long, A-Short/Catwalk, B-Tunnels, Sites A & B!)
 	var sand_floor := _make_mat(Color(0.76, 0.64, 0.44), 0.92, 0.02, main.concrete_mat_pbr, 0.18)

@@ -115,7 +115,7 @@ func _ready() -> void:
 			next_track()
 	)
 	add_child(music_player)
-	play_track(2) # Start at Track 3 (Concrete Mist), then 4 -> 5 -> 1 -> 2 -> 3!
+	play_track(3) # Start at Track 4 (Solar Dub), then 5 -> 1 -> 2 -> 3 -> 4!
 
 func _load_mp3_stream(res_path: String) -> AudioStream:
 	if res_path.to_lower().ends_with(".wav"):
