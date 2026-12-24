@@ -30,6 +30,26 @@ func setup(p_kind: String, p_origin: Vector3, p_vel: Vector3, p_from_player: boo
 	damage = p_damage
 	main_ref = p_main
 
+	# Attach hybrid Ribbon-Trail + subtle Sonic Shockwave Rings!
+	if kind in ["bullet", "rocket", "grenade", "nail", "arrow", "explosive_bolt", "fire_bolt", "molotov", "sticky"]:
+		var tr_script: GDScript = load("res://scripts/ProjectileTrail.gd")
+		var tr := tr_script.new() as Node3D
+		tr.name = "ProjectileTrail"
+		if kind in ["rocket", "grenade", "molotov", "explosive_bolt", "fire_bolt", "sticky"]:
+			tr.set("trail_color", Color(1.0, 0.55, 0.2, 0.70)) # Warm orange for explosives!
+			tr.set("ring_interval_dist", 2.5)
+			tr.set("ring_alpha", 0.34)
+		elif not from_player:
+			tr.set("trail_color", Color(1.0, 0.36, 0.32, 0.52)) # Subtle crimson-white for enemy bullets
+			tr.set("ring_start_color", Color(1.0, 0.22, 0.18)) # Red -> White-Gray ring fade!
+			tr.set("ring_interval_dist", 2.5)
+			tr.set("ring_alpha", 0.34)
+		else:
+			tr.set("trail_color", Color(0.85, 0.92, 1.0, 0.55)) # Crisp white-blue for player bullets
+			tr.set("ring_interval_dist", 2.5)
+			tr.set("ring_alpha", 0.34)
+		add_child(tr)
+
 	if kind == "bullet":
 		life = 2.2
 		_build_bullet_visual()
@@ -115,36 +135,7 @@ func _build_bullet_visual() -> void:
 	smat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	streak.material_override = smat
 	add_child(streak)
-
-	# Outer air-distortion wake cone with real Refraction Shader (Phase 3.3!)
-	var wake := MeshInstance3D.new()
-	var wcyl := CylinderMesh.new()
-	wcyl.top_radius = 0.012
-	wcyl.bottom_radius = 0.045
-	wcyl.height = 0.72 if from_player else 0.58
-	wake.mesh = wcyl
-	wake.rotation_degrees = Vector3(90, 0, 0)
-	wake.position = Vector3(0, 0, wcyl.height * 0.52)
-	var wshader := Shader.new()
-	wshader.code = """
-shader_type spatial;
-render_mode unshaded, cull_disabled, depth_draw_never;
-uniform sampler2D SCREEN_TEX : hint_screen_texture, filter_linear_mipmap;
-uniform float strength = 0.016;
-void fragment() {
-	float fade = smoothstep(0.0, 0.35, UV.y) * (1.0 - smoothstep(0.55, 1.0, UV.y));
-	float ripple = sin(UV.y * 28.0 - TIME * 18.0) * 0.5 + 0.5;
-	vec2 offset = vec2((UV.x - 0.5) * ripple, ripple * 0.35) * strength * fade;
-	vec3 refr = texture(SCREEN_TEX, SCREEN_UV + offset).rgb;
-	vec3 tint = vec3(0.82, 0.96, 0.92);
-	ALBEDO = mix(refr, tint, 0.14 * fade);
-	ALPHA = fade * 0.42;
-}
-"""
-	var wmat := ShaderMaterial.new()
-	wmat.shader = wshader
-	wake.material_override = wmat
-	add_child(wake)
+	# Old refraction wake cone removed — clean hybrid Ribbon-Trail + Sonic Rings handled by ProjectileTrail.gd!
 
 func _build_rocket_visual() -> void:
 	visual_mesh = MeshInstance3D.new()
@@ -500,7 +491,7 @@ func _physics_process(delta: float) -> void:
 		if global_position.y <= 0.14:
 			if main_ref != null and randf() < 0.35:
 				main_ref.spawn_fire_pool(Vector3(global_position.x, 0.05, global_position.z))
-			queue_free()
+			_finish()
 			return
 		if visual_mesh != null:
 			var t: float = clampf(1.0 - (life / 1.35), 0.0, 1.0)
@@ -555,7 +546,7 @@ func _physics_process(delta: float) -> void:
 			var target: Vector3 = main_ref.player.global_position + Vector3(0, 1.35, 0)
 			var to_p: Vector3 = target - global_position
 			if to_p.length() < 1.6:
-				queue_free()
+				_finish()
 				return
 			velocity = velocity.lerp(to_p.normalized() * 51.0, minf(1.0, delta * 7.5))
 	elif kind == "molotov":
@@ -578,24 +569,11 @@ func _physics_process(delta: float) -> void:
 		if kind == "rocket":
 			_explode(5.0, 220.0, "ROCKET BOOM!")
 		else:
-			queue_free()
+			_finish()
 		return
 
 	var next_pos: Vector3 = global_position + velocity * delta
-
-	# Spawn Schwarz air-ripple rings along bullet/rocket trajectory
-	if kind == "bullet" or kind == "rocket":
-		ripple_timer -= delta
-		if ripple_timer <= 0.0:
-			ripple_timer = 0.04 if Engine.time_scale < 0.5 else 0.06
-			var dir := velocity.normalized()
-			var col := Color(0.85, 0.96, 1.0, 0.12) if from_player else Color(1.0, 0.72, 0.76, 0.12)
-			if kind == "rocket":
-				col = Color(1.0, 0.78, 0.45, 0.45)
-			if kind == "rocket":
-				main_ref.spawn_ripple(global_position - dir * 0.45, dir, col, 2.4, 0.12, 0.2)
-			else:
-				main_ref.spawn_ripple(global_position - dir * 0.35, dir, col, 0.22, 0.04, 0.068)
+	# Old time-based spawn_ripple() removed — clean distance-based sonic rings run in ProjectileTrail.gd!
 
 	# Dual Swords Automatic Projectile Deflect & Reflect (Jedi / Ghostrunner style!)
 	if kind == "bullet" and not from_player and main_ref.player != null and main_ref.player.weapon == "dualswords":
@@ -681,7 +659,7 @@ func _physics_process(delta: float) -> void:
 			main_ref.spawn_fire_pool(Vector3(hit_pos.x, maxf(0.05, hit_pos.y), hit_pos.z))
 			main_ref.play_sfx_at("glass_break", hit_pos)
 			main_ref.show_banner("MOLOTOV!", Color(1.0, 0.45, 0.1))
-			queue_free()
+			_finish()
 			return
 		elif kind == "boomerang":
 			if collider != null and collider.has_method("take_damage"):
@@ -715,7 +693,7 @@ func _physics_process(delta: float) -> void:
 				if _try_pierce_wall(hit_pos):
 					return
 				main_ref.play_sfx_at("knife_impact", hit_pos)
-			queue_free()
+			_finish()
 			return
 		elif kind == "nail":
 			if collider != null and collider.has_method("take_damage"):
@@ -735,7 +713,7 @@ func _physics_process(delta: float) -> void:
 				if _try_pierce_wall(hit_pos):
 					return
 				main_ref.play_sfx_at("ricochet", hit_pos)
-			queue_free()
+			_finish()
 			return
 		elif kind == "saw":
 			if collider != null and collider.has_method("take_damage"):
@@ -754,7 +732,7 @@ func _physics_process(delta: float) -> void:
 					velocity = velocity.bounce(hit_norm)
 					global_position = hit_pos + hit_norm * 0.35
 					return
-				queue_free()
+				_finish()
 				return
 		elif kind == "sticky":
 			if collider is Node3D:
@@ -777,7 +755,7 @@ func _physics_process(delta: float) -> void:
 				collider.take_damage(damage * (2.5 if is_hs else 1.0), is_hs, hit_pos, velocity.normalized())
 			else:
 				main_ref.spawn_wall_impact(hit_pos, hit_norm)
-			queue_free()
+			_finish()
 			return
 		elif kind == "flame":
 			if collider != null and collider.has_method("take_damage"):
@@ -786,7 +764,7 @@ func _physics_process(delta: float) -> void:
 				collider.take_damage(damage, false, hit_pos, velocity.normalized())
 			elif randf() < 0.28:
 				main_ref.spawn_fire_pool(hit_pos + hit_norm * 0.25)
-			queue_free()
+			_finish()
 			return
 		elif kind == "arrow":
 			if collider != null and collider.has_method("take_damage"):
@@ -798,7 +776,7 @@ func _physics_process(delta: float) -> void:
 				collider.take_damage(damage * (2.8 if is_hs else 1.0), is_hs, hit_pos, velocity.normalized())
 			else:
 				main_ref.spawn_wall_impact(hit_pos, hit_norm)
-			queue_free()
+			_finish()
 			return
 		elif kind == "balloon_bolt":
 			if collider != null and collider.has_method("attach_balloon"):
@@ -811,7 +789,7 @@ func _physics_process(delta: float) -> void:
 				collider.take_damage(damage, false, hit_pos, velocity.normalized())
 			else:
 				main_ref.spawn_wall_impact(hit_pos, hit_norm)
-			queue_free()
+			_finish()
 			return
 		elif kind == "fire_bolt":
 			if collider != null and collider.has_method("take_damage"):
@@ -826,7 +804,7 @@ func _physics_process(delta: float) -> void:
 			else:
 				main_ref.spawn_wall_impact(hit_pos, hit_norm)
 				main_ref.spawn_fire_pool(hit_pos + hit_norm * 0.25)
-			queue_free()
+			_finish()
 			return
 		elif kind == "explosive_bolt":
 			if collider is Node3D:
@@ -885,7 +863,7 @@ func _physics_process(delta: float) -> void:
 					main_ref.play_sfx_at("ricochet", hit_pos)
 					return
 				main_ref.play_sfx_at("bullet_impact", hit_pos)
-			queue_free()
+			_finish()
 			return
 
 	global_position = next_pos
@@ -896,7 +874,12 @@ func _try_pierce_wall(hit_pos: Vector3) -> bool:
 	global_position = hit_pos + velocity.normalized() * 0.45
 	return true
 
+func _finish() -> void:
+	if has_node("ProjectileTrail"):
+		get_node("ProjectileTrail").call("detach_and_fade")
+	queue_free()
+
 func _explode(radius: float, max_dmg: float, label: String) -> void:
 	if main_ref != null:
 		main_ref.trigger_explosion(global_position, radius, max_dmg, label)
-	queue_free()
+	_finish()

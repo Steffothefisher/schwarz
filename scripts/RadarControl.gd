@@ -50,12 +50,22 @@ func _draw() -> void:
 			var my: float = (mp.z + hall_l * 0.5) * sz
 			draw_rect(Rect2(mx - 2.0, my - 2.0, 4.0, 4.0), Color(0.25, 0.82, 1.0), true)
 
-	# Enemies
+	# Enemies (with elevation indicator: ▲ above you on balcony, ▼ below you, ● same level!)
+	var py_ref: float = main_ref.player.global_position.y
 	for e in main_ref.enemies:
 		if is_instance_valid(e) and not e.dying:
 			var ep: Vector3 = e.global_position
 			var col := Color(0.98, 0.82, 0.12) if e.enemy_type == "drone" else (Color(0.98, 0.45, 0.08) if e.enemy_type == "heavy" else Color(0.95, 0.22, 0.28))
-			draw_circle(Vector2((ep.x + hall_w * 0.5) * sx, (ep.z + hall_l * 0.5) * sz), 3.0, col)
+			var pt := Vector2((ep.x + hall_w * 0.5) * sx, (ep.z + hall_l * 0.5) * sz)
+			var dy: float = ep.y - py_ref
+			if dy > 2.5:
+				# Above player (e.g. balcony!) -> bright upward triangle ▲
+				draw_colored_polygon(PackedVector2Array([pt + Vector2(0, -4.4), pt + Vector2(-3.8, 3.0), pt + Vector2(3.8, 3.0)]), Color(1.0, 0.72, 0.18))
+			elif dy < -2.5:
+				# Below player -> smaller downward triangle ▼
+				draw_colored_polygon(PackedVector2Array([pt + Vector2(0, 3.6), pt + Vector2(-3.0, -2.6), pt + Vector2(3.0, -2.6)]), col.darkened(0.25))
+			else:
+				draw_circle(pt, 3.0, col)
 
 	# Player + facing line
 	var p: CharacterBody3D = main_ref.player

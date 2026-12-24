@@ -31,6 +31,9 @@ static func build_map(main: Node, lvl: String) -> bool:
 		"dust2":
 			_build_dust2(main)
 			return true
+		"ai_arena":
+			_build_ai_arena(main)
+			return true
 	return false
 
 static func _make_mat(col: Color, rough: float = 0.78, metal: float = 0.05, tex_src: StandardMaterial3D = null, uv_s: float = 0.25) -> StandardMaterial3D:
@@ -67,10 +70,9 @@ static func _add_cyl_col(main: Node, pos: Vector3, r: float, h: float, mat: Mate
 	sb.collision_mask = 0
 	sb.position = pos
 	var cs := CollisionShape3D.new()
-	var cs_cyl := CylinderShape3D.new()
-	cs_cyl.radius = r
-	cs_cyl.height = h
-	cs.shape = cs_cyl
+	var cs_box := BoxShape3D.new()
+	cs_box.size = Vector3(r * 1.85, h, r * 1.85) # Supports non-uniform level_root scale cleanly in Jolt!
+	cs.shape = cs_box
 	sb.add_child(cs)
 	main.level_root.add_child(sb)
 
@@ -296,7 +298,7 @@ static func _build_city(main: Node) -> void:
 	# Flanked buildings forming a multi-tier urban canyon!
 	for side in [-1.0, 1.0]:
 		var bx: float = float(side) * 34.0
-		# Tier 2 balconies / fire escapes (y = 8.0m)
+		# Tier 2 balconies / fire escapes (y = 8.0m) — smooth curved corner ramps added by Main._add_corner_spiral_ramps()
 		main._add_static_box(Vector3(side * 22.0, 7.6, 0), Vector3(7.5, 0.8, 104.0), tower_mat)
 		main._add_static_box(Vector3(side * 18.4, 8.6, 0), Vector3(0.35, 1.2, 104.0), neon_c if side < 0 else neon_m, false)
 		# Tier 3 rooftops (y = 16.0m)
@@ -1283,23 +1285,7 @@ static func _build_disco(main: Node) -> void:
 		_add_hook_anchor(main, Vector3(sgn * 14.5, balc_h + 1.8, -12.0))
 		_add_hook_anchor(main, Vector3(sgn * 14.5, balc_h + 1.8, -34.0))
 
-		# Wide Stairs along left & right edges climbing smoothly from floor (z=42) to VIP balcony (z=26)
-		var steps := 14
-		for si in range(steps):
-			var frac := float(si + 1) / float(steps)
-			var sy := balc_h * frac
-			var sz := 44.0 - frac * 16.0
-			_add_solid(main, Vector3(6.4, sy, 1.25), Vector3(bx, sy * 0.5, sz), rail_mat)
-
-	# Second set of north-edge stairs descending at the DJ end
-	for sgn in [-1.0, 1.0]:
-		var bx2: float = sgn * 16.5
-		var steps2 := 14
-		for si in range(steps2):
-			var frac := float(si + 1) / float(steps2)
-			var sy := balc_h * frac
-			var sz := -56.0 + frac * 12.0
-			_add_solid(main, Vector3(6.4, sy, 1.1), Vector3(bx2, sy * 0.5, sz), rail_mat)
+	# Smooth curved spiral ramps at SW/SO/NW/NO are added by Main._add_corner_spiral_ramps()
 
 	# DJ Booth & 20-bar Glowing Equalizer Wall at North End (z = -38)
 	_add_solid(main, Vector3(11.0, 1.6, 3.2), Vector3(0.0, 0.8, -38.0), speaker_mat)
@@ -1558,3 +1544,50 @@ static func _build_dust2(main: Node) -> void:
 	_add_hook_anchor(main, Vector3(25.0, 4.5, -24.0))
 	_add_hook_anchor(main, Vector3(-26.0, 4.5, -24.0))
 	_add_hook_anchor(main, Vector3(9.5, 4.5, -16.0))
+
+static func _build_ai_arena(main: Node) -> void:
+	# Symmetrical 88 x 64 m 20v20 AI Sandbox Arena (Blue on -X West, Red on +X East)
+	_set_env(main, Color(0.06, 0.08, 0.11), Color(0.32, 0.36, 0.44), 0.22, Color(0.92, 0.96, 1.0), 0.95, 1.05)
+	var floor_mat := _make_mat(Color(0.14, 0.16, 0.20), 0.72, 0.12, main.concrete_mat_pbr, 0.18)
+	var wall_mat := _make_mat(Color(0.18, 0.20, 0.25), 0.65, 0.18, main.wall_mat_pbr, 0.20)
+	var cover_mat := _make_mat(Color(0.28, 0.32, 0.38), 0.55, 0.22)
+	var blue_glow := StandardMaterial3D.new()
+	blue_glow.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	blue_glow.albedo_color = Color(0.18, 0.62, 1.0)
+	var red_glow := StandardMaterial3D.new()
+	red_glow.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	red_glow.albedo_color = Color(1.0, 0.24, 0.22)
+
+	var w := 88.0; var l := 64.0
+	_add_solid(main, Vector3(w, 1.0, l), Vector3(0.0, -0.5, 0.0), floor_mat)
+	_add_solid(main, Vector3(1.5, 14.0, l), Vector3(-w * 0.5, 7.0, 0.0), wall_mat)
+	_add_solid(main, Vector3(1.5, 14.0, l), Vector3(w * 0.5, 7.0, 0.0), wall_mat)
+	_add_solid(main, Vector3(w, 14.0, 1.5), Vector3(0.0, 7.0, -l * 0.5), wall_mat)
+	_add_solid(main, Vector3(w, 14.0, 1.5), Vector3(0.0, 7.0, l * 0.5), wall_mat)
+	# Team neon end strips (Blue = West, Red = East)
+	_add_mesh(main, _make_box_mesh(Vector3(0.4, 1.4, l - 4.0)), Vector3(-w * 0.5 + 1.0, 2.2, 0.0), Vector3.ZERO, blue_glow)
+	_add_mesh(main, _make_box_mesh(Vector3(0.4, 1.4, l - 4.0)), Vector3(w * 0.5 - 1.0, 2.2, 0.0), Vector3.ZERO, red_glow)
+	# Elevated south spectator balcony for the player (y = 8.5m)
+	_add_solid(main, Vector3(30.0, 0.8, 7.0), Vector3(0.0, 8.1, l * 0.5 - 4.0), cover_mat)
+
+	# Symmetrical tactical cover blocks & flanking pillars
+	for cx in [-20.0, 0.0, 20.0]:
+		for cz in [-16.0, 0.0, 16.0]:
+			if cx == 0.0 and cz == 0.0:
+				_add_solid(main, Vector3(2.8, 2.6, 8.0), Vector3(0.0, 1.3, 0.0), cover_mat)
+			else:
+				_add_solid(main, Vector3(2.8, 4.2, 2.8), Vector3(cx, 2.1, cz), cover_mat)
+	for side_x in [-11.0, 11.0]:
+		for lz in [-10.0, 10.0]:
+			_add_solid(main, Vector3(2.0, 1.8, 5.2), Vector3(side_x, 0.9, lz), cover_mat)
+
+	# Bright overhead arena lights
+	for lx in [-24.0, 0.0, 24.0]:
+		for lz in [-16.0, 16.0]:
+			var lcol := Color(0.72, 0.88, 1.0) if lx < 0 else (Color(1.0, 0.78, 0.76) if lx > 0 else Color(0.95, 0.96, 1.0))
+			_add_light(main, Vector3(lx, 13.0, lz), lcol, 4.2, 42.0)
+
+static func _make_box_mesh(sz: Vector3) -> BoxMesh:
+	var bm := BoxMesh.new()
+	bm.size = sz
+	return bm

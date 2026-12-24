@@ -50,9 +50,9 @@ func setup(pos: Vector3, sz: Vector3, mode: String, mat: Material, trigger_radiu
 	area.monitoring = true
 	area.monitorable = false
 	var cs := CollisionShape3D.new()
-	var sph := SphereShape3D.new()
-	sph.radius = trigger_radius
-	cs.shape = sph
+	var bsh := BoxShape3D.new()
+	bsh.size = Vector3(trigger_radius * 2.0, sz.y + 2.0, trigger_radius * 2.0)
+	cs.shape = bsh
 	area.position = Vector3(0.0, sz.y * 0.4, 0.0)
 	area.add_child(cs)
 	area.body_entered.connect(_on_body_entered)

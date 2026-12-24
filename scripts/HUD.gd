@@ -771,7 +771,7 @@ func _make_overlay(title: String, desc: String, btn_text: String, cb: Callable, 
 		_highlight_bt_mode_buttons(selected_unlimited_bt)
 
 		var grid_lbl := Label.new()
-		grid_lbl.text = "SELECT LEVEL (11 MAPS · HOOK [Z] FOR FLOORS 1–3)"
+		grid_lbl.text = "SELECT LEVEL (11 MAPS + RANDOM · HOOK [Z] FOR FLOORS 1–3)"
 		grid_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		grid_lbl.add_theme_font_size_override("font_size", 11)
 		grid_lbl.add_theme_color_override("font_color", Color(0.55, 0.92, 0.75))
@@ -795,6 +795,8 @@ func _make_overlay(title: String, desc: String, btn_text: String, cb: Callable, 
 			["disco", "DISCO", "LED Floor · Beat Lights"],
 			["dust2", "DUST 2", "3-Lane · 2x Enemies"],
 			["spiral", "SPIRAL TOWER", "10 Floors · Cars"],
+			["random", "RANDOM MAP", "Switch Every Wave"],
+			["ai_arena", "AI ARENA 20v20", "Scriptable Blue vs Red"],
 		]
 		for m in maps:
 			var mid: String = m[0]
@@ -875,6 +877,27 @@ func _make_overlay(title: String, desc: String, btn_text: String, cb: Callable, 
 				main_ref.start_wave = wv_opt.get_item_id(idx)
 		)
 		wv_box.add_child(wv_opt)
+
+		var mus_box := HBoxContainer.new()
+		mus_box.add_theme_constant_override("separation", 6)
+		opts_row.add_child(mus_box)
+		var mus_lbl := Label.new()
+		mus_lbl.text = "MUSIC"
+		mus_lbl.add_theme_font_size_override("font_size", 11)
+		mus_lbl.add_theme_color_override("font_color", Color(0.62, 0.68, 0.74))
+		mus_box.add_child(mus_lbl)
+		var mus_opt := OptionButton.new()
+		mus_opt.custom_minimum_size = Vector2(105, 30)
+		mus_opt.add_item("Techno", 0)
+		mus_opt.add_item("Metal", 1)
+		mus_opt.selected = 1
+		mus_opt.item_selected.connect(func(idx: int):
+			if main_ref != null and "sfx" in main_ref and main_ref.sfx != null:
+				var info_txt: String = main_ref.sfx.set_music_genre("metal" if idx == 1 else "techno")
+				if info_txt != "" and main_ref.has_method("show_banner"):
+					main_ref.show_banner("MUSIC: " + info_txt, Color(0.28, 0.92, 1.0))
+		)
+		mus_box.add_child(mus_opt)
 
 	var bind_row := HBoxContainer.new()
 	bind_row.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -1369,6 +1392,10 @@ func set_game_mode(mode_id: String) -> void:
 		var sc: Button = level_cards["spiral"]
 		sc.disabled = (mode_id == "all_guns")
 		sc.modulate.a = 0.35 if (mode_id == "all_guns") else 1.0
+	if level_cards.has("random"):
+		var rc: Button = level_cards["random"]
+		rc.disabled = (mode_id == "spiral_levels")
+		rc.modulate.a = 0.35 if (mode_id == "spiral_levels") else 1.0
 	if main_ref != null:
 		main_ref.game_mode = mode_id
 		if mode_id == "spiral_levels":

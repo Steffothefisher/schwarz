@@ -24,6 +24,14 @@ const TRACKS := [
 	{"name": "Solar Dub", "file": "res://assets/audio/music/07-solar-dub.mp3"},
 	{"name": "Static Bloom", "file": "res://assets/audio/music/10-static-bloom.mp3"},
 ]
+const METAL_TRACKS := [
+	{"name": "Iron Liturgy", "file": "res://assets/audio/music/metal/36-iron-liturgy.mp3"},
+	{"name": "Forge Hammer Pulse", "file": "res://assets/audio/music/metal/37-forge-hammer-pulse.mp3"},
+	{"name": "Chrome Cathedral", "file": "res://assets/audio/music/metal/38-chrome-cathedral.mp3"},
+	{"name": "Neon Foundry", "file": "res://assets/audio/music/metal/39-neon-foundry.mp3"},
+	{"name": "Black Anvil Bass", "file": "res://assets/audio/music/metal/40-black-anvil-bass.mp3"},
+]
+var music_genre: String = "metal"
 
 func _ready() -> void:
 	# Add Schwarz Marble Hall Reverb + Bullet-Time LowPass Filter to Master bus!
@@ -115,7 +123,7 @@ func _ready() -> void:
 			next_track()
 	)
 	add_child(music_player)
-	play_track(3) # Start at Track 4 (Solar Dub), then 5 -> 1 -> 2 -> 3 -> 4!
+	play_track(0) # Start with Metal Track 1 (Iron Liturgy)!
 
 func _load_mp3_stream(res_path: String) -> AudioStream:
 	if res_path.to_lower().ends_with(".wav"):
@@ -144,18 +152,30 @@ func _load_mp3_stream(res_path: String) -> AudioStream:
 			return mp3
 	return null
 
+func _active_tracks() -> Array:
+	return METAL_TRACKS if music_genre == "metal" else TRACKS
+
+func set_music_genre(genre: String) -> String:
+	var g := "metal" if genre.to_lower() == "metal" else "techno"
+	if music_genre == g:
+		return ""
+	music_genre = g
+	return play_track(0 if music_genre == "metal" else 3)
+
 func play_track(idx: int) -> String:
-	current_track_idx = posmod(idx, TRACKS.size())
-	var tinfo: Dictionary = TRACKS[current_track_idx]
-	if not track_cache.has(current_track_idx):
+	var pool: Array = _active_tracks()
+	current_track_idx = posmod(idx, pool.size())
+	var tinfo: Dictionary = pool[current_track_idx]
+	var cache_key := "%s:%d" % [music_genre, current_track_idx]
+	if not track_cache.has(cache_key):
 		var mp3 := _load_mp3_stream(str(tinfo["file"]))
 		if mp3 != null:
-			track_cache[current_track_idx] = mp3
-	if music_player != null and track_cache.has(current_track_idx):
-		music_player.stream = track_cache[current_track_idx]
+			track_cache[cache_key] = mp3
+	if music_player != null and track_cache.has(cache_key):
+		music_player.stream = track_cache[cache_key]
 		if not music_muted:
 			music_player.play()
-	return "[%d/%d] %s" % [current_track_idx + 1, TRACKS.size(), str(tinfo["name"])]
+	return "[%s %d/%d] %s" % [music_genre.to_upper(), current_track_idx + 1, pool.size(), str(tinfo["name"])]
 
 func next_track() -> String:
 	return play_track(current_track_idx + 1)

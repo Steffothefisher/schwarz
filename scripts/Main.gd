@@ -11,8 +11,19 @@ const HALL_H := 26.0
 var is_running: bool = false
 var is_paused: bool = false
 var is_game_over: bool = false
-const ALL_LEVELS := ["lobby", "warehouse", "castle", "cave", "forest", "city", "cellar", "subway", "disco", "dust2", "spiral"]
+const ALL_LEVELS := ["lobby", "warehouse", "castle", "cave", "forest", "city", "cellar", "subway", "disco", "dust2", "spiral", "ai_arena"]
 const ALL_GUNS_LEVELS := ["lobby", "warehouse", "castle", "cave", "forest", "city", "cellar", "subway", "disco", "dust2"]
+var arena_blue: Array = []
+var arena_red: Array = []
+var arena_blue_alive: int = 0
+var arena_red_alive: int = 0
+var arena_match_over: bool = false
+var arena_waiting_start: bool = false
+var arena_blue_profile: Resource = null
+var arena_red_profile: Resource = null
+var arena_blue_config: Resource = null
+var arena_red_config: Resource = null
+var arena_ui: CanvasLayer = null
 const OPEN_MAPS := ["castle", "forest", "city", "dust2", "spiral"]
 const WEATHER_MODES := ["sun", "rain", "fog", "night", "sunrise"]
 var current_level: String = "lobby" # "lobby", "warehouse", "castle", "cave", "forest", "city", "cellar", "subway", "spiral"
@@ -44,11 +55,17 @@ var start_wave: int = 1
 var score: int = 0
 var best_score: int = 0
 var headshots: int = 0
+var total_kills: int = 0
+var wave_kills: int = 0
+var wave_headshots: int = 0
+var wave_best_combo: int = 0
+var wave_start_ms: int = 0
 var combo: int = 0
 var combo_timer: float = 0.0
 var wave_cooldown: float = 0.0
 var bt_blend: float = 0.0 # Smooth 0.0..1.0 Bullet Time transition
 var kill_cam_timer: float = 0.0
+var random_map_mode: bool = false
 var flow_phase: int = 0 # 0=combat, 1=2.0s CLEAR breather, 2=0.3s fade-out -> next map, 3=0.8s orientation before spawn
 var flow_timer: float = 0.0
 var hit_stop_timer: float = 0.0
@@ -591,6 +608,11 @@ func _get_player_spawn_pos(lvl: String) -> Vector3:
 		return Vector3(-10.5, 0.2, 21.0)
 	if lvl == "dust2":
 		return Vector3(-18.0, 0.2, 34.0)
+	if lvl == "ai_arena":
+		return Vector3(0.0, 9.2, 27.5) # Spectator balcony overlooking the 20v20 battlefield!
+	if lvl == "city":
+		# Right by the left balcony stairs (z=64->50) and the first left pillar (x=-13.5, z=36)
+		return Vector3(-18.5, 0.2, 58.0)
 	if lvl == "warehouse":
 		return Vector3(-18.0 * MAP_SCALE_X, 0.2, 36.5 * MAP_SCALE_Z)
 	if lvl == "castle":
@@ -612,22 +634,35 @@ func _load_level_geometry(lvl: String) -> void:
 	disco_ball = null
 	flicker_light = null
 	if level_root != null:
-		level_root.scale = Vector3.ONE if lvl in ["spiral", "disco", "dust2"] else Vector3(MAP_SCALE_X, 1.0, MAP_SCALE_Z)
+		level_root.scale = Vector3.ONE if lvl in ["spiral", "disco", "dust2", "ai_arena"] else Vector3(MAP_SCALE_X, 1.0, MAP_SCALE_Z)
 	if lvl == "warehouse":
 		_build_warehouse_level()
 	elif lvl == "castle":
 		_build_castle_level()
-	elif lvl in ["cave", "forest", "city", "cellar", "subway", "spiral", "disco", "dust2"]:
+	elif lvl in ["cave", "forest", "city", "cellar", "subway", "spiral", "disco", "dust2", "ai_arena"]:
 		var lb_script: GDScript = load("res://scripts/LevelBuilder.gd")
 		lb_script.call("build_map", self, lvl)
 	else:
 		_build_schwarz_lobby()
 	var lb_det: GDScript = load("res://scripts/LevelBuilder.gd")
 	lb_det.call("add_map_details", self, lvl)
-	if not (lvl in ["spiral", "disco", "dust2"]):
+	if not (lvl in ["spiral", "disco", "dust2", "ai_arena"]):
 		_scale_hook_anchors()
-	if lvl != "spiral":
+	if lvl != "spiral" and lvl != "ai_arena":
 		_add_north_enemy_balcony(lvl)
+	if lvl != "ai_arena":
+		_add_corner_spiral_ramps(lvl)
+		_spawn_physics_props(lvl)
+		for b in arena_blue:
+			if is_instance_valid(b):
+				b.queue_free()
+		for r in arena_red:
+			if is_instance_valid(r):
+				r.queue_free()
+		arena_blue.clear()
+		arena_red.clear()
+		if arena_ui != null:
+			arena_ui.visible = false
 	apply_weather(selected_weather)
 
 func _get_north_balcony_info(lvl: String) -> Dictionary:
@@ -641,6 +676,183 @@ func _get_north_balcony_info(lvl: String) -> Dictionary:
 	if lvl == "castle":
 		return {"w": 32.0, "z": -45.5, "y": 5.0, "d": 4.0}
 	return {"w": 34.0, "z": -60.0, "y": 5.0, "d": 4.0}
+
+func _build_spiral_ramp_arc(holder: Node3D, center: Vector3, radius: float, width: float, start_deg: float, end_deg: float, top_y: float, mat: Material, steps: int = 16) -> void:
+	# Seamless curved/spiral ramp built from overlapping sloped slabs (zero steps!)
+	var total_rad: float = deg_to_rad(end_deg - start_deg)
+	var step_rad: float = total_rad / float(steps)
+	var arc_step: float = absf(step_rad) * radius
+	var rise_step: float = top_y / float(steps)
+	var seg_len: float = sqrt(arc_step * arc_step + rise_step * rise_step) * 1.18
+	var slab_thick: float = 0.36
+	for i in range(steps):
+		var t0: float = float(i) / float(steps)
+		var t1: float = float(i + 1) / float(steps)
+		var a0: float = deg_to_rad(start_deg) + total_rad * t0
+		var a1: float = deg_to_rad(start_deg) + total_rad * t1
+		var p0 := Vector3(center.x + cos(a0) * radius, top_y * t0, center.z + sin(a0) * radius)
+		var p1 := Vector3(center.x + cos(a1) * radius, top_y * t1, center.z + sin(a1) * radius)
+		var mid := (p0 + p1) * 0.5
+		var fwd := (p1 - p0).normalized()
+		var right := fwd.cross(Vector3.UP).normalized()
+		if right.length_squared() < 0.001:
+			right = Vector3.RIGHT
+		var up := right.cross(fwd).normalized()
+		var seg_basis := Basis(right, up, -fwd).orthonormalized()
+		var seg_xform := Transform3D(seg_basis, mid - up * (slab_thick * 0.5))
+
+		var mi := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(width, slab_thick, seg_len)
+		mi.mesh = bm
+		mi.material_override = mat
+		mi.transform = seg_xform
+		holder.add_child(mi)
+
+		var sb := StaticBody3D.new()
+		sb.collision_layer = 1
+		sb.collision_mask = 0
+		sb.transform = seg_xform
+		var cs := CollisionShape3D.new()
+		var bs := BoxShape3D.new()
+		bs.size = Vector3(width, slab_thick, seg_len)
+		cs.shape = bs
+		sb.add_child(cs)
+		holder.add_child(sb)
+
+func _get_side_balcony_specs(lvl: String) -> Dictionary:
+	var specs := {
+		"warehouse": {"bx": 31.5, "y": 6.0,  "zs": 42.0, "zn": -42.0, "r": 5.2, "w": 3.2},
+		"lobby":     {"bx": 36.4, "y": 6.65, "zs": 44.0, "zn": -44.0, "r": 5.4, "w": 3.2},
+		"cave":      {"bx": 28.0, "y": 7.5,  "zs": 42.0, "zn": -42.0, "r": 6.2, "w": 3.6},
+		"forest":    {"bx": 24.0, "y": 7.15, "zs": 22.0, "zn": -34.0, "r": 5.8, "w": 3.4},
+		"cellar":    {"bx": 28.0, "y": 6.75, "zs": 44.0, "zn": -44.0, "r": 5.8, "w": 3.6},
+		"subway":    {"bx": 28.0, "y": 6.5,  "zs": 48.0, "zn": -48.0, "r": 5.8, "w": 3.6},
+		"city":      {"bx": 22.0, "y": 8.0,  "zs": 44.0, "zn": -44.0, "r": 6.0, "w": 3.6},
+		"disco":     {"bx": 16.5, "y": 5.6,  "zs": 30.0, "zn": -38.0, "r": 4.4, "w": 3.0},
+	}
+	return specs[lvl] if specs.has(lvl) else {}
+
+func _add_corner_spiral_ramps(lvl: String) -> void:
+	# 4 smooth curved spiral ramps (SW, SO, NW, NO) connecting floor (y=0) to side balconies!
+	var old_r := get_node_or_null("CornerSpiralRamps_Active")
+	if old_r != null:
+		old_r.queue_free()
+	var sp: Dictionary = _get_side_balcony_specs(lvl)
+	if sp.is_empty():
+		return
+	var bx: float = float(sp["bx"])
+	var top_y: float = float(sp["y"])
+	var zs: float = float(sp["zs"])
+	var zn: float = float(sp["zn"])
+	var r: float = float(sp["r"])
+	var w: float = float(sp["w"])
+
+	var holder := Node3D.new()
+	holder.name = "CornerSpiralRamps_Active"
+	add_child(holder)
+
+	var rmat := StandardMaterial3D.new()
+	rmat.albedo_color = Color(0.24, 0.27, 0.32) if lvl != "disco" else Color(0.18, 0.20, 0.28)
+	rmat.roughness = 0.65
+	rmat.metallic = 0.28
+	if lvl == "disco":
+		rmat.emission_enabled = true
+		rmat.emission = Color(0.14, 0.72, 1.0)
+		rmat.emission_energy_multiplier = 0.28
+
+	# SW (south-west): ground toward center, curves smoothly outward to left balcony (-bx, zs)
+	_build_spiral_ramp_arc(holder, Vector3(-bx + r, 0.0, zs), r, w, 0.0, 180.0, top_y, rmat, 16)
+	# SO (south-east): ground toward center, curves smoothly outward to right balcony (+bx, zs)
+	_build_spiral_ramp_arc(holder, Vector3(bx - r, 0.0, zs), r, w, 180.0, 0.0, top_y, rmat, 16)
+	# NW (north-west): ground toward center, curves smoothly outward to left balcony (-bx, zn)
+	_build_spiral_ramp_arc(holder, Vector3(-bx + r, 0.0, zn), r, w, 0.0, -180.0, top_y, rmat, 16)
+	# NO (north-east): ground toward center, curves smoothly outward to right balcony (+bx, zn)
+	_build_spiral_ramp_arc(holder, Vector3(bx - r, 0.0, zn), r, w, -180.0, 0.0, top_y, rmat, 16)
+
+func _spawn_physics_props(lvl: String) -> void:
+	# HL2-style grab-able RigidBody3D crates (mass=3.5) & heavy barrels (mass=15.0) with body_entered damage!
+	var old_p := get_node_or_null("PhysicsProps_Active")
+	if old_p != null:
+		old_p.queue_free()
+	if lvl == "spiral":
+		return
+	var holder := Node3D.new()
+	holder.name = "PhysicsProps_Active"
+	add_child(holder)
+
+	var crate_mat := StandardMaterial3D.new()
+	crate_mat.albedo_color = Color(0.58, 0.42, 0.24)
+	crate_mat.roughness = 0.82
+	var barrel_mat := StandardMaterial3D.new()
+	barrel_mat.albedo_color = Color(0.76, 0.16, 0.14)
+	barrel_mat.roughness = 0.45
+	barrel_mat.metallic = 0.35
+
+	var prop_script := GDScript.new()
+	prop_script.source_code = """
+extends RigidBody3D
+var main_ref: Node = null
+var _last_hit_ms: int = 0
+func _ready() -> void:
+	contact_monitor = true
+	max_contacts_reported = 4
+	body_entered.connect(_on_body_entered)
+func _on_body_entered(body: Node) -> void:
+	var spd := linear_velocity.length()
+	if spd > 12.0 and body != null and body.has_method("take_damage"):
+		var now_ms := Time.get_ticks_msec()
+		if now_ms - _last_hit_ms < 120:
+			return
+		_last_hit_ms = now_ms
+		body.take_damage(int(spd * 2.5), false, global_position, linear_velocity.normalized())
+		if main_ref != null:
+			main_ref.play_sfx_at("slam", global_position)
+"""
+	prop_script.reload()
+
+	var spots := [
+		[-12.0, 26.0, false], [12.0, 26.0, false],
+		[-6.0, 10.0, true],   [6.0, 10.0, true],
+		[-14.0, -4.0, false], [14.0, -4.0, false],
+		[-8.0, -18.0, true],  [8.0, -18.0, true],
+		[-16.0, 16.0, false], [16.0, 16.0, false],
+	]
+	for sp in spots:
+		var is_barrel: bool = bool(sp[2])
+		var rb := RigidBody3D.new()
+		rb.set_script(prop_script)
+		rb.set("main_ref", self)
+		rb.collision_layer = 8 # Debris / Props
+		rb.collision_mask = 1 | 4 | 8
+		rb.mass = 15.0 if is_barrel else 3.5
+		rb.position = _ensure_safe_spawn(Vector3(float(sp[0]), 0.9, float(sp[1])))
+
+		var mi := MeshInstance3D.new()
+		var cs := CollisionShape3D.new()
+		if is_barrel:
+			var cyl := CylinderMesh.new()
+			cyl.top_radius = 0.42
+			cyl.bottom_radius = 0.42
+			cyl.height = 1.25
+			mi.mesh = cyl
+			mi.material_override = barrel_mat
+			var csh := CylinderShape3D.new()
+			csh.radius = 0.42
+			csh.height = 1.25
+			cs.shape = csh
+		else:
+			var box := BoxMesh.new()
+			box.size = Vector3(1.0, 1.0, 1.0)
+			mi.mesh = box
+			mi.material_override = crate_mat
+			var bsh := BoxShape3D.new()
+			bsh.size = Vector3(1.0, 1.0, 1.0)
+			cs.shape = bsh
+		rb.add_child(mi)
+		rb.add_child(cs)
+		holder.add_child(rb)
+		rigid_debris.append(rb)
 
 func _add_north_enemy_balcony(lvl: String) -> void:
 	# Build a 5m high, 4m deep tactical balcony in world space at the enemy (-Z) end of the map!
@@ -847,7 +1059,18 @@ func apply_weather(mode: String = "") -> void:
 				sun_light.rotation_degrees = Vector3(-14.0, 52.0, 0.0)
 
 func switch_level(lvl: String) -> void:
-	_load_level_geometry(lvl)
+	if lvl == "random":
+		random_map_mode = true
+		var pool: Array = ALL_GUNS_LEVELS if game_mode == "all_guns" else ALL_LEVELS
+		var candidates: Array = []
+		for m in pool:
+			if str(m) != current_level:
+				candidates.append(str(m))
+		var pick: String = str(candidates[randi() % candidates.size()]) if not candidates.is_empty() else str(pool[0])
+		_load_level_geometry(pick)
+	else:
+		random_map_mode = false
+		_load_level_geometry(lvl)
 	start_game()
 
 func _scale_hook_anchors() -> void:
@@ -1156,8 +1379,14 @@ func _build_warehouse_level() -> void:
 	bay_door.setup(Vector3(0.0, 0.0, -53.8), Vector3(10.0, 6.2, 0.45), "slide_up", steel_mat, 10.0, Color(0.95, 0.68, 0.18))
 
 	# Elevated catwalk shelf at far north wall for sniper/zipline testing
-	_add_static_box(Vector3(0, 6.0, -48.0), Vector3(48.0, 0.8, 5.5), steel_mat)
+	_add_static_box(Vector3(0, 6.0, -48.0), Vector3(68.0, 0.8, 5.5), steel_mat)
 	_add_static_box(Vector3(0, 6.95, -45.4), Vector3(48.0, 1.1, 0.28), steel_mat)
+
+	# Left & Right Warehouse Side Balconies (y = 6.0m top surface = 6.4m deck center at 6.0)
+	for sgn in [-1.0, 1.0]:
+		var wx: float = sgn * 31.5
+		_add_static_box(Vector3(wx, 5.6, -2.0), Vector3(5.5, 0.8, 92.0), steel_mat)
+		_add_static_box(Vector3(sgn * 28.9, 6.55, -2.0), Vector3(0.26, 1.1, 76.0), steel_mat)
 
 func _build_schwarz_lobby() -> void:
 	if world_env != null:
@@ -1339,6 +1568,14 @@ func start_game() -> void:
 		if is_instance_valid(e):
 			e.queue_free()
 	enemies.clear()
+	for b in arena_blue:
+		if is_instance_valid(b):
+			b.queue_free()
+	for r in arena_red:
+		if is_instance_valid(r):
+			r.queue_free()
+	arena_blue.clear()
+	arena_red.clear()
 	for o in biomass_orbs:
 		if is_instance_valid(o):
 			o.queue_free()
@@ -1394,6 +1631,11 @@ func start_game() -> void:
 	flow_timer = 0.0
 	if hud != null:
 		hud.set_fade(0.0)
+	total_kills = 0
+	wave_kills = 0
+	wave_headshots = 0
+	wave_best_combo = 0
+	wave_start_ms = Time.get_ticks_msec()
 	destruction_points = 0.0
 	lights_broken = 0
 	emergency_mode = false
@@ -1526,6 +1768,132 @@ func trigger_game_over() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	hud.show_gameover(wave, score, headshots, best_score)
 
+func _load_brain_from_disk(res_path: String) -> RefCounted:
+	var abs_p := ProjectSettings.globalize_path(res_path)
+	if FileAccess.file_exists(abs_p):
+		var src := FileAccess.get_file_as_string(abs_p)
+		if src.length() > 10:
+			var sc := GDScript.new()
+			sc.source_code = src
+			if sc.reload() == OK:
+				return sc.new()
+	var fallback = load(res_path)
+	return fallback.new() if fallback != null else null
+
+func reload_ai_arena_brains(open_menu_first: bool = false) -> void:
+	for b in arena_blue:
+		if is_instance_valid(b):
+			b.queue_free()
+	for r in arena_red:
+		if is_instance_valid(r):
+			r.queue_free()
+	arena_blue.clear()
+	arena_red.clear()
+	arena_blue_alive = 20
+	arena_red_alive = 20
+	arena_match_over = false
+	arena_waiting_start = open_menu_first
+
+	var blue_brain := _load_brain_from_disk("res://ai_brains/team_blue.gd")
+	var red_brain := _load_brain_from_disk("res://ai_brains/team_red.gd")
+	var bot_script: GDScript = load("res://scripts/ArenaBot.gd")
+	var bp_script: GDScript = load("res://scripts/BotProfile.gd")
+	if arena_blue_profile == null:
+		arena_blue_profile = bp_script.call("make_preset", "tactical")
+	if arena_red_profile == null:
+		arena_red_profile = bp_script.call("make_preset", "rush")
+	var tc_script: GDScript = load("res://scripts/TeamConfig.gd")
+	if arena_blue_config == null:
+		arena_blue_config = tc_script.new()
+		arena_blue_config.set("team_name", "BLUE")
+		arena_blue_config.set("profile", arena_blue_profile)
+		arena_blue_config.set("pick_target_name", "lowest_hp")
+		arena_blue_config.set("movement_name", "flank_wide")
+		arena_blue_config.set("special_name", "burst_focus")
+		arena_blue_config.call("bind_callables")
+	if arena_red_config == null:
+		arena_red_config = tc_script.new()
+		arena_red_config.set("team_name", "RED")
+		arena_red_config.set("profile", arena_red_profile)
+		arena_red_config.set("pick_target_name", "nearest")
+		arena_red_config.set("movement_name", "utility")
+		arena_red_config.set("special_name", "heal_pulse")
+		arena_red_config.call("bind_callables")
+	if arena_ui == null:
+		var ui_script: GDScript = load("res://scripts/ArenaControlUI.gd")
+		arena_ui = ui_script.new()
+		add_child(arena_ui)
+		arena_ui.call("setup", self)
+
+	for i in range(20):
+		var row := int(i / 5)
+		var col := i % 5
+		var bz := -18.0 + float(col) * 9.0
+		var bx := -34.0 + float(row) * 3.8
+		var bb := CharacterBody3D.new()
+		bb.set_script(bot_script)
+		add_child(bb)
+		bb.call("setup", 0, i, self, blue_brain, arena_blue_profile, arena_blue_config)
+		bb.position = Vector3(bx, 0.15, bz)
+		arena_blue.append(bb)
+
+		var rx := 34.0 - float(row) * 3.8
+		var rb := CharacterBody3D.new()
+		rb.set_script(bot_script)
+		add_child(rb)
+		rb.call("setup", 1, i, self, red_brain, arena_red_profile, arena_red_config)
+		rb.position = Vector3(rx, 0.15, bz)
+		arena_red.append(rb)
+	if arena_ui != null:
+		arena_ui.visible = true
+		arena_ui.call("set_panel_visible", open_menu_first)
+	if open_menu_first:
+		show_banner("AI ARENA 20v20 — CONFIGURE TEAMS & PRESS START", Color(0.32, 0.92, 1.0))
+	else:
+		show_banner("AI ARENA: BLUE 20 vs 20 RED — FIGHT!", Color(0.32, 0.92, 1.0))
+
+func start_ai_arena_battle() -> void:
+	reload_ai_arena_brains(false)
+
+func on_arena_bot_killed(_team: int) -> void:
+	var b_left := 0
+	for b in arena_blue:
+		if is_instance_valid(b) and not b.get("dead"):
+			b_left += 1
+	var r_left := 0
+	for r in arena_red:
+		if is_instance_valid(r) and not r.get("dead"):
+			r_left += 1
+	arena_blue_alive = b_left
+	arena_red_alive = r_left
+	if not arena_match_over and (b_left == 0 or r_left == 0):
+		arena_match_over = true
+		var winner := "BLUE" if r_left == 0 else "RED"
+		var col := Color(0.24, 0.72, 1.0) if winner == "BLUE" else Color(1.0, 0.28, 0.24)
+		show_banner("%s WINS! (%d vs %d) — PRESS [K] TO REMATCH" % [winner, b_left, r_left], col)
+	else:
+		show_banner("BLUE %d  vs  %d RED  ([B] Settings)" % [b_left, r_left], Color(0.86, 0.92, 1.0))
+
+func spawn_arena_tracer(from_pos: Vector3, to_pos: Vector3, team: int) -> void:
+	var im := ImmediateMesh.new()
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.albedo_color = Color(0.28, 0.78, 1.0, 0.85) if team == 0 else Color(1.0, 0.34, 0.28, 0.85)
+	im.surface_begin(Mesh.PRIMITIVE_LINES, mat)
+	im.surface_add_vertex(from_pos)
+	im.surface_add_vertex(to_pos)
+	im.surface_end()
+	var mi := MeshInstance3D.new()
+	mi.mesh = im
+	mi.material_override = mat
+	mi.top_level = true
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
+	var tw := mi.create_tween()
+	tw.tween_property(mat, "albedo_color:a", 0.0, 0.14)
+	tw.tween_callback(mi.queue_free)
+
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventJoypadButton and event.pressed:
 		if event.button_index == JOY_BUTTON_START:
@@ -1533,6 +1901,28 @@ func _unhandled_input(event: InputEvent) -> void:
 				set_paused(not is_paused)
 			return
 	if event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode == KEY_F9:
+			var lines: Array[String] = []
+			lines.append("DUMP map=%s wave=%d player=%s" % [current_level, wave, str(player.global_position if player != null else Vector3.ZERO)])
+			for i in range(enemies.size()):
+				var en = enemies[i]
+				if is_instance_valid(en):
+					var rv: bool = en.rig_root.visible if ("rig_root" in en and en.rig_root != null) else false
+					var ln := "E#%02d type=%s pos=%s hp=%.1f dying=%s vis=%s rig_vis=%s" % [i, str(en.enemy_type), str(en.global_position), float(en.hp), str(en.dying), str(en.visible), str(rv)]
+					lines.append(ln)
+					print(ln)
+			var f := FileAccess.open("res://enemy_dump.txt", FileAccess.WRITE)
+			if f != null:
+				f.store_string("\n".join(lines) + "\n")
+				f.close()
+			show_banner("ENEMY DUMP SAVED [F9] -> enemy_dump.txt", Color(0.28, 1.0, 0.72))
+			return
+		if event.keycode == KEY_K and current_level == "ai_arena":
+			reload_ai_arena_brains()
+			return
+		if event.keycode == KEY_B and current_level == "ai_arena" and arena_ui != null:
+			arena_ui.call("toggle_open")
+			return
 		if event.keycode == KEY_ESCAPE:
 			if is_running and not is_game_over:
 				set_paused(not is_paused)
@@ -1550,6 +1940,13 @@ func _unhandled_input(event: InputEvent) -> void:
 const MAX_ENEMIES: int = 60
 
 func spawn_wave(w: int) -> void:
+	if current_level == "ai_arena":
+		reload_ai_arena_brains(true) # Open Bot Settings menu first; battle begins on START!
+		return
+	wave_kills = 0
+	wave_headshots = 0
+	wave_best_combo = 0
+	wave_start_ms = Time.get_ticks_msec()
 	# SPIRAL INTRO PHASE: 40 Level-1 enemies waiting on top of the skyscraper roof!
 	if current_level == "spiral" and spiral_phase == 0:
 		for i in range(40):
@@ -1593,14 +1990,14 @@ func spawn_wave(w: int) -> void:
 				else:
 					e.global_position = Vector3(cos(sang) * sr, su * 50.0 + 0.65, sin(sang) * sr)
 				enemies.append(e)
-		# Add 2 Support Healing Drones mid-tower!
+		# Add 2 Assault Giants (1.5x scale, 3-round AR burst) mid-tower!
 		for sdi in range(2):
 			var sd := Enemy.new()
 			add_child(sd)
-			sd.setup("support_drone", w, self, player)
+			sd.setup("assault_giant", w, self, player)
 			var sdu := 0.35 + float(sdi) * 0.40
 			var sdang := -sdu * 5.0 * TAU
-			sd.global_position = Vector3(cos(sdang) * 15.5, sdu * 50.0 + 4.5, sin(sdang) * 15.5)
+			sd.global_position = Vector3(cos(sdang) * 15.5, sdu * 50.0 + 0.5, sin(sdang) * 15.5)
 			enemies.append(sd)
 		show_banner("SPIRAL PHASE %d / 30 — 50 ENEMIES (5 PER FLOOR)!" % spiral_phase, Color(0.98, 0.78, 0.22))
 		return
@@ -1616,7 +2013,7 @@ func spawn_wave(w: int) -> void:
 	var overflow: int = maxi(0, (raw_count + raw_super_heavy + raw_drones) - cap_max)
 	var lvl2_count: int = mini(overflow, count)
 	if drone_count > 0:
-		show_banner("WAVE %d — %d× LVL-3 DRONE, %d× SUPER HEAVY!" % [w, drone_count, super_heavy_count], Color(0.85, 0.28, 1.0))
+		show_banner("WAVE %d — %d× ASSAULT GIANT, %d× SUPER HEAVY!" % [w, drone_count, super_heavy_count], Color(0.85, 0.28, 1.0))
 	elif lvl2_count > 0:
 		show_banner("WAVE %d — %d ENEMIES (%d× LVL 2, %d× SUPER HEAVY)!" % [w, count + super_heavy_count, lvl2_count, super_heavy_count], Color(1.0, 0.72, 0.16))
 	elif super_heavy_count > 0:
@@ -1635,11 +2032,19 @@ func spawn_wave(w: int) -> void:
 		e.setup(etype, w, self, player)
 		if i < lvl2_count:
 			e.promote_to_level2()
-		var on_balcony := (current_level == "lobby" and w >= 2 and i % 4 == 2)
-		var lane_x := (-36.4 if i % 2 == 0 else 36.4) if on_balcony else (-10.0 if i % 2 == 0 else 10.0)
+		var sb_spec: Dictionary = _get_side_balcony_specs(current_level)
+		var on_balcony := (not sb_spec.is_empty() and w >= 2 and i % 4 == 2)
+		var lane_x := (-10.0 if i % 2 == 0 else 10.0)
 		var sz := -30.0 + float(i % 6) * 10.5
+		var sy := 0.1
 		if on_balcony:
-			sz = -48.0 + float(i % 6) * 12.0
+			# Dynamic side-balcony spawn (single source of truth, safe north/mid half to prevent spawn traps!)
+			var sb_bx: float = float(sb_spec["bx"])
+			var sb_zn: float = float(sb_spec["zn"])
+			var sb_max_z: float = -6.0 if current_level == "disco" else 4.0
+			lane_x = -sb_bx if (i % 8 == 2) else sb_bx
+			sz = lerpf(sb_zn + 4.0, sb_max_z, float((i / 4) % 5) / 4.0)
+			sy = float(sb_spec["y"]) + 0.15
 		if current_level == "spiral":
 			var su: float = clampf((float(i) + 1.0) / float(maxi(1, count + 2)), 0.06, 0.96)
 			var sang: float = su * 5.0 * TAU
@@ -1668,7 +2073,10 @@ func spawn_wave(w: int) -> void:
 			var bx: float = -bw_span * 0.5 + (float(b_slot) / 7.0) * bw_span
 			e.global_position = _ensure_safe_spawn(Vector3(bx, float(bi["y"]) + 0.15, float(bi["z"])))
 		else:
-			e.global_position = _ensure_safe_spawn(Vector3(lane_x * MAP_SCALE_X, 6.9 if on_balcony else 0.1, sz * MAP_SCALE_Z))
+			if on_balcony:
+				e.global_position = _ensure_safe_spawn(Vector3(lane_x, sy, sz))
+			else:
+				e.global_position = _ensure_safe_spawn(Vector3(lane_x * MAP_SCALE_X, 0.1, sz * MAP_SCALE_Z))
 		enemies.append(e)
 
 	# Spawn Super Heavy (220 HP) reinforcements (1 at wave 5, 2 at wave 10, 3 at wave 15, ...)
@@ -1689,22 +2097,22 @@ func spawn_wave(w: int) -> void:
 			sh.global_position = _ensure_safe_spawn(Vector3(rx * MAP_SCALE_X, 0.1, rz * MAP_SCALE_Z))
 		enemies.append(sh)
 
-	# Spawn Support Healing Drones (same logic as Spiral Tower, unlocked by wave!)
+	# Spawn 1.5x Assault Giants (3-round burst AR, replaces Support Drones!)
 	var sd_count: int = 2 if w >= 6 else (1 if w >= 3 else 0)
 	for sdi in range(sd_count):
 		var sd := Enemy.new()
 		add_child(sd)
-		sd.setup("support_drone", w, self, player)
+		sd.setup("assault_giant", w, self, player)
 		var sdx := (-10.0 if sdi == 0 else 10.0) * MAP_SCALE_X
 		var sdz := (-18.0 - float(sdi) * 10.0) * MAP_SCALE_Z
-		sd.global_position = _ensure_safe_spawn(Vector3(sdx, 6.2, sdz))
+		sd.global_position = _ensure_safe_spawn(Vector3(sdx, 0.2, sdz))
 		enemies.append(sd)
 
-	# Spawn Elite Level-3 Drones from Wave 20+ (1 at 20, 2 at 25, 3 at 30, ...)
+	# Spawn Elite 1.5x Assault Giants from Wave 20+ (replaces Level-3 Drones!)
 	for di in drone_count:
 		var dr := Enemy.new()
 		add_child(dr)
-		dr.setup("drone", w, self, player)
+		dr.setup("assault_giant", w, self, player)
 		dr.promote_to_level3()
 		var dx := -16.0 + float(di % 5) * 8.0
 		var dz := -22.0 - float(int(di / 5)) * 8.0
@@ -1712,9 +2120,9 @@ func spawn_wave(w: int) -> void:
 			var dsu: float = clampf(0.4 + float(di) * 0.18, 0.25, 0.96)
 			var dsang: float = dsu * 5.0 * TAU
 			dr.apply_floor_tier(clampi(int(dsu * 10.0) + 1, 1, 10))
-			dr.global_position = Vector3(cos(dsang) * 22.8, dsu * 50.0 + 4.8, sin(dsang) * 22.8)
+			dr.global_position = Vector3(cos(dsang) * 15.5, dsu * 50.0 + 0.5, sin(dsang) * 15.5)
 		else:
-			dr.global_position = _ensure_safe_spawn(Vector3(dx * MAP_SCALE_X, 7.5 + float(di % 3) * 1.6, dz * MAP_SCALE_Z))
+			dr.global_position = _ensure_safe_spawn(Vector3(dx * MAP_SCALE_X, 0.2, dz * MAP_SCALE_Z))
 		enemies.append(dr)
 
 	# Roof Helipad Mini-Boss / Boss (Floor 10) on Spiral Tower!
@@ -2833,8 +3241,13 @@ func spawn_physics_debris(pos: Vector3, normal: Vector3, count: int = 5, is_marb
 func on_enemy_killed(e: Enemy, is_headshot: bool) -> void:
 	combo += 1
 	combo_timer = 4.5
+	total_kills += 1
+	wave_kills += 1
+	if is_headshot:
+		wave_headshots += 1
+	wave_best_combo = maxi(wave_best_combo, combo)
 	var mult := 3 if combo >= 10 else (2 if combo >= 5 else 1)
-	var base_pts := 450 if e.enemy_type == "drone" else (350 if e.enemy_type == "super_heavy" else (200 if e.enemy_type == "heavy" else 100))
+	var base_pts := 450 if (e.enemy_type == "drone" or e.enemy_type == "assault_giant") else (350 if e.enemy_type == "super_heavy" else (200 if e.enemy_type == "heavy" else 100))
 	score += (base_pts + (75 if is_headshot else 0)) * mult
 	player.biomass = minf(100.0, player.biomass + 12.0)
 	player.grenades += 5
@@ -2964,7 +3377,7 @@ func spawn_wall_impact(pos: Vector3, normal: Vector3) -> void:
 		impact.setup(pos, normal, 15.0)
 		bullet_decals.append(impact)
 		if bullet_decals.size() > 140:
-			var old: Node3D = bullet_decals.pop_front()
+			var old = bullet_decals.pop_front()
 			if is_instance_valid(old):
 				old.queue_free()
 
@@ -3127,16 +3540,20 @@ func _process(delta: float) -> void:
 						show_banner("SPIRAL PHASE %d / 30 — ALL 33 WEAPONS UNLOCKED!" % spiral_phase, Color(0.98, 0.84, 0.22))
 					return
 
-				# Swap to next map while keeping wave, score, combo & weapons!
+				# Reload fresh geometry while keeping wave, score, combo & weapons!
+				# In random_map_mode pick a random different map; otherwise stay on the chosen map.
 				for rg in ragdolls:
 					if is_instance_valid(rg):
 						rg.queue_free()
 				ragdolls.clear()
-				var pool: Array = ALL_GUNS_LEVELS if game_mode == "all_guns" else ALL_LEVELS
-				var cur_idx: int = pool.find(current_level)
-				if cur_idx < 0:
-					cur_idx = -1
-				var next_lvl: String = str(pool[(cur_idx + 1) % pool.size()])
+				var next_lvl: String = current_level
+				if random_map_mode:
+					var pool: Array = ALL_GUNS_LEVELS if game_mode == "all_guns" else ALL_LEVELS
+					var candidates: Array = []
+					for m in pool:
+						if str(m) != current_level:
+							candidates.append(str(m))
+					next_lvl = str(candidates[randi() % candidates.size()]) if not candidates.is_empty() else str(pool[0])
 				_load_level_geometry(next_lvl)
 				if player != null:
 					if current_level == "spiral":
@@ -3155,10 +3572,20 @@ func _process(delta: float) -> void:
 						player.cam_pitch = 0.0
 					player.velocity = Vector3.ZERO
 				flow_phase = 3
+				var hs_pct: int = int(round((float(wave_headshots) / float(maxi(1, wave_kills))) * 100.0))
+				var elapsed_s: float = maxf(0.1, float(Time.get_ticks_msec() - wave_start_ms) / 1000.0)
+				var destr_pct: int = int(clampf(destruction_points, 0.0, 100.0))
+				var stats_line := "Kills: %d (%d total)  |  Headshots: %d (%d%% · %d total)\nBest Combo: %dx  |  Time: %.1fs  |  Destruction: %d%%  |  Score: %d" % [
+					wave_kills, total_kills, wave_headshots, hs_pct, headshots, wave_best_combo, elapsed_s, destr_pct, score
+				]
+				print("MAP_CLEARED map=%s wave=%d kills=%d hs=%d hs_pct=%d%% total_kills=%d total_hs=%d combo=%dx time=%.1fs destr=%d%% score=%d" % [
+					current_level, wave, wave_kills, wave_headshots, hs_pct, total_kills, headshots, wave_best_combo, elapsed_s, destr_pct, score
+				])
 				if hud != null:
-					flow_timer = 1.8
+					flow_timer = 3.4
 					hud.set_fade(0.92)
-					hud.show_phase_feedback("Phase %d won, enemys get stronger" % wave, "Next Map: %s" % next_lvl.to_upper())
+					var next_txt: String = ("Next Map: %s" % next_lvl.to_upper()) if random_map_mode else ("Map: %s (Fresh Reset)" % next_lvl.to_upper())
+					hud.show_phase_feedback("Wave %d Cleared — %s" % [wave, next_txt], stats_line)
 				else:
 					flow_timer = 0.8
 				show_banner("MAP: %s" % next_lvl.to_upper(), Color(0.28, 1.0, 0.72))

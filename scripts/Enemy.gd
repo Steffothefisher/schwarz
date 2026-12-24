@@ -19,12 +19,21 @@ var kamikaze_exploded: bool = false
 var ambush_active: bool = false
 var max_hp: float = 80.0
 var fire_timer: float = 1.2
+var burst_shots_left: int = 0
+var burst_shot_timer: float = 0.0
+var burst_aim_target: Vector3 = Vector3.ZERO
 var stun_timer: float = 0.0
 var stumble_timer: float = 0.0
 var stumble_side: float = 1.0
 var flank_timer: float = 0.0
 var flank_sign: float = 1.0
 var ai_role: String = "suppressor" # "rusher" (~60%) or "suppressor" (~40%)
+enum MoveRole { DIRECT, FLANK_LEFT, FLANK_RIGHT, COVER_HOP }
+var move_role: MoveRole = MoveRole.DIRECT
+var strafe_phase: float = 0.0
+var hold_timer: float = 0.0
+var ramp_climb_idx: int = -1 # 0=SW, 1=SO, 2=NW, 3=NO
+var ramp_climb_t: float = 0.0
 var ai_fsm_state: String = "CHASE" # Simple deterministic FSM: CHASE, FLANK, COVER, TELEGRAPH, FIRE, STAGGER, DEAD
 var curve_angle: float = 0.0
 var enemy_step_timer: float = 0.0
@@ -103,6 +112,17 @@ func setup(p_type: String, p_wave: int, p_main: Node, p_player: CharacterBody3D)
 	main_ref = p_main
 	player_ref = p_player
 	ai_role = "rusher" if (enemy_type == "super_heavy" or (enemy_type == "trooper" and randf() < 0.60)) else "suppressor"
+	strafe_phase = randf() * TAU
+	if enemy_type in ["katana_ninja", "shotgun_flanker"]:
+		move_role = MoveRole.FLANK_LEFT if randf() < 0.5 else MoveRole.FLANK_RIGHT
+		hold_timer = 0.0 # Immediate flank sprint around columns!
+	elif enemy_type in ["heavy", "super_heavy"]:
+		move_role = MoveRole.DIRECT
+		hold_timer = 0.5 # Steady central pressure!
+	else:
+		var r_pick: int = randi() % 4
+		move_role = [MoveRole.DIRECT, MoveRole.FLANK_LEFT, MoveRole.FLANK_RIGHT, MoveRole.COVER_HOP][r_pick]
+		hold_timer = randf_range(0.0, 2.2) # Staggered wave advance (no conveyor belt!)
 	ai_fsm_state = "COVER" if ai_role == "suppressor" else "CHASE"
 	curve_angle = randf_range(0.28, 0.56) * (1.0 if randf() > 0.5 else -1.0)
 	enemy_step_timer = randf_range(0.2, 0.6)
@@ -128,6 +148,8 @@ func setup(p_type: String, p_wave: int, p_main: Node, p_player: CharacterBody3D)
 		max_hp = 65.0 + p_wave * 4.0
 	elif enemy_type == "shotgun_flanker":
 		max_hp = 85.0 + p_wave * 5.0
+	elif enemy_type == "assault_giant":
+		max_hp = 165.0 + p_wave * 8.0
 	elif enemy_type == "drone" or enemy_type == "support_drone":
 		max_hp = 65.0 + p_wave * 4.0
 	else:
@@ -143,6 +165,10 @@ func setup(p_type: String, p_wave: int, p_main: Node, p_player: CharacterBody3D)
 	if enemy_type == "drone" or enemy_type == "support_drone":
 		shape.radius = 0.56
 		shape.height = 1.12
+	elif enemy_type == "assault_giant":
+		shape.radius = 0.54
+		shape.height = 2.96
+		col.position.y = 1.48
 	elif enemy_type == "super_heavy":
 		shape.radius = 0.50
 		shape.height = 2.72
@@ -175,7 +201,7 @@ func setup(p_type: String, p_wave: int, p_main: Node, p_player: CharacterBody3D)
 			heal_beam_mesh.visible = false
 			add_child(heal_beam_mesh)
 	else:
-		var rig_scale: float = 1.38 if enemy_type == "super_heavy" else (1.18 if enemy_type == "heavy" else 1.0)
+		var rig_scale: float = 1.5 if enemy_type == "assault_giant" else (1.38 if enemy_type == "super_heavy" else (1.18 if enemy_type == "heavy" else 1.0))
 		_build_humanoid_rig(rig_scale)
 		_build_archetype_gear()
 
@@ -189,7 +215,7 @@ func setup(p_type: String, p_wave: int, p_main: Node, p_player: CharacterBody3D)
 	alert_lbl.outline_size = 18
 	alert_lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	alert_lbl.no_depth_test = true
-	alert_lbl.position = Vector3(0.0, 1.65 if enemy_type == "drone" else (3.72 if enemy_type == "super_heavy" else (3.25 if enemy_type == "heavy" else 2.88)), 0.0)
+	alert_lbl.position = Vector3(0.0, 1.65 if enemy_type == "drone" else (4.02 if enemy_type == "assault_giant" else (3.72 if enemy_type == "super_heavy" else (3.25 if enemy_type == "heavy" else 2.88))), 0.0)
 	alert_lbl.visible = false
 	add_child(alert_lbl)
 	laser_mesh = alert_lbl
@@ -459,7 +485,7 @@ func _build_drone_rig() -> void:
 
 func _build_hp_bar() -> void:
 	hp_bar_root = Node3D.new()
-	hp_bar_root.position.y = 1.25 if enemy_type == "drone" else (3.30 if enemy_type == "super_heavy" else (2.82 if enemy_type == "heavy" else 2.48))
+	hp_bar_root.position.y = 1.25 if enemy_type == "drone" else (3.55 if enemy_type == "assault_giant" else (3.30 if enemy_type == "super_heavy" else (2.82 if enemy_type == "heavy" else 2.48)))
 	add_child(hp_bar_root)
 
 	var bg := MeshInstance3D.new()
@@ -505,7 +531,7 @@ func _make_box(sz: Vector3, pos: Vector3, mat: Material, parent: Node) -> MeshIn
 func is_headshot_pos(hit_pos: Vector3) -> bool:
 	if enemy_type == "drone" or head_node == null:
 		return false
-	var head_rad: float = 0.36 if enemy_type == "super_heavy" else (0.32 if enemy_type == "heavy" else 0.27)
+	var head_rad: float = 0.39 if enemy_type == "assault_giant" else (0.36 if enemy_type == "super_heavy" else (0.32 if enemy_type == "heavy" else 0.27))
 	var head_center: Vector3 = head_node.global_position + Vector3(0, 0.08, 0)
 	return hit_pos.distance_to(head_center) < head_rad
 
@@ -599,6 +625,13 @@ func _build_archetype_gear() -> void:
 	match enemy_type:
 		"trooper":
 			_attach_enemy_weapon("pistol_ph.scn", 0.72, Vector3(0.28, 1.24, -0.44))
+		"assault_giant":
+			# 1.5x Giant Rifleman with Assault Rifle firing 3-round bursts!
+			_attach_enemy_weapon("energy_rifle.scn", 0.84, Vector3(0.42, 1.72, -0.66))
+			if body_mat != null:
+				body_mat.emission_enabled = true
+				body_mat.emission = Color(0.28, 0.82, 1.0) * 0.40
+				body_mat.emission_energy_multiplier = 0.95
 		"heavy":
 			_attach_enemy_weapon("energy_rifle.scn", 0.62, Vector3(0.32, 1.38, -0.52))
 		"super_heavy":
@@ -1328,6 +1361,15 @@ func _physics_process(delta: float) -> void:
 			var rise_spd: float = (balloon_target_y - global_position.y) * 5.2
 			velocity = Vector3(sin(Time.get_ticks_msec() * 0.008) * 0.45, maxf(0.0, rise_spd), cos(Time.get_ticks_msec() * 0.007) * 0.45)
 			move_and_slide()
+
+		# Hard anti-void safety net: never let an enemy tunnel even slightly below the floor!
+		if global_position.y < (-3.0 if (main_ref != null and main_ref.current_level == "spiral") else -0.15) and enemy_type != "drone" and enemy_type != "support_drone":
+			global_position.y = 0.1
+			velocity.y = maxf(velocity.y, 0.0)
+			if global_position.x < -38.0 or global_position.x > 38.0:
+				global_position.x = clampf(global_position.x, -18.0, 18.0)
+			if global_position.z < -56.0 or global_position.z > 56.0:
+				global_position.z = clampf(global_position.z, -28.0, 28.0)
 			if anim_player != null and anim_player.has_animation(&"schwarz/ninja_air") and current_anim != "schwarz/ninja_air":
 				anim_player.play(&"schwarz/ninja_air", 0.16)
 				current_anim = "schwarz/ninja_air"
@@ -1340,6 +1382,15 @@ func _physics_process(delta: float) -> void:
 			velocity.z = 0.0
 			velocity.y -= 34.0 * delta
 			move_and_slide()
+
+		# Hard anti-void safety net: never let an enemy tunnel even slightly below the floor!
+		if global_position.y < (-3.0 if (main_ref != null and main_ref.current_level == "spiral") else -0.15) and enemy_type != "drone" and enemy_type != "support_drone":
+			global_position.y = 0.1
+			velocity.y = maxf(velocity.y, 0.0)
+			if global_position.x < -38.0 or global_position.x > 38.0:
+				global_position.x = clampf(global_position.x, -18.0, 18.0)
+			if global_position.z < -56.0 or global_position.z > 56.0:
+				global_position.z = clampf(global_position.z, -28.0, 28.0)
 			if is_on_floor() or global_position.y <= balloon_base_y + 0.12:
 				balloon_state = 0
 				# Pure radial dismemberment on ground impact (no explosion!)
@@ -1520,6 +1571,15 @@ func _physics_process(delta: float) -> void:
 		velocity.z = move_dir.z * spd if flat_dist > 9.0 else 0.0
 		velocity.y = ((player_ref.global_position.y + 6.5) - global_position.y) * 1.4
 		move_and_slide()
+
+		# Hard anti-void safety net: never let an enemy tunnel even slightly below the floor!
+		if global_position.y < (-3.0 if (main_ref != null and main_ref.current_level == "spiral") else -0.15) and enemy_type != "drone" and enemy_type != "support_drone":
+			global_position.y = 0.1
+			velocity.y = maxf(velocity.y, 0.0)
+			if global_position.x < -38.0 or global_position.x > 38.0:
+				global_position.x = clampf(global_position.x, -18.0, 18.0)
+			if global_position.z < -56.0 or global_position.z > 56.0:
+				global_position.z = clampf(global_position.z, -28.0, 28.0)
 	else:
 		# Extra sluggishness in deep Bullet Time so enemies can never out-walk slow-mo bullets!
 		var bt_enemy_scale: float = lerpf(1.0, 0.55, main_ref.bt_blend) if (main_ref != null and "bt_blend" in main_ref) else 1.0
@@ -1671,13 +1731,89 @@ func _physics_process(delta: float) -> void:
 					alive_left += 1
 					if alive_left >= 7:
 						break
-			if alive_left < 7:
+			var on_high_balcony: bool = (global_position.y > 3.5 and player_ref.global_position.y < 2.5)
+			var rush_threshold: int = 3 if on_high_balcony else 7 # Keep balcony pressure until < 3 alive!
+			if alive_left < rush_threshold:
 				target_pt = player_ref.global_position
 				wants_move = (flat_dist > 2.5)
 				spd *= 1.32
 				# Flag jump so it is applied AFTER the floor-reset line right before move_and_slide()!
-				if is_on_floor() and global_position.y > 3.5 and player_ref.global_position.y < 2.5:
+				if is_on_floor() and on_high_balcony:
 					want_balcony_jump = true
+
+		# Staggered advance: hold/strafe briefly at wave start instead of marching in one line!
+		if hold_timer > 0.0 and enemy_type != "drone" and enemy_type != "support_drone":
+			hold_timer = maxf(0.0, hold_timer - delta)
+			if flat_dist > 10.0 and cond_see_enemy:
+				wants_move = false
+
+		# Tactical flank angle / zigzag offset (breaks up conveyor-belt shooting lines!)
+		if wants_move and player_ref != null and not want_balcony_jump:
+			var to_p := Vector3(player_ref.global_position.x - global_position.x, 0.0, player_ref.global_position.z - global_position.z)
+			var p_dist := to_p.length()
+			if p_dist > 0.1:
+				var p_dir := to_p / p_dist
+				var p_right := Vector3(-p_dir.z, 0.0, p_dir.x)
+				var flank_strength := clampf((p_dist - 6.0) / 14.0, 0.0, 1.0)
+				match move_role:
+					MoveRole.FLANK_LEFT:
+						target_pt -= p_right * (8.5 * flank_strength)
+					MoveRole.FLANK_RIGHT:
+						target_pt += p_right * (8.5 * flank_strength)
+					MoveRole.COVER_HOP:
+						var sway := sin(Time.get_ticks_msec() * 0.0025 + strafe_phase) * 5.0
+						target_pt += p_right * (sway * flank_strength)
+
+		# Smart Balcony Ramp Climbing: when player is up on a balcony, steer to the nearest corner spiral ramp
+		# and follow the 180° arc smoothly up onto the balcony instead of running underneath!
+		if main_ref != null and player_ref != null and main_ref.has_method("_get_side_balcony_specs"):
+			var r_sp: Dictionary = main_ref._get_side_balcony_specs(main_ref.current_level)
+			var p_on_balc: bool = (player_ref.global_position.y >= 3.8)
+			if not r_sp.is_empty() and p_on_balc and global_position.y < float(r_sp["y"]) - 1.0 and enemy_type != "drone" and enemy_type != "support_drone":
+				var rbx: float = float(r_sp["bx"])
+				var rr: float = float(r_sp["r"])
+				var rzs: float = float(r_sp["zs"])
+				var rzn: float = float(r_sp["zn"])
+				var rtop: float = float(r_sp["y"])
+				var ramp_defs := [
+					{"c": Vector3(-rbx + rr, 0.0, rzs), "a0": 0.0,    "a1": 180.0},  # SW
+					{"c": Vector3(rbx - rr,  0.0, rzs), "a0": 180.0,  "a1": 0.0},    # SO
+					{"c": Vector3(-rbx + rr, 0.0, rzn), "a0": 0.0,    "a1": -180.0}, # NW
+					{"c": Vector3(rbx - rr,  0.0, rzn), "a0": -180.0, "a1": 0.0},    # NO
+				]
+				if ramp_climb_idx < 0:
+					# Pick nearest ramp entry on the player's side so they climb onto the player's balcony!
+					var p_side: float = signf(player_ref.global_position.x)
+					var best_ri := 0
+					var best_rd := 999999.0
+					for ri in range(4):
+						var rd_def: Dictionary = ramp_defs[ri]
+						var rc: Vector3 = rd_def["c"]
+						var a0r: float = deg_to_rad(float(rd_def["a0"]))
+						var entry := Vector3(rc.x + cos(a0r) * rr, 0.0, rc.z + sin(a0r) * rr)
+						var d_e := Vector2(entry.x - global_position.x, entry.z - global_position.z).length()
+						var side_pen := 0.0 if (p_side == 0.0 or signf(rc.x) == p_side) else 18.0
+						if d_e + side_pen < best_rd:
+							best_rd = d_e + side_pen
+							best_ri = ri
+					ramp_climb_idx = best_ri
+					ramp_climb_t = 0.0
+				var cur_def: Dictionary = ramp_defs[ramp_climb_idx]
+				var cc: Vector3 = cur_def["c"]
+				var ang0: float = deg_to_rad(float(cur_def["a0"]))
+				var ang1: float = deg_to_rad(float(cur_def["a1"]))
+				var ang_t: float = lerpf(ang0, ang1, clampf(ramp_climb_t, 0.0, 1.0))
+				var wp := Vector3(cc.x + cos(ang_t) * rr, rtop * ramp_climb_t, cc.z + sin(ang_t) * rr)
+				var wp_dist := Vector2(wp.x - global_position.x, wp.z - global_position.z).length()
+				if wp_dist < 2.8:
+					ramp_climb_t = minf(1.0, ramp_climb_t + 0.14)
+					if ramp_climb_t >= 1.0:
+						ramp_climb_idx = -1
+				target_pt = wp
+				wants_move = true
+			elif ramp_climb_idx >= 0 and (not p_on_balc or global_position.y >= float(r_sp.get("y", 6.0)) - 1.0):
+				ramp_climb_idx = -1
+				ramp_climb_t = 0.0
 
 		var to_tgt := Vector3(target_pt.x - global_position.x, 0.0, target_pt.z - global_position.z)
 		var move_dir_ai := to_tgt.normalized() if to_tgt.length() > 0.05 else move_dir
@@ -1711,7 +1847,7 @@ func _physics_process(delta: float) -> void:
 					flank_timer = 0.75
 					steer_dir = move_dir_ai.rotated(Vector3.UP, deg_to_rad(88.0 * flank_sign))
 
-		# Soft enemy-to-enemy separation so squads don't clump
+		# Stronger enemy-to-enemy separation (min_dist 2.8m) so squads never clump into a single nailgun line!
 		var sep := Vector3.ZERO
 		for other in main_ref.enemies:
 			if other == self or not is_instance_valid(other) or other.dying or other.enemy_type == "drone":
@@ -1719,8 +1855,9 @@ func _physics_process(delta: float) -> void:
 			var diff: Vector3 = global_position - other.global_position
 			diff.y = 0.0
 			var dist := diff.length()
-			if dist > 0.01 and dist < 2.2:
-				sep += diff.normalized() * ((2.2 - dist) * 2.8)
+			if dist > 0.01 and dist < 2.8:
+				var sep_w: float = 1.75 if ramp_climb_idx >= 0 else 3.5 # Halve separation on spiral ramps so 1.5x giants don't wedge!
+				sep += diff.normalized() * (((2.8 - dist) / 2.8) * sep_w)
 
 		velocity.x = (steer_dir.x * spd if wants_move else 0.0) + sep.x
 		velocity.z = (steer_dir.z * spd if wants_move else 0.0) + sep.z
@@ -1734,6 +1871,15 @@ func _physics_process(delta: float) -> void:
 		else:
 			velocity.y = 0.0
 		move_and_slide()
+
+		# Hard anti-void safety net: never let an enemy tunnel even slightly below the floor!
+		if global_position.y < (-3.0 if (main_ref != null and main_ref.current_level == "spiral") else -0.15) and enemy_type != "drone" and enemy_type != "support_drone":
+			global_position.y = 0.1
+			velocity.y = maxf(velocity.y, 0.0)
+			if global_position.x < -38.0 or global_position.x > 38.0:
+				global_position.x = clampf(global_position.x, -18.0, 18.0)
+			if global_position.z < -56.0 or global_position.z > 56.0:
+				global_position.z = clampf(global_position.z, -28.0, 28.0)
 
 		# Smooth crossfade Skeletal Animation switching using Soldier.glb + retargeted Quaternius UAL1/UAL2!
 		var move_spd := Vector2(velocity.x, velocity.z).length()
@@ -1772,8 +1918,33 @@ func _physics_process(delta: float) -> void:
 					main_ref.play_sfx_at("footstep", global_position, -8.0, 26.0)
 
 	# Red exclamation mark (!) telegraph above enemy's head (0.38s aim warning) before firing!
-	var gun_pos := global_position + Vector3(0, 0.0 if enemy_type == "drone" else 1.45, 0)
-	if telegraph_timer > 0.0:
+	var gun_pos := global_position + Vector3(0, 0.0 if enemy_type == "drone" else (2.05 if enemy_type == "assault_giant" else 1.45), 0)
+	if burst_shots_left > 0 and enemy_type == "assault_giant":
+		burst_shot_timer -= delta
+		if burst_shot_timer <= 0.0:
+			burst_shots_left -= 1
+			burst_shot_timer = 0.11
+			var b_speed := 115.0
+			var b_drop := 2.8
+			var b_gscale: float = main_ref.gravity_scale if main_ref != null else 1.0
+			var b_dist := gun_pos.distance_to(burst_aim_target)
+			var b_ft := b_dist / b_speed
+			var b_lead := Vector3(player_ref.velocity.x, 0.0, player_ref.velocity.z) * (b_ft * 0.50) if player_ref != null else Vector3.ZERO
+			var b_target := burst_aim_target + b_lead + Vector3(0, 0.5 * b_drop * b_gscale * b_ft * b_ft, 0)
+			var b_dir := (b_target - gun_pos).normalized()
+			b_dir = (b_dir + Vector3(randf_range(-0.018, 0.018), randf_range(-0.010, 0.010), randf_range(-0.018, 0.018))).normalized()
+			main_ref.spawn_bullet(gun_pos, b_dir, false, 10.0 * dmg_mult, b_speed, b_drop)
+			if main_ref != null:
+				main_ref.play_sfx_at("rifle", gun_pos)
+			if muzzle_tell != null:
+				muzzle_tell.visible = true
+				muzzle_tell.light_energy = 5.5
+			recoil_follow_timer = 0.22
+			shoot_anim_timer = 0.20
+			if burst_shots_left <= 0:
+				mag_ammo -= 3
+				fire_timer = 1.25 * (0.75 if weapon_boosted else 1.0)
+	elif telegraph_timer > 0.0:
 		telegraph_timer -= delta
 		if laser_mesh != null:
 			laser_mesh.visible = true
@@ -1793,7 +1964,13 @@ func _physics_process(delta: float) -> void:
 				mag_ammo -= 1
 			# Distinct weapon firing & SFX per enemy archetype!
 			var base_cd := 1.05
-			if enemy_type == "shotgun_flanker":
+			if enemy_type == "assault_giant":
+				# Always fire crisp 3-round assault rifle burst!
+				burst_aim_target = telegraph_target
+				burst_shots_left = 3
+				burst_shot_timer = 0.0
+				base_cd = 1.25
+			elif enemy_type == "shotgun_flanker":
 				# Pump Shotgun: 5-pellet spread + booming shotgun SFX!
 				for _pi in range(5):
 					var s_dir := (telegraph_target - gun_pos).normalized() + Vector3(randf_range(-0.09, 0.09), randf_range(-0.045, 0.045), randf_range(-0.09, 0.09))
@@ -1851,8 +2028,8 @@ func _physics_process(delta: float) -> void:
 					main_ref.play_sfx_at(e_sfx, gun_pos)
 			recoil_follow_timer = 0.28 # Smooth damped follow-through recoil settle!
 			shoot_anim_timer = 0.24 # Real pistol_shoot animation on standing/peeking enemies!
-			if weapon_boosted:
-				base_cd *= 0.75 # Picked up dropped weapon bonus!
+			if weapon_boosted and enemy_type == "trooper":
+				base_cd *= 0.75 # Picked up dropped weapon bonus (trooper only so W30-W40 heavies stay fair!)
 			if main_ref != null and main_ref.squad != null and main_ref.squad.has_method("is_cover_fire_needed") and main_ref.squad.is_cover_fire_needed():
 				base_cd *= 0.65 # Squad covering fire while teammate flees grenade!
 			fire_timer = base_cd
@@ -1870,6 +2047,6 @@ func _physics_process(delta: float) -> void:
 			var blocked := space.intersect_ray(q)
 			if blocked.is_empty():
 				telegraph_target = aim_pos
-				telegraph_timer = 0.20 if enemy_type == "drone" else 0.26
+				telegraph_timer = 0.20 if enemy_type == "drone" else (0.42 if enemy_type in ["super_heavy", "assault_giant"] else (0.34 if enemy_type == "heavy" else 0.26))
 			else:
 				fire_timer = 0.22
