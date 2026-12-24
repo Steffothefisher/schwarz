@@ -179,7 +179,7 @@ func take_wall_damage(amount: float, hit_pos: Vector3, hit_norm: Vector3) -> voi
 			if main_ref != null:
 				main_ref.register_destruction(2.5)
 				main_ref.play_sfx("explosion")
-				main_ref.show_banner("SÄULE KOMPLETT ZERSTÖRT!", Color(0.98, 0.45, 0.16))
+				main_ref.show_banner("PILLAR COMPLETELY DESTROYED!", Color(0.98, 0.45, 0.16))
 		elif chunks_broken >= 10:
 			stage = 2
 		elif chunks_broken >= 1:

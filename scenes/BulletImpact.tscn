@@ -1,0 +1,91 @@
+[gd_scene load_steps=12 format=3]
+
+[ext_resource type="Script" path="res://scripts/BulletImpact.gd" id="1_script"]
+
+[sub_resource type="ParticleProcessMaterial" id="ParticleProcessMaterial_debris"]
+direction = Vector3(0, 1, 0)
+spread = 35.0
+initial_velocity_min = 2.0
+initial_velocity_max = 6.0
+gravity = Vector3(0, -9.8, 0)
+scale_min = 0.03
+scale_max = 0.08
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_debris"]
+albedo_color = Color(0.68, 0.67, 0.64, 1)
+roughness = 0.85
+
+[sub_resource type="BoxMesh" id="BoxMesh_debris"]
+material = SubResource("StandardMaterial3D_debris")
+size = Vector3(0.5, 0.5, 0.5)
+
+[sub_resource type="Gradient" id="Gradient_dust_color"]
+colors = PackedColorArray(0.84, 0.84, 0.82, 0.1, 0.72, 0.72, 0.7, 0)
+
+[sub_resource type="GradientTexture1D" id="GradientTexture1D_dust_color"]
+gradient = SubResource("Gradient_dust_color")
+
+[sub_resource type="Curve" id="Curve_dust_scale"]
+_data = [Vector2(0, 0.3), 0.0, 2.5, 0, 0, Vector2(0.35, 0.95), 0.8, 0.8, 0, 0, Vector2(1, 1.2), 0.0, 0.0, 0, 0]
+point_count = 3
+
+[sub_resource type="CurveTexture" id="CurveTexture_dust_scale"]
+curve = SubResource("Curve_dust_scale")
+
+[sub_resource type="ParticleProcessMaterial" id="ParticleProcessMaterial_dust"]
+direction = Vector3(0, 1, 0)
+spread = 45.0
+initial_velocity_min = 0.5
+initial_velocity_max = 1.8
+gravity = Vector3(0, 0.3, 0)
+scale_curve = SubResource("CurveTexture_dust_scale")
+color_ramp = SubResource("GradientTexture1D_dust_color")
+
+[sub_resource type="Gradient" id="Gradient_dust_radial"]
+offsets = PackedFloat32Array(0, 0.55, 1)
+colors = PackedColorArray(1, 1, 1, 0.95, 1, 1, 1, 0.38, 1, 1, 1, 0)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_dust_radial"]
+gradient = SubResource("Gradient_dust_radial")
+fill = 1
+fill_from = Vector2(0.5, 0.5)
+fill_to = Vector2(0.5, 0)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_dust"]
+transparency = 1
+shading_mode = 0
+vertex_color_use_as_albedo = true
+albedo_texture = SubResource("GradientTexture2D_dust_radial")
+billboard_mode = 3
+particles_anim_h_frames = 1
+particles_anim_v_frames = 1
+particles_anim_loop = false
+
+[sub_resource type="QuadMesh" id="QuadMesh_dust"]
+material = SubResource("StandardMaterial3D_dust")
+size = Vector2(0.5, 0.5)
+
+[node name="BulletImpact" type="Node3D"]
+script = ExtResource("1_script")
+
+[node name="BulletHole" type="Decal" parent="."]
+size = Vector3(0.25, 0.4, 0.25)
+normal_fade = 0.5
+
+[node name="Debris" type="GPUParticles3D" parent="."]
+emitting = false
+amount = 10
+lifetime = 0.6
+one_shot = true
+explosiveness = 1.0
+process_material = SubResource("ParticleProcessMaterial_debris")
+draw_pass_1 = SubResource("BoxMesh_debris")
+
+[node name="DustPuff" type="GPUParticles3D" parent="."]
+emitting = false
+amount = 6
+lifetime = 0.5
+one_shot = true
+explosiveness = 0.95
+process_material = SubResource("ParticleProcessMaterial_dust")
+draw_pass_1 = SubResource("QuadMesh_dust")

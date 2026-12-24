@@ -4,10 +4,19 @@ class_name Enemy
 ## Articulated 3D Enemy (Trooper / Heavy / Quadcopter Drone) with full environment
 ## collision, line-of-sight raycast, enemy separation, walk animation & 2.5x headshots.
 
-var enemy_type: String = "trooper" # "trooper", "heavy", "super_heavy", "drone"
+var enemy_type: String = "trooper" # "trooper", "heavy", "super_heavy", "drone", "support_drone", "shield_breacher", "laser_sniper", "katana_ninja", "kamikaze", "shotgun_flanker"
 var floor_tier: int = 1 # 1..10 vertical scaling tier (Spiral Tower Onion-Layer spec)
 var dmg_mult: float = 1.0
 var hp: float = 80.0
+var weapon_boosted: bool = false
+var enemy_shield_mesh: MeshInstance3D = null
+var heal_beam_mesh: MeshInstance3D = null
+var bomb_pack_mesh: MeshInstance3D = null
+var ninja_katana_mesh: MeshInstance3D = null
+var dodge_cd: float = 0.0
+var kamikaze_beep_cd: float = 0.0
+var kamikaze_exploded: bool = false
+var ambush_active: bool = false
 var max_hp: float = 80.0
 var fire_timer: float = 1.2
 var stun_timer: float = 0.0
@@ -31,6 +40,7 @@ var reload_timer: float = 0.0
 var suppression: float = 0.0
 var telegraph_timer: float = 0.0
 var recoil_follow_timer: float = 0.0
+var shoot_anim_timer: float = 0.0
 var turn_lag: float = 0.0
 var prev_yaw: float = 0.0
 var telegraph_target: Vector3 = Vector3.ZERO
@@ -76,6 +86,7 @@ var rotors: Array[Node3D] = []
 var body_mat: StandardMaterial3D = null
 var enemy_mats: Array[StandardMaterial3D] = []
 var severed_limbs: Dictionary = {}
+var limb_damage: Dictionary = {} # Accumulated unscaled damage per limb key (20 hand/foot, 30 forearm/shin, 40 arm/thigh)
 var last_hit_kind: String = "bullet"
 var balloon_state: int = 0 # 0=none, 1=rising/floating, 2=falling to death
 var balloon_timer: float = 0.0
@@ -105,18 +116,30 @@ func setup(p_type: String, p_wave: int, p_main: Node, p_player: CharacterBody3D)
 
 	if enemy_type == "super_heavy":
 		max_hp = 220.0 # Fixed 220 HP Super Heavy (replaces Red Robot)
+	elif enemy_type == "shield_breacher":
+		max_hp = 135.0 + p_wave * 10.0
 	elif enemy_type == "heavy":
 		max_hp = 145.0 + p_wave * 15.0
-	elif enemy_type == "drone":
+	elif enemy_type == "katana_ninja":
+		max_hp = 92.0 + p_wave * 6.0
+	elif enemy_type == "kamikaze":
+		max_hp = 60.0 + p_wave * 4.0
+	elif enemy_type == "laser_sniper":
+		max_hp = 72.0 + p_wave * 5.0
+	elif enemy_type == "shotgun_flanker":
+		max_hp = 105.0 + p_wave * 8.0
+	elif enemy_type == "drone" or enemy_type == "support_drone":
 		max_hp = 75.0 + p_wave * 6.0
 	else:
 		max_hp = 80.0 + p_wave * 8.0
 	hp = max_hp
+	if main_ref != null and "game_mode" in main_ref and main_ref.game_mode == "all_guns":
+		dmg_mult = 2.0 # Double enemy damage in all_guns mode!
 
 	# Tight form-fitting Capsule collider matching actual silhouette
 	var col := CollisionShape3D.new()
 	var shape := CapsuleShape3D.new()
-	if enemy_type == "drone":
+	if enemy_type == "drone" or enemy_type == "support_drone":
 		shape.radius = 0.56
 		shape.height = 1.12
 	elif enemy_type == "super_heavy":
@@ -137,11 +160,23 @@ func setup(p_type: String, p_wave: int, p_main: Node, p_player: CharacterBody3D)
 	rig_root = Node3D.new()
 	add_child(rig_root)
 
-	if enemy_type == "drone":
+	if enemy_type == "drone" or enemy_type == "support_drone":
 		_build_drone_rig()
+		if enemy_type == "support_drone":
+			heal_beam_mesh = MeshInstance3D.new()
+			var hcyl := CylinderMesh.new(); hcyl.top_radius = 0.06; hcyl.bottom_radius = 0.06; hcyl.height = 1.0
+			heal_beam_mesh.mesh = hcyl
+			var hmat := StandardMaterial3D.new()
+			hmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			hmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			hmat.albedo_color = Color(0.22, 1.0, 0.52, 0.72)
+			heal_beam_mesh.material_override = hmat
+			heal_beam_mesh.visible = false
+			add_child(heal_beam_mesh)
 	else:
 		var rig_scale: float = 1.38 if enemy_type == "super_heavy" else (1.18 if enemy_type == "heavy" else 1.0)
 		_build_humanoid_rig(rig_scale)
+		_build_archetype_gear()
 
 	# Crisp red exclamation mark (!) telegraph above enemy's head before firing (MGS-style!)
 	var alert_lbl := Label3D.new()
@@ -477,21 +512,27 @@ func promote_to_level2() -> void:
 	# Veteran Level-2 enemy (replaces overflow beyond MAX_ENEMIES = 60!)
 	max_hp *= 1.5
 	hp = max_hp
+	if main_ref != null and "game_mode" in main_ref and main_ref.game_mode == "all_guns":
+		dmg_mult = 2.0 # Double enemy damage in all_guns mode!
 	if rig_root != null:
 		rig_root.scale *= 1.08
-	if body_mat != null:
-		body_mat.emission_enabled = true
-		body_mat.emission = Color(1.0, 0.72, 0.16) * 0.45
-		body_mat.emission_energy_multiplier = maxf(body_mat.emission_energy_multiplier, 0.95)
-	for em in enemy_mats:
-		em.emission_enabled = true
-		em.emission = Color(1.0, 0.68, 0.14) * 0.35
-		em.emission_energy_multiplier = maxf(em.emission_energy_multiplier, 0.85)
+	# Keep distinct archetype silhouettes/colors readable even at Wave 45!
+	if enemy_type in ["trooper", "heavy", "super_heavy"]:
+		if body_mat != null:
+			body_mat.emission_enabled = true
+			body_mat.emission = Color(1.0, 0.72, 0.16) * 0.45
+			body_mat.emission_energy_multiplier = maxf(body_mat.emission_energy_multiplier, 0.95)
+		for em in enemy_mats:
+			em.emission_enabled = true
+			em.emission = Color(1.0, 0.68, 0.14) * 0.35
+			em.emission_energy_multiplier = maxf(em.emission_energy_multiplier, 0.85)
 
 func promote_to_level3() -> void:
 	# Elite Level-3 drone enemy (spawns from Wave 20+!)
 	max_hp *= 2.0
 	hp = max_hp
+	if main_ref != null and "game_mode" in main_ref and main_ref.game_mode == "all_guns":
+		dmg_mult = 2.0 # Double enemy damage in all_guns mode!
 	if rig_root != null:
 		rig_root.scale *= 1.15
 	if body_mat != null:
@@ -537,9 +578,111 @@ func apply_floor_tier(tier: int) -> void:
 			body_mat.emission = Color(1.0, 0.28, 0.08) * 0.85
 			body_mat.emission_energy_multiplier = maxf(body_mat.emission_energy_multiplier, 1.6)
 	hp = max_hp
+	if main_ref != null and "game_mode" in main_ref and main_ref.game_mode == "all_guns":
+		dmg_mult = 2.0 # Double enemy damage in all_guns mode!
+
+func _attach_enemy_weapon(scn_name: String, sc: float, pos: Vector3, rot_deg: Vector3 = Vector3.ZERO) -> void:
+	var wscn: PackedScene = load("res://assets/weapons/fc/" + scn_name)
+	if wscn == null:
+		return
+	var wnode := wscn.instantiate() as Node3D
+	if wnode == null:
+		return
+	wnode.scale = Vector3.ONE * sc
+	wnode.rotation_degrees = rot_deg
+	wnode.position = pos
+	add_child(wnode)
+
+func _build_archetype_gear() -> void:
+	match enemy_type:
+		"trooper":
+			_attach_enemy_weapon("pistol_ph.scn", 0.72, Vector3(0.28, 1.24, -0.44))
+		"heavy":
+			_attach_enemy_weapon("energy_rifle.scn", 0.62, Vector3(0.32, 1.38, -0.52))
+		"super_heavy":
+			_attach_enemy_weapon("lmg.scn", 0.68, Vector3(0.38, 1.56, -0.58))
+		"shield_breacher":
+			# Iconic blue 5-sided pentagonal Riot Shield blocking frontal non-headshot/non-leg fire!
+			_attach_enemy_weapon("pistol_ph.scn", 0.70, Vector3(0.34, 1.22, -0.42))
+			enemy_shield_mesh = MeshInstance3D.new()
+			var sh_cyl := CylinderMesh.new()
+			sh_cyl.radial_segments = 5
+			sh_cyl.top_radius = 0.62
+			sh_cyl.bottom_radius = 0.62
+			sh_cyl.height = 0.08
+			enemy_shield_mesh.mesh = sh_cyl
+			var sh_mat := StandardMaterial3D.new()
+			sh_mat.albedo_color = Color(0.14, 0.48, 0.98)
+			sh_mat.metallic = 0.55
+			sh_mat.roughness = 0.25
+			sh_mat.emission_enabled = true
+			sh_mat.emission = Color(0.16, 0.52, 1.0)
+			sh_mat.emission_energy_multiplier = 0.55
+			enemy_shield_mesh.material_override = sh_mat
+			enemy_shield_mesh.rotation_degrees = Vector3(90.0, 0.0, 18.0)
+			enemy_shield_mesh.position = Vector3(0.0, 1.24, -0.68)
+			add_child(enemy_shield_mesh)
+		"katana_ninja":
+			# Real Styloo katana blade held forward!
+			var k_res: Mesh = load("res://assets/weapons/styloo/katana.res")
+			if k_res != null:
+				ninja_katana_mesh = MeshInstance3D.new()
+				ninja_katana_mesh.mesh = k_res
+				var kmat := StandardMaterial3D.new()
+				kmat.albedo_color = Color(0.86, 0.90, 0.94)
+				kmat.metallic = 0.96
+				kmat.roughness = 0.14
+				ninja_katana_mesh.material_override = kmat
+				ninja_katana_mesh.scale = Vector3.ONE * 112.5 # 50% smaller than 225.0
+				ninja_katana_mesh.rotation_degrees = Vector3(28.0, 180.0, 0.0)
+				ninja_katana_mesh.position = Vector3(0.32, 1.22, -0.52)
+				add_child(ninja_katana_mesh)
+		"kamikaze":
+			# Bright pulsing red explosive canister backpack!
+			bomb_pack_mesh = MeshInstance3D.new()
+			var b_cyl := CylinderMesh.new()
+			b_cyl.top_radius = 0.28
+			b_cyl.bottom_radius = 0.28
+			b_cyl.height = 0.68
+			bomb_pack_mesh.mesh = b_cyl
+			var bmat := StandardMaterial3D.new()
+			bmat.albedo_color = Color(1.0, 0.16, 0.12)
+			bmat.emission_enabled = true
+			bmat.emission = Color(1.0, 0.16, 0.12)
+			bmat.emission_energy_multiplier = 2.6
+			bomb_pack_mesh.material_override = bmat
+			bomb_pack_mesh.position = Vector3(0.0, 1.38, 0.34)
+			add_child(bomb_pack_mesh)
+			if body_mat != null:
+				body_mat.emission_enabled = true
+				body_mat.emission = Color(1.0, 0.12, 0.10) * 0.5
+				body_mat.emission_energy_multiplier = 1.2
+		"shotgun_flanker":
+			# Distinct amber aura + real Pump Shotgun model!
+			_attach_enemy_weapon("pump_shotgun.scn", 0.66, Vector3(0.30, 1.24, -0.46))
+			if body_mat != null:
+				body_mat.emission_enabled = true
+				body_mat.emission = Color(1.0, 0.48, 0.08) * 0.42
+				body_mat.emission_energy_multiplier = 0.95
 
 func take_damage(amount: float, is_headshot: bool = false, hit_pos: Vector3 = Vector3.ZERO, hit_dir: Vector3 = Vector3.ZERO) -> void:
 	if dying:
+		return
+	# 1. Riot-Shield Breacher blocks frontal mid-body hits (shoot feet, flank, or use explosives!)
+	if enemy_type == "shield_breacher" and enemy_shield_mesh != null and not is_headshot and (hit_pos == Vector3.ZERO or (hit_pos.y - global_position.y) > 0.72):
+		var fwd := -global_transform.basis.z
+		if hit_dir.length_squared() > 0.01 and hit_dir.normalized().dot(fwd) < -0.25:
+			if main_ref != null:
+				main_ref.play_sfx("ricochet")
+				main_ref.show_banner("SHIELD BLOCKED!", Color(0.28, 0.68, 1.0))
+			return
+	# 3. Katana-Ninja occasionally dodges frontal bullets sideways!
+	if enemy_type == "katana_ninja" and dodge_cd <= 0.0 and not is_headshot and randf() < 0.35:
+		dodge_cd = 1.6
+		var side := global_transform.basis.x * (1.0 if randf() > 0.5 else -1.0)
+		velocity += Vector3(side.x, 0.0, side.z) * 14.0
+		if main_ref != null:
+			main_ref.play_sfx("claw")
 		return
 	# Headshot-only instant lethality: limb/foot/leg hits deal reduced 0.45x damage so enemies stumble instead of insta-dying!
 	var is_leg_hit := false
@@ -564,46 +707,42 @@ func take_damage(amount: float, is_headshot: bool = false, hit_pos: Vector3 = Ve
 		velocity += Vector3(back.x, 0, back.z) * kb
 
 	# Limb dismemberment:
-	# - Normal guns (pistols, silenced pistol, MG, etc.) only dismember on KILL (hp <= 0.0) or headshot so they don't feel like a nailgun!
-	# - Nailgun ("nail") keeps its signature surgical limb-severing on live hits.
-	# - Heavy impacts (>= 68 dmg) can also sever limbs.
-	if enemy_type != "drone" and rig_root != null and (hp <= 0.0 or is_headshot or is_leg_hit or last_hit_kind == "nail" or amount >= 68.0):
+	# - Accumulates full unscaled weapon damage per limb (limb_damage):
+	#   hands/feet/toes >= 20, forearms/shins >= 30, upper arms/shoulders/thighs >= 40!
+	# - Also severs on kill (hp <= 0.0), headshot, or Nailgun ("nail").
+	if enemy_type != "drone" and rig_root != null and (hp <= 0.0 or is_headshot or is_leg_hit or last_hit_kind == "nail" or amount >= 15.0):
 		var dskel := _find_skeleton(rig_root)
 		if dskel != null:
 			if is_headshot and (hp <= 0.0 or amount >= 32.0):
-				_sever_limb("head", "mixamorig_Head", hit_pos, hit_dir, Vector3(0.28, 0.28, 0.28), "KOPF AB!")
+				_sever_limb("head", "mixamorig_Head", hit_pos, hit_dir, Vector3(0.28, 0.28, 0.28), "HEAD OFF!")
 			else:
 				var candidates := [
-					# Spine & Neck
-					["hips", "mixamorig_Hips", Vector3(0.32, 0.24, 0.24), "HÜFTE ZERFETZT!", 0.44],
-					["spine", "mixamorig_Spine", Vector3(0.28, 0.26, 0.22), "WIRBELSÄULE AB!", 0.42],
-					["chest", "mixamorig_Spine1", Vector3(0.30, 0.28, 0.24), "BRUSTKORB ZERFETZT!", 0.44],
-					["upper_chest", "mixamorig_Spine2", Vector3(0.32, 0.28, 0.24), "OBERKÖRPER ZERFETZT!", 0.44],
-					["neck", "mixamorig_Neck", Vector3(0.16, 0.16, 0.16), "HALS DURCHTRENNT!", 0.36],
+					# Neck (never scale down Hips/Spine/Chest root bones so the enemy body never vanishes!)
+					["neck", "mixamorig_Neck", Vector3(0.16, 0.16, 0.16), "NECK SEVERED!", 0.36],
 					# Shoulders
-					["left_shoulder", "mixamorig_LeftShoulder", Vector3(0.18, 0.18, 0.18), "LINKE SCHULTER AB!", 0.42],
-					["right_shoulder", "mixamorig_RightShoulder", Vector3(0.18, 0.18, 0.18), "RECHTE SCHULTER AB!", 0.42],
+					["left_shoulder", "mixamorig_LeftShoulder", Vector3(0.18, 0.18, 0.18), "LEFT SHOULDER OFF!", 0.42],
+					["right_shoulder", "mixamorig_RightShoulder", Vector3(0.18, 0.18, 0.18), "RIGHT SHOULDER OFF!", 0.42],
 					# Hands (distal)
-					["left_hand", "mixamorig_LeftHand", Vector3(0.11, 0.14, 0.08), "LINKE HAND AB!", 0.40],
-					["right_hand", "mixamorig_RightHand", Vector3(0.11, 0.14, 0.08), "RECHTE HAND AB!", 0.40],
+					["left_hand", "mixamorig_LeftHand", Vector3(0.11, 0.14, 0.08), "LEFT HAND OFF!", 0.40],
+					["right_hand", "mixamorig_RightHand", Vector3(0.11, 0.14, 0.08), "RIGHT HAND OFF!", 0.40],
 					# Forearms (mid)
-					["left_forearm", "mixamorig_LeftForeArm", Vector3(0.13, 0.34, 0.13), "LINKER UNTERARM AB!", 0.44],
-					["right_forearm", "mixamorig_RightForeArm", Vector3(0.13, 0.34, 0.13), "RECHTER UNTERARM AB!", 0.44],
+					["left_forearm", "mixamorig_LeftForeArm", Vector3(0.13, 0.34, 0.13), "LEFT FOREARM OFF!", 0.44],
+					["right_forearm", "mixamorig_RightForeArm", Vector3(0.13, 0.34, 0.13), "RIGHT FOREARM OFF!", 0.44],
 					# Upper arms (proximal)
-					["left_arm", "mixamorig_LeftArm", Vector3(0.16, 0.42, 0.16), "LINKER OBERARM AB!", 0.50],
-					["right_arm", "mixamorig_RightArm", Vector3(0.16, 0.42, 0.16), "RECHTER OBERARM AB!", 0.50],
+					["left_arm", "mixamorig_LeftArm", Vector3(0.16, 0.42, 0.16), "LEFT ARM OFF!", 0.50],
+					["right_arm", "mixamorig_RightArm", Vector3(0.16, 0.42, 0.16), "RIGHT ARM OFF!", 0.50],
 					# Toes (distal)
-					["left_toes", "mixamorig_LeftToeBase", Vector3(0.12, 0.08, 0.14), "LINKE ZEHEN AB!", 0.36],
-					["right_toes", "mixamorig_RightToeBase", Vector3(0.12, 0.08, 0.14), "RECHTE ZEHEN AB!", 0.36],
+					["left_toes", "mixamorig_LeftToeBase", Vector3(0.12, 0.08, 0.14), "LEFT TOES OFF!", 0.36],
+					["right_toes", "mixamorig_RightToeBase", Vector3(0.12, 0.08, 0.14), "RIGHT TOES OFF!", 0.36],
 					# Feet (distal)
-					["left_foot", "mixamorig_LeftFoot", Vector3(0.14, 0.12, 0.26), "LINKER FUSS AB!", 0.44],
-					["right_foot", "mixamorig_RightFoot", Vector3(0.14, 0.12, 0.26), "RECHTER FUSS AB!", 0.44],
+					["left_foot", "mixamorig_LeftFoot", Vector3(0.14, 0.12, 0.26), "LEFT FOOT OFF!", 0.44],
+					["right_foot", "mixamorig_RightFoot", Vector3(0.14, 0.12, 0.26), "RIGHT FOOT OFF!", 0.44],
 					# Shins / Lower legs (mid)
-					["left_shin", "mixamorig_LeftLeg", Vector3(0.16, 0.42, 0.16), "LINKES UNTERBEIN AB!", 0.50],
-					["right_shin", "mixamorig_RightLeg", Vector3(0.16, 0.42, 0.16), "RECHTES UNTERBEIN AB!", 0.50],
+					["left_shin", "mixamorig_LeftLeg", Vector3(0.16, 0.42, 0.16), "LEFT SHIN OFF!", 0.50],
+					["right_shin", "mixamorig_RightLeg", Vector3(0.16, 0.42, 0.16), "RIGHT SHIN OFF!", 0.50],
 					# Thighs / Upper legs (proximal)
-					["left_leg", "mixamorig_LeftUpLeg", Vector3(0.20, 0.48, 0.20), "LINKES OBERBEIN AB!", 0.58],
-					["right_leg", "mixamorig_RightUpLeg", Vector3(0.20, 0.48, 0.20), "RECHTES OBERBEIN AB!", 0.58],
+					["left_leg", "mixamorig_LeftUpLeg", Vector3(0.20, 0.48, 0.20), "LEFT THIGH OFF!", 0.58],
+					["right_leg", "mixamorig_RightUpLeg", Vector3(0.20, 0.48, 0.20), "RIGHT THIGH OFF!", 0.58],
 				]
 				# Sort intact bones by distance to hit_pos!
 				var scored: Array = []
@@ -630,9 +769,15 @@ func take_damage(amount: float, is_headshot: bool = false, hit_pos: Vector3 = Ve
 					if severed_now >= max_severs:
 						break
 					var chosen: Array = entry[1]
+					var lk := String(chosen[0])
+					# Per-limb damage threshold: 20 hands/feet/toes, 30 forearms/shins, 40 upper arms/shoulders/thighs
+					var req_dmg: float = 20.0 if (lk.find("hand") >= 0 or lk.find("foot") >= 0 or lk.find("toes") >= 0) else (30.0 if (lk.find("forearm") >= 0 or lk.find("shin") >= 0) else (40.0 if (lk.find("arm") >= 0 or lk.find("shoulder") >= 0 or lk.find("leg") >= 0) else 25.0))
+					var acc_dmg: float = float(limb_damage.get(lk, 0.0)) + amount
+					limb_damage[lk] = acc_dmg
+					if hp > 0.0 and not is_nail_like and acc_dmg < req_dmg:
+						continue
 					_sever_limb(chosen[0], chosen[1], hit_pos, hit_dir, chosen[2], chosen[3])
 					severed_now += 1
-					var lk := String(chosen[0])
 					if lk.find("leg") >= 0 or lk.find("shin") >= 0 or lk.find("foot") >= 0 or lk.find("toes") >= 0:
 						is_leg_hit = true
 
@@ -640,7 +785,7 @@ func take_damage(amount: float, is_headshot: bool = false, hit_pos: Vector3 = Ve
 		# Keep upper body steady (NO stumble rotation / tilt on leg/foot hits!)
 		stun_timer = maxf(stun_timer, 0.28)
 		if main_ref != null and hp > 0.0:
-			main_ref.show_banner("BEINTREFFER!", Color(0.98, 0.72, 0.18))
+			main_ref.show_banner("LEG HIT!", Color(0.98, 0.72, 0.18))
 
 	if hp > 0.0 and enemy_type != "drone" and rig_root != null:
 		# Subtle push-back only (no upper-body hit_chest/knockback clip whipping the head out of crosshair!)
@@ -673,6 +818,20 @@ func take_damage(amount: float, is_headshot: bool = false, hit_pos: Vector3 = Ve
 		main_ref.hud.flash_hitmarker(false)
 
 	if hp <= 0.0:
+		# 5. Kamikaze explodes on death -> chain reaction in its squad!
+		if enemy_type == "kamikaze" and not kamikaze_exploded:
+			kamikaze_exploded = true
+			if main_ref != null:
+				main_ref.trigger_explosion(global_position + Vector3(0.0, 1.0, 0.0), 7.2, 180.0, "KAMIKAZE CHAIN REACTION!")
+		# 9. Dramatic Last-Stand Dying Shot (John Woo Bullet-Time reaction!)
+		elif not is_headshot and enemy_type in ["trooper", "heavy", "super_heavy", "shotgun_flanker"] and randf() < 0.30 and main_ref != null and player_ref != null:
+			var d_pos := global_position + Vector3(0.0, 1.3, 0.0)
+			var d_dir := (player_ref.global_position + Vector3(0.0, 1.2, 0.0) - d_pos + Vector3(randf_range(-1.8, 1.8), randf_range(-0.6, 0.8), randf_range(-1.8, 1.8))).normalized()
+			main_ref.spawn_bullet(d_pos, d_dir, false, 7.0 * dmg_mult, 68.0, 4.5)
+			main_ref.play_sfx_at("shoot", d_pos)
+		# 7. Drop glowing weapon pickup for nearby allies to grab!
+		if main_ref != null and enemy_type in ["trooper", "heavy", "shotgun_flanker"] and randf() < 0.38 and main_ref.has_method("spawn_weapon_drop"):
+			main_ref.spawn_weapon_drop(global_position + Vector3(0.0, 0.4, 0.0))
 		dying = true
 		ai_fsm_state = "DEAD"
 		collision_layer = 0
@@ -749,19 +908,19 @@ func sever_post_mortem(hit_pos: Vector3, hit_dir: Vector3, amount: float = 40.0)
 	if dskel == null:
 		return
 	var pm_candidates := [
-		["head", "mixamorig_Head", Vector3(0.28, 0.28, 0.28), "KOPF AB!"],
-		["left_hand", "mixamorig_LeftHand", Vector3(0.11, 0.14, 0.08), "LINKE HAND AB!"],
-		["right_hand", "mixamorig_RightHand", Vector3(0.11, 0.14, 0.08), "RECHTE HAND AB!"],
-		["left_forearm", "mixamorig_LeftForeArm", Vector3(0.13, 0.34, 0.13), "LINKER UNTERARM AB!"],
-		["right_forearm", "mixamorig_RightForeArm", Vector3(0.13, 0.34, 0.13), "RECHTER UNTERARM AB!"],
-		["left_arm", "mixamorig_LeftArm", Vector3(0.16, 0.42, 0.16), "LINKER OBERARM AB!"],
-		["right_arm", "mixamorig_RightArm", Vector3(0.16, 0.42, 0.16), "RECHTER OBERARM AB!"],
-		["left_foot", "mixamorig_LeftFoot", Vector3(0.14, 0.12, 0.26), "LINKER FUSS AB!"],
-		["right_foot", "mixamorig_RightFoot", Vector3(0.14, 0.12, 0.26), "RECHTER FUSS AB!"],
-		["left_shin", "mixamorig_LeftLeg", Vector3(0.16, 0.42, 0.16), "LINKES UNTERBEIN AB!"],
-		["right_shin", "mixamorig_RightLeg", Vector3(0.16, 0.42, 0.16), "RECHTES UNTERBEIN AB!"],
-		["left_leg", "mixamorig_LeftUpLeg", Vector3(0.20, 0.48, 0.20), "LINKES OBERBEIN AB!"],
-		["right_leg", "mixamorig_RightUpLeg", Vector3(0.20, 0.48, 0.20), "RECHTES OBERBEIN AB!"],
+		["head", "mixamorig_Head", Vector3(0.28, 0.28, 0.28), "HEAD OFF!"],
+		["left_hand", "mixamorig_LeftHand", Vector3(0.11, 0.14, 0.08), "LEFT HAND OFF!"],
+		["right_hand", "mixamorig_RightHand", Vector3(0.11, 0.14, 0.08), "RIGHT HAND OFF!"],
+		["left_forearm", "mixamorig_LeftForeArm", Vector3(0.13, 0.34, 0.13), "LEFT FOREARM OFF!"],
+		["right_forearm", "mixamorig_RightForeArm", Vector3(0.13, 0.34, 0.13), "RIGHT FOREARM OFF!"],
+		["left_arm", "mixamorig_LeftArm", Vector3(0.16, 0.42, 0.16), "LEFT ARM OFF!"],
+		["right_arm", "mixamorig_RightArm", Vector3(0.16, 0.42, 0.16), "RIGHT ARM OFF!"],
+		["left_foot", "mixamorig_LeftFoot", Vector3(0.14, 0.12, 0.26), "LEFT FOOT OFF!"],
+		["right_foot", "mixamorig_RightFoot", Vector3(0.14, 0.12, 0.26), "RIGHT FOOT OFF!"],
+		["left_shin", "mixamorig_LeftLeg", Vector3(0.16, 0.42, 0.16), "LEFT SHIN OFF!"],
+		["right_shin", "mixamorig_RightLeg", Vector3(0.16, 0.42, 0.16), "RIGHT SHIN OFF!"],
+		["left_leg", "mixamorig_LeftUpLeg", Vector3(0.20, 0.48, 0.20), "LEFT THIGH OFF!"],
+		["right_leg", "mixamorig_RightUpLeg", Vector3(0.20, 0.48, 0.20), "RIGHT THIGH OFF!"],
 	]
 	var best_c: Array = []
 	var best_d := 1e9
@@ -1083,7 +1242,7 @@ func pop_balloon(shot_early: bool = false) -> void:
 			if shot_early:
 				main_ref.play_sfx("headshot")
 			if shot_early:
-				main_ref.show_banner("BALLON GEPLATZT!", Color(1.0, 0.35, 0.78))
+				main_ref.show_banner("BALLOON POPPED!", Color(1.0, 0.35, 0.78))
 		balloon_node.queue_free()
 	balloon_node = null
 	balloon_state = 2
@@ -1099,6 +1258,8 @@ func _physics_process(delta: float) -> void:
 			balloon_node = null
 		if laser_mesh != null:
 			laser_mesh.visible = false
+		if heal_beam_mesh != null:
+			heal_beam_mesh.visible = false
 		death_timer -= delta
 		if death_timer <= 0.0:
 			queue_free()
@@ -1154,6 +1315,8 @@ func _physics_process(delta: float) -> void:
 	anim_phase += delta
 	if recoil_follow_timer > 0.0:
 		recoil_follow_timer = maxf(0.0, recoil_follow_timer - delta)
+	if shoot_anim_timer > 0.0:
+		shoot_anim_timer = maxf(0.0, shoot_anim_timer - delta)
 	var ease_w := 1.0 - pow(1.0 - clampf(delta * 10.0, 0.0, 1.0), 3.0) # Smooth TRANS_CUBIC EASE_OUT!
 	if balloon_state != 0:
 		if hp_bar_root != null and player_ref != null:
@@ -1177,10 +1340,18 @@ func _physics_process(delta: float) -> void:
 			move_and_slide()
 			if is_on_floor() or global_position.y <= balloon_base_y + 0.12:
 				balloon_state = 0
+				# Pure radial dismemberment on ground impact (no explosion!)
+				var imp_p := global_position + Vector3(0.0, 0.9, 0.0)
+				_sever_limb("head", "mixamorig_Head", imp_p + Vector3(0, 0.6, 0), Vector3(0.0, 1.0, 0.2).normalized(), Vector3(0.28, 0.28, 0.28), "HEAD OFF!")
+				_sever_limb("left_arm", "mixamorig_LeftArm", imp_p + Vector3(-0.35, 0.2, 0), Vector3(-1.0, 0.7, 0.2).normalized(), Vector3(0.16, 0.42, 0.16), "LEFT ARM OFF!")
+				_sever_limb("right_arm", "mixamorig_RightArm", imp_p + Vector3(0.35, 0.2, 0), Vector3(1.0, 0.7, -0.2).normalized(), Vector3(0.16, 0.42, 0.16), "RIGHT ARM OFF!")
+				_sever_limb("left_leg", "mixamorig_LeftUpLeg", imp_p + Vector3(-0.22, -0.35, 0), Vector3(-0.85, 0.5, -0.3).normalized(), Vector3(0.20, 0.48, 0.20), "LEFT THIGH OFF!")
+				_sever_limb("right_leg", "mixamorig_RightUpLeg", imp_p + Vector3(0.22, -0.35, 0), Vector3(0.85, 0.5, 0.3).normalized(), Vector3(0.20, 0.48, 0.20), "RIGHT THIGH OFF!")
 				if main_ref != null:
-					main_ref.spawn_shockwave(global_position + Vector3(0, 0.15, 0), Color(1.0, 0.35, 0.78), 2.8)
-					main_ref.show_banner("BALLOON FALL-KILL!", Color(1.0, 0.28, 0.72))
-				take_damage(9999.0, false, global_position + Vector3(0, 0.8, 0), Vector3.DOWN)
+					main_ref.play_sfx("claw")
+					main_ref.spawn_shockwave(global_position + Vector3(0, 0.15, 0), Color(1.0, 0.28, 0.55), 0.5)
+				if not dying:
+					take_damage(9999.0, false, global_position + Vector3(0, 0.8, 0), Vector3.DOWN)
 		return
 
 	var move_spd_pre := Vector2(velocity.x, velocity.z).length()
@@ -1225,8 +1396,10 @@ func _physics_process(delta: float) -> void:
 			# Aggressive forward sprint lean!
 			tgt_rx = -0.2
 		var base_sc: float = 1.38 if enemy_type == "super_heavy" else (1.18 if enemy_type == "heavy" else 1.0)
-		if current_anim == "schwarz/crouch_idle" or current_anim == "schwarz/crouch_walk":
-			tgt_y = -0.36 * base_sc # Ground crouching enemies cleanly (no pelvis Y-drop track in Quaternius clip!)
+		if current_anim == "schwarz/crouch_idle":
+			tgt_y = -0.52 * base_sc # Exact measured toe grounding for crouch_idle (min_foot_y=0.532, idle toe=0.014)
+		elif current_anim == "schwarz/crouch_walk":
+			tgt_y = -0.49 * base_sc # Exact measured toe grounding for crouch_walk (min_foot_y=0.503, idle toe=0.014)
 		rig_root.rotation.x = lerpf(rig_root.rotation.x, tgt_rx, ease_w)
 		rig_root.rotation.z = lerpf(rig_root.rotation.z, tgt_rz, ease_w)
 		rig_root.position.y = lerpf(rig_root.position.y, tgt_y, ease_w)
@@ -1248,6 +1421,79 @@ func _physics_process(delta: float) -> void:
 		stun_timer -= delta
 		return
 
+	if dodge_cd > 0.0:
+		dodge_cd = maxf(0.0, dodge_cd - delta)
+
+	# 4. Support Healing Drone: tether glowing green beam to lowest-HP ally within 16m!
+	if enemy_type == "support_drone" and main_ref != null and heal_beam_mesh != null:
+		var best_ally: Enemy = null
+		var best_pct := 0.99
+		for o in main_ref.enemies:
+			if o == self or not is_instance_valid(o) or o.dying or o.enemy_type == "support_drone":
+				continue
+			if global_position.distance_to(o.global_position) < 16.0:
+				var opct: float = o.hp / maxf(1.0, o.max_hp)
+				if opct < best_pct:
+					best_pct = opct
+					best_ally = o
+		if best_ally != null:
+			best_ally.hp = minf(best_ally.max_hp, best_ally.hp + 9.0 * delta)
+			var a_pos := best_ally.global_position + Vector3(0.0, 1.3, 0.0)
+			heal_beam_mesh.visible = true
+			heal_beam_mesh.scale = Vector3(1.0, global_position.distance_to(a_pos), 1.0)
+			heal_beam_mesh.global_position = global_position.lerp(a_pos, 0.5)
+			heal_beam_mesh.look_at(a_pos, Vector3.UP)
+			heal_beam_mesh.rotate_object_local(Vector3.RIGHT, PI * 0.5)
+		else:
+			heal_beam_mesh.visible = false
+
+	# 5. Kamikaze Sprinter: escalating warning beep + detonate at < 2.6m!
+	if enemy_type == "kamikaze" and not kamikaze_exploded and player_ref != null:
+		var kdist := global_position.distance_to(player_ref.global_position)
+		kamikaze_beep_cd -= delta
+		if kamikaze_beep_cd <= 0.0 and kdist < 22.0:
+			kamikaze_beep_cd = clampf(kdist * 0.035, 0.14, 0.65)
+			if main_ref != null:
+				main_ref.play_sfx("radio")
+		if kdist < 2.6:
+			kamikaze_exploded = true
+			if main_ref != null:
+				main_ref.trigger_explosion(global_position + Vector3(0.0, 1.0, 0.0), 7.2, 180.0, "KAMIKAZE!")
+			hp = 0.0
+			dying = true
+			return
+
+	# 3. Katana-Ninja melee slash when closing in < 2.6m!
+	if enemy_type == "katana_ninja" and player_ref != null:
+		var ndist := global_position.distance_to(player_ref.global_position)
+		if ndist < 2.6 and fire_timer <= 0.0:
+			fire_timer = 0.95
+			if anim_player != null and anim_player.has_animation_library(&"schwarz"):
+				var slash_clip := "schwarz/sword_slash_l" if randf() > 0.5 else "schwarz/sword_slash_r"
+				if anim_player.has_animation(slash_clip):
+					anim_player.play(slash_clip, 0.06)
+					current_anim = slash_clip
+			if player_ref.has_method("take_damage"):
+				player_ref.take_damage(12.0 * dmg_mult, -global_transform.basis.z)
+			if main_ref != null:
+				main_ref.play_sfx("claw")
+
+	# 1. Riot-Shield Breacher holds shield stance when idle/moving!
+	if enemy_type == "shield_breacher" and anim_player != null and anim_player.has_animation("schwarz/shield_idle") and current_anim != "schwarz/shield_idle" and stun_timer <= 0.0:
+		anim_player.play("schwarz/shield_idle", 0.12)
+		current_anim = "schwarz/shield_idle"
+
+	# 7. Dropped weapon pickup bonus (+25% fire rate!)
+	if not weapon_boosted and main_ref != null and "weapon_drops" in main_ref and enemy_type in ["trooper", "heavy", "shotgun_flanker"]:
+		for wd in main_ref.weapon_drops:
+			if is_instance_valid(wd) and global_position.distance_to(wd.global_position) < 2.0:
+				weapon_boosted = true
+				main_ref.weapon_drops.erase(wd)
+				wd.queue_free()
+				if main_ref != null:
+					main_ref.play_sfx("reload")
+				break
+
 	if player_ref == null:
 		return
 
@@ -1264,7 +1510,7 @@ func _physics_process(delta: float) -> void:
 		prev_yaw = new_yaw
 		rotation.y = new_yaw
 
-	if enemy_type == "drone":
+	if enemy_type == "drone" or enemy_type == "support_drone":
 		for r in rotors:
 			r.rotation.y += delta * 34.0
 		var spd := 5.6
@@ -1303,15 +1549,18 @@ func _physics_process(delta: float) -> void:
 			vertical_callout_cd = 9.0
 			radio_cooldown = 4.2
 			if player_ref.global_position.y > global_position.y:
-				_say_callout("OBEN AUF DER RAMPE!", Color(0.98, 0.78, 0.28), "callout_flank")
+				_say_callout("UP ON THE RAMP!", Color(0.98, 0.78, 0.28), "callout_flank")
 			else:
-				_say_callout("UNTEN IM ATRIUM!", Color(0.55, 0.90, 1.0), "callout_flank")
+				_say_callout("DOWN IN THE ATRIUM!", Color(0.55, 0.90, 1.0), "callout_flank")
 
 		# 2. Pick / Interrupt SCHEDULE based on Conditions + Squad Slots
 		if cond_hear_danger:
 			if schedule != "SCHED_EVADE_DANGER" and radio_cooldown <= 0.0:
 				radio_cooldown = 3.2
-				_say_callout("GRANATE! WEG DA!", Color(1.0, 0.38, 0.16), "callout_danger")
+				_say_callout("GRENADE! RUN!", Color(1.0, 0.38, 0.16), "callout_danger")
+			# 10. Squad combo: alert nearby ally to lay down covering fire!
+			if sq != null and sq.has_method("report_evade_cover"):
+				sq.report_evade_cover()
 			schedule = "SCHED_EVADE_DANGER"
 			ai_state = "evade"
 		elif mag_ammo <= 0:
@@ -1323,7 +1572,7 @@ func _physics_process(delta: float) -> void:
 				ai_state = "reload"
 				if radio_cooldown <= 0.0 and player_ref != null and global_position.distance_to(player_ref.global_position) < 24.0:
 					radio_cooldown = 3.8
-					_say_callout("LADE NACH!", Color(0.85, 0.90, 0.96), "reload")
+					_say_callout("RELOADING!", Color(0.85, 0.90, 0.96), "reload")
 		elif cond_heavy_damage:
 			cond_heavy_damage = false
 			cover_pillar = _pick_cover_pillar()
@@ -1332,7 +1581,7 @@ func _physics_process(delta: float) -> void:
 			state_timer = randf_range(1.1, 1.8)
 			if radio_cooldown <= 0.0:
 				radio_cooldown = 3.8
-				_say_callout("IN DECKUNG!", Color(1.0, 0.65, 0.25), "radio")
+				_say_callout("TAKING COVER!", Color(1.0, 0.65, 0.25), "radio")
 		else:
 			state_timer -= delta
 			if state_timer <= 0.0:
@@ -1347,7 +1596,7 @@ func _physics_process(delta: float) -> void:
 					ai_state = "flank"
 					if radio_cooldown <= 0.0:
 						radio_cooldown = 4.0
-						_say_callout("ICH FLANKIERE!", Color(0.35, 0.96, 0.78), "callout_flank")
+						_say_callout("FLANKING!", Color(0.35, 0.96, 0.78), "callout_flank")
 					peek_side = 1.0 if randf() > 0.5 else -1.0
 					state_timer = randf_range(2.2, 3.4)
 				else:
@@ -1411,6 +1660,23 @@ func _physics_process(delta: float) -> void:
 					target_pt = _compute_cover_spot(cover_pillar, false)
 					wants_move = global_position.distance_to(Vector3(target_pt.x, global_position.y, target_pt.z)) > 1.15
 
+		# Endgame Rush: when fewer than 7 enemies remain, stop camping on balconies & rush the player!
+		var want_balcony_jump := false
+		if main_ref != null and "enemies" in main_ref:
+			var alive_left := 0
+			for oe in main_ref.enemies:
+				if is_instance_valid(oe) and not oe.dying:
+					alive_left += 1
+					if alive_left >= 7:
+						break
+			if alive_left < 7:
+				target_pt = player_ref.global_position
+				wants_move = (flat_dist > 2.5)
+				spd *= 1.32
+				# Flag jump so it is applied AFTER the floor-reset line right before move_and_slide()!
+				if is_on_floor() and global_position.y > 3.5 and player_ref.global_position.y < 2.5:
+					want_balcony_jump = true
+
 		var to_tgt := Vector3(target_pt.x - global_position.x, 0.0, target_pt.z - global_position.z)
 		var move_dir_ai := to_tgt.normalized() if to_tgt.length() > 0.05 else move_dir
 		var steer_dir := move_dir_ai
@@ -1459,6 +1725,10 @@ func _physics_process(delta: float) -> void:
 		if not is_on_floor():
 			var eg: float = main_ref.gravity_scale if main_ref != null else 1.0
 			velocity.y -= 28.0 * eg * delta
+		elif want_balcony_jump or (is_on_wall() and global_position.y > 3.2 and player_ref.global_position.y < 2.5):
+			velocity.y = 9.5 # Crisp vault jump cleanly over the 0.95m balcony railing!
+			velocity.x = move_dir.x * 8.5
+			velocity.z = move_dir.z * 8.5
 		else:
 			velocity.y = 0.0
 		move_and_slide()
@@ -1471,13 +1741,17 @@ func _physics_process(delta: float) -> void:
 				target_a = current_anim # Let brief hit stagger play through!
 			elif schedule == "SCHED_RELOAD" and anim_player.has_animation(&"schwarz/reload_pistol"):
 				target_a = "schwarz/reload_pistol"
-			elif (ai_state == "suppressed" or schedule == "SCHED_EVADE_DANGER"):
+			elif schedule == "SCHED_EVADE_DANGER" and move_spd > 0.6 and anim_player.has_animation(&"schwarz/sprint"):
+				target_a = "schwarz/sprint" # Panic-sprint away from grenades/stickies instead of floating crouch-walk!
+			elif ai_state == "suppressed":
 				if move_spd > 0.6 and anim_player.has_animation(&"schwarz/crouch_walk"):
 					target_a = "schwarz/crouch_walk"
 				elif anim_player.has_animation(&"schwarz/crouch_idle"):
 					target_a = "schwarz/crouch_idle"
 			elif schedule == "SCHED_FLANK" and move_spd > 1.2 and anim_player.has_animation(&"schwarz/sprint"):
 				target_a = "schwarz/sprint" # Fixed world-delta retargeted sprint!
+			elif shoot_anim_timer > 0.0 and move_spd <= 1.2 and anim_player.has_animation(&"schwarz/pistol_shoot"):
+				target_a = "schwarz/pistol_shoot"
 			elif telegraph_timer > 0.0 and move_spd <= 0.6 and anim_player.has_animation(&"schwarz/pistol_idle"):
 				target_a = "schwarz/pistol_idle"
 			if target_a != current_anim and anim_player.has_animation(target_a):
@@ -1493,7 +1767,7 @@ func _physics_process(delta: float) -> void:
 			if enemy_step_timer <= 0.0:
 				enemy_step_timer = 0.44 if ai_role == "rusher" else 0.56
 				if global_position.distance_to(player_ref.global_position) < 16.0 and randf() < 0.45:
-					main_ref.play_sfx("footstep")
+					main_ref.play_sfx_at("footstep", global_position, -8.0, 26.0)
 
 	# Red exclamation mark (!) telegraph above enemy's head (0.38s aim warning) before firing!
 	var gun_pos := global_position + Vector3(0, 0.0 if enemy_type == "drone" else 1.45, 0)
@@ -1512,24 +1786,74 @@ func _physics_process(delta: float) -> void:
 			if muzzle_tell != null:
 				muzzle_tell.visible = false
 				muzzle_tell.light_energy = 0.0
-			var dmg := 14.0 if enemy_type == "heavy" else 9.0
-			if enemy_type != "drone":
+			var dmg := 9.0 * dmg_mult
+			if enemy_type != "drone" and enemy_type != "support_drone":
 				mag_ammo -= 1
-			# Compensate ballistic bullet drop + subtle lead-aim so shots are dangerous in real-time (still dodgeable in Bullet-Time!)
-			var e_speed := 80.0
-			var e_drop := 4.5
-			var gscale: float = main_ref.gravity_scale if main_ref != null else 1.0
-			var dist_t := gun_pos.distance_to(telegraph_target)
-			var flight_t := dist_t / e_speed
-			var lead_vel := Vector3.ZERO
-			if player_ref != null:
-				lead_vel = Vector3(player_ref.velocity.x, 0.0, player_ref.velocity.z) * (flight_t * 0.55)
-			var comp_target := telegraph_target + lead_vel + Vector3(0, 0.5 * e_drop * gscale * flight_t * flight_t, 0)
-			main_ref.spawn_bullet(gun_pos, (comp_target - gun_pos).normalized(), false, dmg, e_speed, e_drop)
-			if main_ref != null:
-				main_ref.play_sfx("shoot") # Real recorded pistol shot SFX!
+			# Distinct weapon firing & SFX per enemy archetype!
+			var base_cd := 0.85
+			if enemy_type == "shotgun_flanker":
+				# Pump Shotgun: 5-pellet spread + booming shotgun SFX!
+				for _pi in range(5):
+					var s_dir := (telegraph_target - gun_pos).normalized() + Vector3(randf_range(-0.09, 0.09), randf_range(-0.045, 0.045), randf_range(-0.09, 0.09))
+					main_ref.spawn_bullet(gun_pos, s_dir.normalized(), false, 6.0 * dmg_mult, 68.0, 4.8)
+				if main_ref != null:
+					main_ref.play_sfx_at("rocket", gun_pos)
+				base_cd = 1.15
+			else:
+				var e_speed := 82.0
+				var e_drop := 4.5
+				var e_sfx := "shoot"
+				var e_spread := 0.0
+				if enemy_type == "heavy":
+					# Assault Rifle: fast high-velocity rounds + rifle report!
+					dmg = 12.0 * dmg_mult
+					e_speed = 115.0
+					e_drop = 2.8
+					e_sfx = "rifle"
+					base_cd = 0.55
+				elif enemy_type == "super_heavy":
+					# Heavy LMG: heavy suppression fire + booming roar!
+					dmg = 15.0 * dmg_mult
+					e_speed = 130.0
+					e_drop = 2.2
+					e_sfx = "rocket"
+					e_spread = 0.03
+					base_cd = 0.42
+				elif enemy_type == "drone" or enemy_type == "support_drone":
+					# Tactical pulse turret!
+					dmg = 7.5 * dmg_mult
+					e_speed = 95.0
+					e_drop = 1.5
+					e_sfx = "silenced"
+					base_cd = 0.90
+				elif enemy_type == "shield_breacher":
+					# Riot Shield sidearm!
+					dmg = 8.5 * dmg_mult
+					e_speed = 78.0
+					e_drop = 4.5
+					e_sfx = "shoot"
+					base_cd = 1.05
+				var gscale: float = main_ref.gravity_scale if main_ref != null else 1.0
+				var dist_t := gun_pos.distance_to(telegraph_target)
+				var flight_t := dist_t / e_speed
+				var lead_vel := Vector3.ZERO
+				if player_ref != null:
+					lead_vel = Vector3(player_ref.velocity.x, 0.0, player_ref.velocity.z) * (flight_t * 0.55)
+				var blind_off := Vector3(randf_range(-1.8, 1.8), randf_range(-0.7, 0.7), randf_range(-1.8, 1.8)) if suppression >= 0.7 else Vector3.ZERO
+				var comp_target := telegraph_target + lead_vel + blind_off + Vector3(0, 0.5 * e_drop * gscale * flight_t * flight_t, 0)
+				var fire_dir := (comp_target - gun_pos).normalized()
+				if e_spread > 0.0:
+					fire_dir = (fire_dir + Vector3(randf_range(-e_spread, e_spread), randf_range(-e_spread * 0.5, e_spread * 0.5), randf_range(-e_spread, e_spread))).normalized()
+				main_ref.spawn_bullet(gun_pos, fire_dir, false, dmg, e_speed, e_drop)
+				if main_ref != null:
+					main_ref.play_sfx_at(e_sfx, gun_pos)
 			recoil_follow_timer = 0.28 # Smooth damped follow-through recoil settle!
-			fire_timer = 0.50 if enemy_type == "super_heavy" else (0.60 if enemy_type == "heavy" else 0.85) # 2x higher fire rate!
+			shoot_anim_timer = 0.24 # Real pistol_shoot animation on standing/peeking enemies!
+			if weapon_boosted:
+				base_cd *= 0.75 # Picked up dropped weapon bonus!
+			if main_ref != null and main_ref.squad != null and main_ref.squad.has_method("is_cover_fire_needed") and main_ref.squad.is_cover_fire_needed():
+				base_cd *= 0.65 # Squad covering fire while teammate flees grenade!
+			fire_timer = base_cd
 	else:
 		if laser_mesh != null:
 			laser_mesh.visible = false

@@ -15,17 +15,27 @@ var grenade_cooldown: float = 4.0
 var attack_slots: Dictionary = {} # instance_id -> true
 var flank_slots: Dictionary = {} # instance_id -> true
 var danger_positions: Array[Vector3] = []
+var cover_fire_timer: float = 0.0
 
 func reset() -> void:
 	attack_slots.clear()
 	flank_slots.clear()
 	danger_positions.clear()
+	cover_fire_timer = 0.0
 	grenade_cooldown = 4.0
 	last_seen_time = -10.0
 
 func _process(delta: float) -> void:
 	grenade_cooldown = maxf(0.0, grenade_cooldown - delta)
+	cover_fire_timer = maxf(0.0, cover_fire_timer - delta)
 	danger_positions.clear()
+
+func report_evade_cover() -> void:
+	# Signals allies to lay down covering bursts while a teammate sprints from a grenade!
+	cover_fire_timer = 2.0
+
+func is_cover_fire_needed() -> bool:
+	return cover_fire_timer > 0.0
 
 func report_player_seen(pos: Vector3) -> void:
 	last_known_pos = pos

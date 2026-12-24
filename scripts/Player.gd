@@ -13,51 +13,55 @@ var max_hp: float = 100.0
 var ammo: int = 24
 var max_ammo: int = 24
 var reload_timer: float = 0.0
-var bullet_time: float = 250.0
-var max_bullet_time: float = 250.0
+var bullet_time: float = 3.0
+var max_bullet_time: float = 3.0
 var biomass: float = 0.0
 var grenades: int = 5
 var rockets: int = 5
 var painkillers: int = 2
 const WEAPON_ORDER := [
-	"pistols", "mg", "heavy_mg", "knife", "boomerang", "molotov", "rocket", "sniper", "nailgun",
-	"shotgun", "harpoon", "gravity", "saw", "uzi", "emp", "sticky", "railgun", "shuriken", "flamethrower",
-	"bow", "crossbow", "firecrossbow", "balloon_crossbow", "revolver", "silenced_pistol", "landshark", "landshark_sticky", "dog", "dualswords", "melee_fists", "riot_shield", "heavy_axe", "force_push"
+	# Sorted by projectile speed (melee/special -> thrown/arc -> bows -> pistols/SMG -> rifles -> sniper/beam)
+	"melee_fists", "dualswords", "heavy_axe", "riot_shield", "force_push", "gravity",
+	"dog", "landshark", "landshark_sticky",
+	"molotov", "sticky", "flamethrower", "saw", "boomerang", "knife", "shuriken", "rocket",
+	"balloon_crossbow", "firecrossbow", "crossbow", "bow",
+	"silenced_pistol", "shotgun", "uzi", "pistols", "nailgun", "revolver",
+	"mg", "heavy_mg", "sniper", "emp", "railgun"
 ]
 const WEAPON_LABELS := {
 	"pistols": "DUAL PISTOLS",
-	"mg": "MASCHINENGEWEHR",
-	"heavy_mg": "HEAVY MG (200 SCHUSS)",
-	"knife": "WURFMESSER",
+	"mg": "ASSAULT RIFLE",
+	"heavy_mg": "HEAVY MG (200 ROUNDS)",
+	"knife": "THROWING KNIFE",
 	"boomerang": "BOOMERANG",
 	"molotov": "MOLOTOV",
 	"rocket": "ROCKET LAUNCHER",
 	"sniper": "SNIPER (WALLBANG)",
 	"nailgun": "NAILGUN (WALL-PIN)",
 	"shotgun": "SHOTGUN",
-	"harpoon": "HARPUNE",
+	"harpoon": "HARPOON",
 	"gravity": "GRAVITY GUN",
-	"saw": "SÃ„GEBLATT (3Ã— RICOCHET)",
+	"saw": "SAW BLADE (3x RICOCHET)",
 	"uzi": "DUAL UZI",
-	"emp": "EMP-KANONE",
-	"sticky": "STICKY GRANATEN",
+	"emp": "EMP CANNON",
+	"sticky": "STICKY GRENADES",
 	"railgun": "RAILGUN",
-	"shuriken": "SHURIKEN-SALVE",
-	"flamethrower": "FLAMMENWERFER",
-	"bow": "PFEIL & BOGEN",
-	"crossbow": "EXPLOSIONS-ARMBRUST",
-	"firecrossbow": "BRENNPFEIL-ARMBRUST",
+	"shuriken": "SHURIKEN BURST",
+	"flamethrower": "FLAMETHROWER",
+	"bow": "BOW & ARROW",
+	"crossbow": "EXPLOSIVE CROSSBOW",
+	"firecrossbow": "FIRE CROSSBOW",
 	"balloon_crossbow": "BALLOON CROSSBOW",
 	"revolver": "REVOLVER (.44 MAGNUM)",
-	"silenced_pistol": "SILENCED PISTOL (12 SCHUSS)",
+	"silenced_pistol": "SILENCED PISTOL (12 SHOTS)",
 	"landshark": "LAND SHARK GUN",
 	"landshark_sticky": "LANDSHARK STICKY",
-	"dog": "HUNDE-ANGRIFF (LABRADOR)",
+	"dog": "DOG ATTACK (LABRADOR)",
 	"dualswords": "DUAL SWORDS (AUTO-DEFLECT)",
 	"melee_fists": "MARTIAL ARTS (COMBO)",
-	"riot_shield": "RIOT-SCHILD (BLOCK & DASH)",
-	"heavy_axe": "FEUERWEHRAXT (OVERHEAD)",
-	"force_push": "TELEKINESE (FORCE PUSH)"
+	"riot_shield": "RIOT SHIELD (BLOCK & DASH)",
+	"heavy_axe": "FIRE AXE (OVERHEAD)",
+	"force_push": "TELEKINESIS (FORCE PUSH)"
 }
 var weapon: String = "pistols" # 1..33
 var spiral_unlocked_floor: int = 1
@@ -70,7 +74,7 @@ const SPIRAL_UNLOCK_QUEUE := [
 	"uzi", "mg", "shotgun", "boomerang",
 	"sniper", "nailgun", "shuriken", "bow",
 	"molotov", "flamethrower", "saw", "firecrossbow",
-	"harpoon", "balloon_crossbow", "sticky", "force_push",
+	"balloon_crossbow", "sticky", "force_push",
 	"heavy_mg", "crossbow", "rocket",
 	"emp", "railgun", "gravity",
 	"landshark", "dog", "landshark_sticky",
@@ -134,7 +138,11 @@ func get_weapon_floor(w: String) -> int:
 	return idx - 2 # Phase when unlocked (approximate display)
 
 func is_weapon_unlocked(w: String) -> bool:
-	if main_ref == null or not ("current_level" in main_ref) or main_ref.current_level != "spiral":
+	if main_ref == null:
+		return true
+	if "game_mode" in main_ref and main_ref.game_mode == "all_guns":
+		return true
+	if not ("current_level" in main_ref) or main_ref.current_level != "spiral":
 		return true
 	var idx: int = SPIRAL_UNLOCK_QUEUE.find(w)
 	if idx < 0:
@@ -223,7 +231,9 @@ var left_pistol_model: Node3D = null
 var right_pistol_model: Node3D = null
 var left_sword_mesh: MeshInstance3D = null
 var right_sword_mesh: MeshInstance3D = null
+var heavy_axe_mesh: MeshInstance3D = null
 var riot_shield_mesh: MeshInstance3D = null
+var fc_weapon_models: Dictionary = {} # weapon_id -> Node3D (CC0 PBR weapon scenes)
 var shield_raised: bool = false
 var shield_dash_timer: float = 0.0
 var shield_dash_dir: Vector3 = Vector3.ZERO
@@ -237,6 +247,8 @@ var muzzle_timer: float = 0.0
 
 func setup(p_main: Node) -> void:
 	main_ref = p_main
+	load_joy_bindings()
+	load_key_bindings()
 	collision_layer = 2 # Player
 	collision_mask = 1 # World
 
@@ -363,28 +375,127 @@ func _build_articulated_rig() -> void:
 		rocket_model.visible = false
 		right_weapon.add_child(rocket_model)
 
-	# Sleek Dual Katana Blades for [22] Dual Swords (Auto-Deflect!)
-	var blade_mesh := BoxMesh.new()
-	blade_mesh.size = Vector3(0.03, 0.06, 1.25)
-	var blade_mat := StandardMaterial3D.new()
-	blade_mat.albedo_color = Color(0.86, 0.96, 0.94)
-	blade_mat.metallic = 0.98
-	blade_mat.roughness = 0.1
-	blade_mat.emission_enabled = true
-	blade_mat.emission = Color(0.22, 1.0, 0.72)
-	blade_mat.emission_energy_multiplier = 1.6
-	left_sword_mesh = MeshInstance3D.new()
-	left_sword_mesh.mesh = blade_mesh
-	left_sword_mesh.material_override = blade_mat
-	left_sword_mesh.position = Vector3(0.0, 0.0, 0.52)
-	left_sword_mesh.visible = false
-	left_weapon.add_child(left_sword_mesh)
-	right_sword_mesh = MeshInstance3D.new()
-	right_sword_mesh.mesh = blade_mesh
-	right_sword_mesh.material_override = blade_mat
-	right_sword_mesh.position = Vector3(0.0, 0.0, 0.52)
-	right_sword_mesh.visible = false
-	right_weapon.add_child(right_sword_mesh)
+	# Detailed 3D Tactical Katanas for Dual Swords (grip, pommel, tsuba guard, habaki, steel blade, edge & tip!)
+	var steel_mat := StandardMaterial3D.new()
+	steel_mat.albedo_color = Color(0.76, 0.80, 0.84)
+	steel_mat.metallic = 0.96
+	steel_mat.roughness = 0.16
+	var edge_mat := StandardMaterial3D.new()
+	edge_mat.albedo_color = Color(0.92, 0.98, 0.96)
+	edge_mat.metallic = 1.0
+	edge_mat.roughness = 0.06
+	edge_mat.emission_enabled = true
+	edge_mat.emission = Color(0.22, 1.0, 0.72)
+	edge_mat.emission_energy_multiplier = 1.25
+	var grip_mat := StandardMaterial3D.new()
+	grip_mat.albedo_color = Color(0.08, 0.08, 0.09)
+	grip_mat.roughness = 0.88
+	var guard_mat := StandardMaterial3D.new()
+	guard_mat.albedo_color = Color(0.18, 0.20, 0.22)
+	guard_mat.metallic = 0.90
+	guard_mat.roughness = 0.28
+	var brass_mat := StandardMaterial3D.new()
+	brass_mat.albedo_color = Color(0.84, 0.68, 0.28)
+	brass_mat.metallic = 0.92
+	brass_mat.roughness = 0.24
+
+	var katana_res: Mesh = load("res://assets/weapons/styloo/katana.res")
+	var axe_res: Mesh = load("res://assets/weapons/styloo/axe.res")
+
+	var build_katana := func(x_off: float) -> MeshInstance3D:
+		var root_mi := MeshInstance3D.new()
+		root_mi.visible = false
+		add_child(root_mi) # Direct child of Player (scale = 1.0 world space, same as riot_shield_mesh!)
+		if katana_res != null:
+			root_mi.mesh = katana_res
+			root_mi.material_override = steel_mat
+			root_mi.scale = Vector3.ONE * 95.0 # Sleek ~0.51m katana oriented cleanly forward!
+			root_mi.rotation_degrees = Vector3(28.0, 180.0, 0.0) # Blade angles forward & slightly up!
+			root_mi.position = Vector3(x_off, 1.18, -0.52)
+			return root_mi
+		root_mi.position = Vector3(x_off, 1.18, -0.52)
+		# Wrapped grip (tsuka)
+		var grip := MeshInstance3D.new()
+		var gm := CylinderMesh.new(); gm.top_radius = 0.022; gm.bottom_radius = 0.024; gm.height = 0.28; gm.radial_segments = 8
+		grip.mesh = gm; grip.material_override = grip_mat
+		grip.rotation_degrees = Vector3(90, 0, 0); grip.position = Vector3(0, 0, -0.06)
+		root_mi.add_child(grip)
+		# Pommel cap (kashira)
+		var pom := MeshInstance3D.new()
+		var pm := CylinderMesh.new(); pm.top_radius = 0.027; pm.bottom_radius = 0.024; pm.height = 0.035; pm.radial_segments = 8
+		pom.mesh = pm; pom.material_override = brass_mat
+		pom.rotation_degrees = Vector3(90, 0, 0); pom.position = Vector3(0, 0, -0.21)
+		root_mi.add_child(pom)
+		# Crossguard (tsuba)
+		var guard := MeshInstance3D.new()
+		var tm := CylinderMesh.new(); tm.top_radius = 0.072; tm.bottom_radius = 0.072; tm.height = 0.02; tm.radial_segments = 12
+		guard.mesh = tm; guard.material_override = guard_mat
+		guard.rotation_degrees = Vector3(90, 0, 0); guard.position = Vector3(0, 0, 0.085)
+		root_mi.add_child(guard)
+		# Brass collar (habaki)
+		var hab := MeshInstance3D.new()
+		var hm := BoxMesh.new(); hm.size = Vector3(0.032, 0.056, 0.048)
+		hab.mesh = hm; hab.material_override = brass_mat
+		hab.position = Vector3(0, 0, 0.115)
+		root_mi.add_child(hab)
+		# Steel blade spine (mune)
+		var spine := MeshInstance3D.new()
+		var sm := BoxMesh.new(); sm.size = Vector3(0.018, 0.044, 0.96)
+		spine.mesh = sm; spine.material_override = steel_mat
+		spine.position = Vector3(0, 0.008, 0.61)
+		root_mi.add_child(spine)
+		# Glowing razor edge (ha)
+		var edge := MeshInstance3D.new()
+		var em := BoxMesh.new(); em.size = Vector3(0.008, 0.018, 0.96)
+		edge.mesh = em; edge.material_override = edge_mat
+		edge.position = Vector3(0, -0.020, 0.61)
+		root_mi.add_child(edge)
+		# Pointed katana tip (kissaki)
+		var tip := MeshInstance3D.new()
+		var km := PrismMesh.new(); km.size = Vector3(0.018, 0.18, 0.054)
+		tip.mesh = km; tip.material_override = edge_mat
+		tip.rotation_degrees = Vector3(90, 0, 0); tip.position = Vector3(0, 0.0, 1.18)
+		root_mi.add_child(tip)
+		return root_mi
+
+	left_sword_mesh = build_katana.call(-0.36)
+	right_sword_mesh = build_katana.call(0.36)
+
+	# Real 3D Battle/Fire Axe (Styloo pack) for heavy_axe — direct child of Player (world scale 1.0!)
+	if axe_res != null:
+		heavy_axe_mesh = MeshInstance3D.new()
+		heavy_axe_mesh.mesh = axe_res
+		heavy_axe_mesh.material_override = steel_mat
+		heavy_axe_mesh.scale = Vector3.ONE * 92.0 # Balanced ~0.78m tactical fire axe!
+		heavy_axe_mesh.rotation_degrees = Vector3(22.0, 180.0, 0.0)
+		heavy_axe_mesh.position = Vector3(0.36, 1.18, -0.52)
+		heavy_axe_mesh.visible = false
+		add_child(heavy_axe_mesh)
+
+	# Real 3D PBR Firearms (zees-games/fc-weapons CC0 .scn scenes) — barrel ALREADY points -Z, grip at z≈0!
+	var fc_map := {
+		"revolver": ["revolver.scn", 0.72, Vector3.ZERO],
+		"shotgun": ["pump_shotgun.scn", 0.58, Vector3.ZERO],
+		"sniper": ["sniper_ph.scn", 0.58, Vector3.ZERO],
+		"heavy_mg": ["lmg.scn", 0.60, Vector3.ZERO],
+		"mg": ["smg.scn", 0.58, Vector3.ZERO],
+		"uzi": ["smg.scn", 0.46, Vector3.ZERO],
+		"rocket": ["rocket_launcher.scn", 0.62, Vector3(0.0, 180.0, 0.0)],
+		"railgun": ["energy_rifle.scn", 0.60, Vector3.ZERO],
+		"emp": ["energy_rifle.scn", 0.56, Vector3.ZERO],
+		"silenced_pistol": ["pistol_ph.scn", 0.78, Vector3.ZERO],
+	}
+	for wid in fc_map.keys():
+		var spec: Array = fc_map[wid]
+		var wscn: PackedScene = load("res://assets/weapons/fc/" + str(spec[0]))
+		if wscn != null:
+			var wnode := wscn.instantiate() as Node3D
+			wnode.scale = Vector3.ONE * float(spec[1])
+			wnode.rotation_degrees = spec[2] # Exact forward -Z barrel orientation!
+			wnode.position = Vector3(0.28, 1.20, -0.45)
+			wnode.visible = false
+			add_child(wnode)
+			fc_weapon_models[wid] = wnode
 
 	# Iconic blue 5-sided pentagonal Riot Shield (visible when weapon == "riot_shield")
 	riot_shield_mesh = MeshInstance3D.new()
@@ -456,17 +567,30 @@ func _build_articulated_rig() -> void:
 	muzzle_light.position = Vector3(0.4, 1.45, -1.2)
 	rig_root.add_child(muzzle_light)
 
-	# Additive muzzle-flash glow star visible on every shot
+	# Radial starburst muzzle-flash sprite (procedural 64x64 RGBA texture, zero square box!)
 	muzzle_flash_mesh = MeshInstance3D.new()
 	var mq := QuadMesh.new()
-	mq.size = Vector2(0.28, 0.28)
+	mq.size = Vector2(0.42, 0.42)
 	muzzle_flash_mesh.mesh = mq
+	var m_img := Image.create(64, 64, false, Image.FORMAT_RGBA8)
+	for my in range(64):
+		for mx in range(64):
+			var dx := (float(mx) - 31.5) / 31.5
+			var dy := (float(my) - 31.5) / 31.5
+			var dist := sqrt(dx * dx + dy * dy)
+			var ang := atan2(dy, dx)
+			var spikes := 0.62 + 0.38 * pow(absf(cos(ang * 4.0)), 4.0)
+			var a := clampf(1.0 - dist / spikes, 0.0, 1.0)
+			a = a * a * a
+			var col := Color(1.0, lerpf(0.45, 0.98, a), lerpf(0.08, 0.82, a * a), a * 0.95)
+			m_img.set_pixel(mx, my, col)
+	var m_tex := ImageTexture.create_from_image(m_img)
 	var mmat := StandardMaterial3D.new()
 	mmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mmat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
 	mmat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-	mmat.albedo_color = Color(1.0, 0.94, 0.58, 0.45)
+	mmat.albedo_texture = m_tex
 	muzzle_flash_mesh.material_override = mmat
 	muzzle_flash_mesh.position = muzzle_light.position
 	muzzle_flash_mesh.visible = false
@@ -611,9 +735,9 @@ func _setup_animation_tree(model: Node3D, ap: AnimationPlayer) -> void:
 	var walk_clip: StringName = &"Walk" if ap.has_animation(&"Walk") else idle_clip
 	var run_clip: StringName = &"schwarz/jog" if ap.has_animation(&"schwarz/jog") else (&"Run" if ap.has_animation(&"Run") else walk_clip)
 	var str_f: StringName = &"schwarz/jog" if ap.has_animation(&"schwarz/jog") else run_clip
-	var str_b: StringName = walk_clip
-	var str_l: StringName = walk_clip
-	var str_r: StringName = walk_clip
+	var str_b: StringName = &"schwarz/strafe_back" if ap.has_animation(&"schwarz/strafe_back") else walk_clip
+	var str_l: StringName = &"schwarz/strafe_left" if ap.has_animation(&"schwarz/strafe_left") else walk_clip
+	var str_r: StringName = &"schwarz/strafe_right" if ap.has_animation(&"schwarz/strafe_right") else walk_clip
 	var jmp_u: StringName = &"schwarz/jump_start" if ap.has_animation(&"schwarz/jump_start") else run_clip
 	var jmp_d: StringName = &"schwarz/jump_air" if ap.has_animation(&"schwarz/jump_air") else idle_clip
 	var crouch_clip: StringName = &"schwarz/crouch_idle" if ap.has_animation(&"schwarz/crouch_idle") else idle_clip
@@ -649,6 +773,19 @@ func _setup_animation_tree(model: Node3D, ap: AnimationPlayer) -> void:
 	bs.add_blend_point(n_left, Vector2(-1.0, 0.0), -1, &"strafe_left")
 	var n_right := AnimationNodeAnimation.new(); n_right.animation = str_r
 	bs.add_blend_point(n_right, Vector2(1.0, 0.0), -1, &"strafe_right")
+	# 4 Pro Diagonal Jog blend points for silky 8-way locomotion!
+	if ap.has_animation(&"schwarz/jog_fwd_l"):
+		var n_fl := AnimationNodeAnimation.new(); n_fl.animation = &"schwarz/jog_fwd_l"
+		bs.add_blend_point(n_fl, Vector2(-0.7, 0.7), -1, &"jog_fwd_l")
+	if ap.has_animation(&"schwarz/jog_fwd_r"):
+		var n_fr := AnimationNodeAnimation.new(); n_fr.animation = &"schwarz/jog_fwd_r"
+		bs.add_blend_point(n_fr, Vector2(0.7, 0.7), -1, &"jog_fwd_r")
+	if ap.has_animation(&"schwarz/jog_bwd_l"):
+		var n_bl := AnimationNodeAnimation.new(); n_bl.animation = &"schwarz/jog_bwd_l"
+		bs.add_blend_point(n_bl, Vector2(-0.7, -0.7), -1, &"jog_bwd_l")
+	if ap.has_animation(&"schwarz/jog_bwd_r"):
+		var n_br := AnimationNodeAnimation.new(); n_br.animation = &"schwarz/jog_bwd_r"
+		bs.add_blend_point(n_br, Vector2(0.7, -0.7), -1, &"jog_bwd_r")
 	blend_tree.add_node(&"movement_blend", bs)
 
 	# Dedicated 4-way strafe BlendSpace2D (combat/aiming/bullet-time!)
@@ -743,7 +880,7 @@ func _setup_animation_tree(model: Node3D, ap: AnimationPlayer) -> void:
 	tree.set("parameters/TimeScale/scale", 1.0)
 	anim_tree = tree
 
-const FULL_BODY_ACTIONS := ["wall_kick_flip", "jump_land", "ninja_land", "gunfu_kick", "shield_dash", "death"]
+const FULL_BODY_ACTIONS := ["wall_kick_flip", "jump_land", "ninja_land", "gunfu_kick", "shield_dash", "death", "dodge_left", "dodge_right", "backflip"]
 
 func play_action_anim(clip_name: String) -> void:
 	# Plays any retargeted Quaternius action clip via AnimationNodeOneShot.
@@ -843,7 +980,7 @@ func _make_box(sz: Vector3, pos: Vector3, mat: Material, parent: Node) -> MeshIn
 func select_weapon(w: String) -> void:
 	if not is_weapon_unlocked(w):
 		if main_ref != null:
-			main_ref.show_banner("GESPERRT — ERST AB PHASE %d!" % maxi(1, get_weapon_floor(w)), Color(1.0, 0.55, 0.22))
+			main_ref.show_banner("LOCKED — UNLOCKS AT PHASE %d!" % maxi(1, get_weapon_floor(w)), Color(1.0, 0.55, 0.22))
 		return
 	var prev_w := weapon
 	weapon = w
@@ -965,16 +1102,23 @@ func select_weapon(w: String) -> void:
 	accent_mat.emission = col
 	var w_is_swords := (w == "dualswords")
 	var w_is_heavy := (w in ["rocket", "mg", "heavy_mg", "sniper", "nailgun", "shotgun", "harpoon", "gravity", "saw", "emp", "sticky", "railgun", "flamethrower", "crossbow", "firecrossbow", "balloon_crossbow", "landshark", "landshark_sticky"])
+	var has_fc_model: bool = fc_weapon_models.has(w)
+	for wid in fc_weapon_models.keys():
+		var wn: Node3D = fc_weapon_models[wid]
+		if is_instance_valid(wn):
+			wn.visible = (wid == w)
 	if left_pistol_model != null:
-		left_pistol_model.visible = (not w_is_heavy and not w_is_swords)
+		left_pistol_model.visible = (not w_is_heavy and not w_is_swords and not has_fc_model)
 	if right_pistol_model != null:
-		right_pistol_model.visible = (not w_is_heavy and not w_is_swords)
+		right_pistol_model.visible = (not w_is_heavy and not w_is_swords and not has_fc_model)
 	if rocket_model != null:
-		rocket_model.visible = w_is_heavy
+		rocket_model.visible = (w_is_heavy and not has_fc_model)
 	if left_sword_mesh != null:
 		left_sword_mesh.visible = w_is_swords
 	if right_sword_mesh != null:
 		right_sword_mesh.visible = w_is_swords
+	if heavy_axe_mesh != null:
+		heavy_axe_mesh.visible = (w == "heavy_axe")
 	if riot_shield_mesh != null:
 		riot_shield_mesh.visible = (w == "riot_shield")
 	if gravity_gun_rig != null:
@@ -986,17 +1130,17 @@ func select_weapon(w: String) -> void:
 
 const JOY_CONFIG_PATH := "user://controller_map.cfg"
 const JOY_ACTIONS := [
-	["jump", "Springen / Double Jump"],
-	["crouch", "Ducken / Slide (halten)"],
-	["reload", "Nachladen"],
-	["grenade", "Granate werfen"],
-	["prev_weapon", "Vorherige Waffe"],
-	["next_weapon", "Nächste Waffe"],
+	["jump", "Jump / Double Jump"],
+	["crouch", "Crouch / Slide (hold)"],
+	["reload", "Reload"],
+	["grenade", "Throw Grenade"],
+	["prev_weapon", "Previous Weapon"],
+	["next_weapon", "Next Weapon"],
 	["shootdodge", "Shootdodge / Dive"],
-	["quick_melee", "Quick-Melee"],
-	["heal", "Painkiller / Heilen"],
-	["zipline", "Zipline-Hook"],
-	["shoulder", "Schulter wechseln"],
+	["quick_melee", "Quick Melee"],
+	["heal", "Painkiller / Heal"],
+	["zipline", "Zipline Hook"],
+	["shoulder", "Swap Shoulder"],
 	["gunfu", "Gun-Fu"],
 ]
 const JOY_BUTTON_OPTIONS := [
@@ -1013,7 +1157,7 @@ const JOY_BUTTON_OPTIONS := [
 	[JOY_BUTTON_DPAD_LEFT, "D-Pad ←"],
 	[JOY_BUTTON_DPAD_RIGHT, "D-Pad →"],
 	[JOY_BUTTON_BACK, "View / Back"],
-	[-1, "— Keine —"],
+	[-1, "— None —"],
 ]
 const DEFAULT_JOY_BINDINGS := {
 	"jump": JOY_BUTTON_A,
@@ -1050,6 +1194,74 @@ func save_joy_bindings() -> void:
 func reset_joy_bindings() -> void:
 	joy_bindings = DEFAULT_JOY_BINDINGS.duplicate()
 	save_joy_bindings()
+
+const KEY_CONFIG_PATH := "user://keyboard_bindings.cfg"
+const KEY_ACTIONS := [
+	["jump", "Jump / Wallrun"],
+	["crouch", "Crouch / Slide"],
+	["bullet_time", "Bullet Time"],
+	["shootdodge", "Shootdodge"],
+	["reload", "Reload"],
+	["grenade", "Grenade"],
+	["zipline", "Zipline Hook"],
+	["gunfu", "Gun-Fu Kick"],
+	["quick_melee", "Quick Melee"],
+	["shoulder", "Switch Shoulder"],
+	["throw_weapon", "Throw Weapon"],
+	["heal", "Painkiller / Heal"],
+	["consume", "Consume Orb"],
+	["devastator", "Devastator"],
+]
+const KEY_OPTIONS := [
+	[KEY_SPACE, "Space"],
+	[KEY_SHIFT, "Shift"],
+	[KEY_CTRL, "Ctrl"],
+	[KEY_ALT, "Alt"],
+	[KEY_TAB, "Tab"],
+	[KEY_A, "A"], [KEY_B, "B"], [KEY_C, "C"], [KEY_D, "D"], [KEY_E, "E"],
+	[KEY_F, "F"], [KEY_G, "G"], [KEY_H, "H"], [KEY_I, "I"], [KEY_J, "J"],
+	[KEY_K, "K"], [KEY_L, "L"], [KEY_M, "M"], [KEY_N, "N"], [KEY_O, "O"],
+	[KEY_P, "P"], [KEY_Q, "Q"], [KEY_R, "R"], [KEY_S, "S"], [KEY_T, "T"],
+	[KEY_U, "U"], [KEY_V, "V"], [KEY_W, "W"], [KEY_X, "X"], [KEY_Y, "Y"],
+	[KEY_Z, "Z"],
+]
+const DEFAULT_KEY_BINDINGS := {
+	"jump": KEY_SPACE,
+	"crouch": KEY_CTRL,
+	"bullet_time": KEY_SHIFT,
+	"shootdodge": KEY_E,
+	"reload": KEY_R,
+	"grenade": KEY_G,
+	"zipline": KEY_Z,
+	"gunfu": KEY_F,
+	"quick_melee": KEY_V,
+	"shoulder": KEY_Q,
+	"throw_weapon": KEY_T,
+	"heal": KEY_H,
+	"consume": KEY_C,
+	"devastator": KEY_X,
+}
+var key_bindings: Dictionary = DEFAULT_KEY_BINDINGS.duplicate()
+
+func load_key_bindings() -> void:
+	key_bindings = DEFAULT_KEY_BINDINGS.duplicate()
+	var cfg := ConfigFile.new()
+	if cfg.load(KEY_CONFIG_PATH) == OK:
+		for pair in KEY_ACTIONS:
+			var act: String = pair[0]
+			if cfg.has_section_key("keyboard", act):
+				key_bindings[act] = int(cfg.get_value("keyboard", act, DEFAULT_KEY_BINDINGS[act]))
+
+func save_key_bindings() -> void:
+	var cfg := ConfigFile.new()
+	for pair in KEY_ACTIONS:
+		var act: String = pair[0]
+		cfg.set_value("keyboard", act, int(key_bindings.get(act, DEFAULT_KEY_BINDINGS[act])))
+	cfg.save(KEY_CONFIG_PATH)
+
+func reset_key_bindings() -> void:
+	key_bindings = DEFAULT_KEY_BINDINGS.duplicate()
+	save_key_bindings()
 
 func _is_fire_held() -> bool:
 	return (Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED) or Input.get_joy_axis(0, JOY_AXIS_TRIGGER_RIGHT) > 0.35
@@ -1089,7 +1301,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif b == int(joy_bindings.get("shoulder", -1)):
 			shoulder_side *= -1.0
 			if main_ref != null:
-				main_ref.show_banner("RECHTE SCHULTER" if shoulder_side > 0.0 else "LINKE SCHULTER", Color(0.75, 0.88, 0.96))
+				main_ref.show_banner("RIGHT SHOULDER" if shoulder_side > 0.0 else "LEFT SHOULDER", Color(0.75, 0.88, 0.96))
 		elif b == int(joy_bindings.get("gunfu", -1)):
 			_trigger_gunfu()
 		return
@@ -1109,71 +1321,71 @@ func _unhandled_input(event: InputEvent) -> void:
 			_cycle_weapon(1)
 
 	if event is InputEventKey and event.pressed and not event.echo:
-		match event.keycode:
-			KEY_SPACE:
-				_handle_jump()
-			KEY_E:
-				_trigger_shootdodge()
-			KEY_R:
-				_start_reload()
-			KEY_1:
-				select_weapon("pistols")
-			KEY_2:
-				select_weapon("mg")
-			KEY_3:
-				select_weapon("knife")
-			KEY_4:
-				select_weapon("boomerang")
-			KEY_5:
-				select_weapon("molotov")
-			KEY_6:
-				select_weapon("rocket")
-			KEY_7:
-				select_weapon("sniper")
-			KEY_8:
-				select_weapon("nailgun")
-			KEY_9:
-				select_weapon("shotgun")
-			KEY_0:
-				select_weapon("harpoon")
-			KEY_G:
-				_throw_grenade()
-			KEY_C:
-				main_ref.try_consume_orb(global_position)
-			KEY_X:
-				_trigger_devastator()
-			KEY_H:
-				_use_painkiller()
-			KEY_P:
-				toggle_infinite_bt()
-			KEY_O:
-				toggle_infinite_fire()
-			KEY_CTRL:
-				pass # Reserved exclusively for Crouch / Slide (Zipline Hook moved to [Z]!)
-			KEY_Z:
-				_toggle_zipline()
-			KEY_F:
-				_trigger_gunfu()
-			KEY_V:
-				_trigger_quick_melee()
-			KEY_Q:
-				shoulder_side *= -1.0
-				if main_ref != null:
-					main_ref.show_banner("RECHTE SCHULTER [Q]" if shoulder_side > 0.0 else "LINKE SCHULTER [Q]", Color(0.75, 0.88, 0.96))
-			KEY_T:
-				_throw_weapon()
-			KEY_N:
-				if main_ref != null and main_ref.sfx != null:
-					var tname: String = main_ref.sfx.next_track()
-					main_ref.show_banner("TRACK: " + tname, Color(0.32, 0.92, 0.72))
-			KEY_M:
-				if main_ref != null and main_ref.sfx != null:
-					var muted: bool = main_ref.sfx.toggle_music_mute()
-					main_ref.show_banner("MUSIK: AUS [M]" if muted else "MUSIK: AN [M]", Color(0.75, 0.85, 0.92))
-			KEY_B:
-				if main_ref != null and main_ref.hud != null:
-					var on: bool = main_ref.hud.toggle_bodycam()
-					main_ref.show_banner("BODYCAM-LOOK: AN [B]" if on else "BODYCAM-LOOK: AUS [B]", Color(0.95, 0.35, 0.35) if on else Color(0.75, 0.85, 0.92))
+		var kc: int = int(event.keycode)
+		if kc == int(key_bindings.get("jump", KEY_SPACE)):
+			_handle_jump()
+		elif kc == int(key_bindings.get("shootdodge", KEY_E)):
+			_trigger_shootdodge()
+		elif kc == int(key_bindings.get("reload", KEY_R)):
+			_start_reload()
+		elif kc == int(key_bindings.get("grenade", KEY_G)):
+			_throw_grenade()
+		elif kc == int(key_bindings.get("consume", KEY_C)):
+			main_ref.try_consume_orb(global_position)
+		elif kc == int(key_bindings.get("devastator", KEY_X)):
+			_trigger_devastator()
+		elif kc == int(key_bindings.get("heal", KEY_H)):
+			_use_painkiller()
+		elif kc == int(key_bindings.get("zipline", KEY_Z)):
+			_toggle_zipline()
+		elif kc == int(key_bindings.get("gunfu", KEY_F)):
+			_trigger_gunfu()
+		elif kc == int(key_bindings.get("quick_melee", KEY_V)):
+			_trigger_quick_melee()
+		elif kc == int(key_bindings.get("shoulder", KEY_Q)):
+			shoulder_side *= -1.0
+			if main_ref != null:
+				main_ref.show_banner("RIGHT SHOULDER" if shoulder_side > 0.0 else "LEFT SHOULDER", Color(0.75, 0.88, 0.96))
+		elif kc == int(key_bindings.get("throw_weapon", KEY_T)):
+			_throw_weapon()
+		else:
+			match event.keycode:
+				KEY_1:
+					select_weapon("pistols")
+				KEY_2:
+					select_weapon("mg")
+				KEY_3:
+					select_weapon("knife")
+				KEY_4:
+					select_weapon("boomerang")
+				KEY_5:
+					select_weapon("molotov")
+				KEY_6:
+					select_weapon("rocket")
+				KEY_7:
+					select_weapon("sniper")
+				KEY_8:
+					select_weapon("nailgun")
+				KEY_9:
+					select_weapon("shotgun")
+				KEY_0:
+					select_weapon("harpoon")
+				KEY_P:
+					toggle_infinite_bt()
+				KEY_O:
+					toggle_infinite_fire()
+				KEY_N:
+					if main_ref != null and main_ref.sfx != null:
+						var tname: String = main_ref.sfx.next_track()
+						main_ref.show_banner("TRACK: " + tname, Color(0.32, 0.92, 0.72))
+				KEY_M:
+					if main_ref != null and main_ref.sfx != null:
+						var muted: bool = main_ref.sfx.toggle_music_mute()
+						main_ref.show_banner("MUSIC: OFF [M]" if muted else "MUSIC: ON [M]", Color(0.75, 0.85, 0.92))
+				KEY_B:
+					if main_ref != null and main_ref.hud != null:
+						var on: bool = main_ref.hud.toggle_bodycam()
+						main_ref.show_banner("BODYCAM LOOK: ON [B]" if on else "BODYCAM LOOK: OFF [B]", Color(0.95, 0.35, 0.35) if on else Color(0.75, 0.85, 0.92))
 
 func _cycle_weapon(step: int) -> void:
 	var idx := WEAPON_ORDER.find(weapon)
@@ -1203,7 +1415,7 @@ func _handle_jump() -> void:
 		wall_kick_lock = 0.2
 		jumps_left = 1
 		used_ninja_jump = true
-		play_action_anim("wall_kick_flip")
+		play_action_anim("backflip" if Input.is_key_pressed(KEY_S) else "wall_kick_flip")
 		main_ref.play_sfx("wall_kick")
 		main_ref.show_banner("WALL-KICK!", Color(0.98, 0.45, 0.45))
 		main_ref.spawn_shockwave(global_position, Color(0.95, 0.25, 0.25), 2.4)
@@ -1261,9 +1473,9 @@ func toggle_infinite_bt() -> void:
 	if infinite_bt:
 		bullet_time = max_bullet_time
 		main_ref.play_sfx("double_jump")
-		main_ref.show_banner("UNENDLICH BULLET TIME: AN [P]", Color(0.22, 0.88, 1.0))
+		main_ref.show_banner("INFINITE BULLET TIME: ON [P]", Color(0.22, 0.88, 1.0))
 	else:
-		main_ref.show_banner("UNENDLICH BULLET TIME: AUS [P]", Color(0.75, 0.82, 0.9))
+		main_ref.show_banner("INFINITE BULLET TIME: OFF [P]", Color(0.75, 0.82, 0.9))
 
 func toggle_infinite_fire() -> void:
 	infinite_fire = not infinite_fire
@@ -1271,9 +1483,9 @@ func toggle_infinite_fire() -> void:
 		reload_timer = 0.0
 		ammo = max_ammo
 		main_ref.play_sfx("reload")
-		main_ref.show_banner("DAUERFEUER OHNE NACHLADEN: AN [O]", Color(0.98, 0.78, 0.16))
+		main_ref.show_banner("FULL-AUTO NO RELOAD: ON [O]", Color(0.98, 0.78, 0.16))
 	else:
-		main_ref.show_banner("DAUERFEUER OHNE NACHLADEN: AUS [O]", Color(0.75, 0.82, 0.9))
+		main_ref.show_banner("FULL-AUTO NO RELOAD: OFF [O]", Color(0.75, 0.82, 0.9))
 
 func _toggle_zipline() -> void:
 	if zip_active:
@@ -1303,13 +1515,13 @@ func _toggle_zipline() -> void:
 		wall_running = false
 		slide_timer = 0.0
 		main_ref.play_sfx("wall_kick")
-		main_ref.show_banner("HOOK-ANKER!", Color(0.28, 0.96, 0.72))
+		main_ref.show_banner("HOOK ANCHOR!", Color(0.28, 0.96, 0.72))
 		return
 	var q := PhysicsRayQueryParameters3D.create(ray_from, ray_from + ray_dir * 95.0)
 	q.collision_mask = 1 # World walls, pillars, balconies & ceiling
 	var hit := get_world_3d().direct_space_state.intersect_ray(q)
 	if hit.is_empty():
-		main_ref.show_banner("KEIN ZIPLINE-ANKER!", Color(0.75, 0.8, 0.88))
+		main_ref.show_banner("NO ZIPLINE ANCHOR!", Color(0.75, 0.8, 0.88))
 		return
 	zip_target = hit["position"]
 	zip_active = true
@@ -1329,7 +1541,7 @@ func _trigger_slide() -> void:
 	velocity.z = dir.z * 19.5
 	slide_timer = 0.55
 	main_ref.play_sfx("footstep")
-	main_ref.show_banner("MARMOR-SLIDE!", Color(0.42, 0.92, 0.72))
+	main_ref.show_banner("MARBLE SLIDE!", Color(0.42, 0.92, 0.72))
 	main_ref.spawn_smoke_puff(global_position + Vector3(0, 0.2, 0), 0.7, Color(0.85, 0.88, 0.86, 0.45))
 
 func _trigger_quick_melee() -> void:
@@ -1372,10 +1584,10 @@ func _throw_weapon() -> void:
 	var dir := (aim - origin).normalized()
 	main_ref.play_sfx("reload")
 	main_ref.spawn_thrown_weapon(origin, dir * 34.0)
-	main_ref.show_banner("WAFFENWURF! (+RELOAD)", Color(0.98, 0.82, 0.16))
+	main_ref.show_banner("WEAPON THROW! (+RELOAD)", Color(0.98, 0.82, 0.16))
 
 func _trigger_shootdodge() -> void:
-	if shootdodge_timer > 0.0 or (not infinite_bt and bullet_time < 15.0):
+	if shootdodge_timer > 0.0 or (not infinite_bt and bullet_time < 0.25):
 		return
 	var dir := _get_move_input_dir()
 	if dir.length_squared() < 0.01:
@@ -1395,7 +1607,7 @@ func _start_reload() -> void:
 	reload_timer = 0.55 # -50% faster reload!
 	play_action_anim("reload_pistol")
 	main_ref.play_sfx("reload")
-	main_ref.show_banner("NACHLADEN...", Color(0.22, 0.74, 0.97))
+	main_ref.show_banner("RELOADING...", Color(0.22, 0.74, 0.97))
 
 func _use_painkiller() -> void:
 	if painkillers <= 0 or hp >= max_hp:
@@ -1408,7 +1620,7 @@ func _use_painkiller() -> void:
 
 func _trigger_devastator() -> void:
 	if biomass < 100.0:
-		main_ref.show_banner("BIOMASSE < 100%!", Color(0.65, 0.72, 0.8))
+		main_ref.show_banner("BIOMASS < 100%!", Color(0.65, 0.72, 0.8))
 		return
 	biomass = 0.0
 	main_ref.trigger_explosion(global_position, 18.0, 260.0, "BIO-DEVASTATOR!!")
@@ -1429,14 +1641,14 @@ func _get_aim_point() -> Vector3:
 
 func _throw_grenade() -> void:
 	if grenades <= 0:
-		main_ref.show_banner("KEINE GRANATEN!", Color(0.65, 0.72, 0.8))
+		main_ref.show_banner("NO GRENADES!", Color(0.65, 0.72, 0.8))
 		return
 	grenades -= 1
 	var origin := global_position + Vector3(0, 1.7, 0)
 	var aim := _get_aim_point()
 	var dir := (aim - origin).normalized()
 	main_ref.spawn_grenade(origin, dir * 22.0 + Vector3(0, 5.5, 0))
-	main_ref.show_banner("GRANATE! (%d Ã¼brig)" % grenades, Color(0.29, 0.87, 0.5))
+	main_ref.show_banner("GRENADE! (%d left)" % grenades, Color(0.29, 0.87, 0.5))
 
 func _handle_attack() -> void:
 	if fire_cooldown > 0.0 or reload_timer > 0.0:
@@ -1464,7 +1676,7 @@ func _handle_attack() -> void:
 		muzzle_light.light_energy = 5.2
 		muzzle_timer = 0.05
 		main_ref.play_sfx("shoot")
-		main_ref.spawn_bullet(gun_origin, gun_dir, true, 32.0, 99.0, 2.45) # 9mm pistol (+50% precision)
+		main_ref.spawn_bullet(gun_origin, gun_dir, true, 32.0, 108.0, 2.45) # 9mm pistol (+50% precision)
 		main_ref.spawn_shell_casing(gun_origin, global_transform.basis.x * gun_hand)
 		if randf() < 0.3:
 			main_ref.spawn_smoke_puff(gun_origin + gun_dir * 0.6, 0.11, Color(0.85, 0.88, 0.9, 0.025)) # Ultra-subtle wisp or nothing
@@ -1487,8 +1699,8 @@ func _handle_attack() -> void:
 		muzzle_light.position = Vector3(0.175, 1.48, -1.1)
 		muzzle_light.light_energy = 4.6
 		muzzle_timer = 0.04
-		main_ref.play_sfx("shoot")
-		main_ref.spawn_bullet(mg_origin, mg_dir, true, 24.0, 111.0, 1.55) # MG (+50% precision)
+		main_ref.play_sfx("rifle")
+		main_ref.spawn_bullet(mg_origin, mg_dir, true, 24.0, 165.0, 1.55) # MG (+50% precision)
 		main_ref.spawn_shell_casing(mg_origin, global_transform.basis.x)
 		if not infinite_fire and ammo == 0:
 			_start_reload()
@@ -1512,7 +1724,7 @@ func _handle_attack() -> void:
 		muzzle_light.light_energy = 7.5
 		muzzle_timer = 0.06
 		main_ref.play_sfx("rocket") # Booming heavyweight rifle roar!
-		main_ref.spawn_bullet(hmg_origin, hmg_dir, true, 52.0, 142.0, 1.9)
+		main_ref.spawn_bullet(hmg_origin, hmg_dir, true, 52.0, 185.0, 1.9)
 		main_ref.spawn_shell_casing(hmg_origin, global_transform.basis.x)
 		if not infinite_fire and ammo == 0:
 			_start_reload()
@@ -1521,8 +1733,8 @@ func _handle_attack() -> void:
 		recoil = 0.38
 		shake = maxf(shake, 0.06)
 		main_ref.play_sfx("claw")
-		main_ref.spawn_knife(origin, dir * 78.0 + Vector3(0, 0.9, 0)) # +50% knife precision
-		main_ref.show_banner("WURFMESSER!", Color(0.82, 0.92, 1.0))
+		main_ref.spawn_knife(origin, dir * 42.0 + Vector3(0, 0.9, 0)) # +50% knife precision
+		main_ref.show_banner("THROWING KNIFE!", Color(0.82, 0.92, 1.0))
 	elif weapon == "boomerang":
 		fire_cooldown = 0.55 if infinite_fire else 0.85
 		recoil = 0.42
@@ -1553,8 +1765,8 @@ func _handle_attack() -> void:
 		muzzle_light.position = Vector3(0.35, 1.48, -1.2)
 		muzzle_light.light_energy = 7.0
 		muzzle_timer = 0.06
-		main_ref.play_sfx("shoot")
-		main_ref.spawn_bullet(origin, dir, true, 79.0, 125.0, 0.65, true) # Balanced wall-piercing sniper (headshot = instant kill!)
+		main_ref.play_sfx("sniper")
+		main_ref.spawn_bullet(origin, dir, true, 79.0, 260.0, 0.65, true) # Balanced wall-piercing sniper (headshot = instant kill!)
 	elif weapon == "nailgun":
 		fire_cooldown = 0.16 if infinite_fire else 0.24
 		recoil = 0.22
@@ -1574,7 +1786,7 @@ func _handle_attack() -> void:
 		main_ref.play_sfx("rocket")
 		for i in range(8):
 			var sp := Vector3(randf_range(-0.065, 0.065), randf_range(-0.045, 0.045), randf_range(-0.065, 0.065))
-			main_ref.spawn_bullet(origin, (dir + sp).normalized(), true, 18.0, 88.0, 3.8)
+			main_ref.spawn_bullet(origin, (dir + sp).normalized(), true, 18.0, 95.0, 3.8)
 	elif weapon == "harpoon":
 		fire_cooldown = 0.48 if infinite_fire else 0.72
 		recoil = 0.42
@@ -1636,7 +1848,7 @@ func _physics_process(delta: float) -> void:
 						if to_p.dot(dir) > 0.55:
 							node.from_player = true
 							node.velocity = dir * maxf(38.0, node.velocity.length() * 1.4)
-							main_ref.show_banner("PROJEKTIL ZURÜCKGESCHLEUDERT!", Color(1.0, 0.62, 0.16))
+							main_ref.show_banner("PROJECTILE DEFLECTED!", Color(1.0, 0.62, 0.16))
 	elif weapon == "saw":
 		fire_cooldown = 0.28 if infinite_fire else 0.44
 		recoil = 0.38
@@ -1650,7 +1862,7 @@ func _physics_process(delta: float) -> void:
 		var usp := Vector3(randf_range(-0.018, 0.018), randf_range(-0.014, 0.014), randf_range(-0.018, 0.018))
 		var u_orig := origin + global_transform.basis.x * (gun_hand * 0.18)
 		main_ref.play_sfx("shoot")
-		main_ref.spawn_bullet(u_orig, (dir + usp).normalized(), true, 16.0, 96.0, 2.8)
+		main_ref.spawn_bullet(u_orig, (dir + usp).normalized(), true, 16.0, 102.0, 2.8)
 		main_ref.spawn_shell_casing(u_orig, global_transform.basis.x * gun_hand)
 	elif weapon == "emp":
 		fire_cooldown = 0.42 if infinite_fire else 0.65
@@ -1671,7 +1883,7 @@ func _physics_process(delta: float) -> void:
 		recoil = 0.22
 		main_ref.play_sfx("claw")
 		shuriken_burst_dir = dir
-		main_ref.spawn_shuriken(origin + dir * 0.9, dir * 78.0 + Vector3(0, 0.55, 0)) # Tight 3-star forward line like throwing knife!
+		main_ref.spawn_shuriken(origin + dir * 0.9, dir * 48.0 + Vector3(0, 0.55, 0)) # Tight 3-star forward line like throwing knife!
 		shuriken_burst_left = 2
 		shuriken_burst_timer = 0.065
 	elif weapon == "flamethrower":
@@ -1720,7 +1932,7 @@ func _physics_process(delta: float) -> void:
 		play_action_anim("pistol_shoot")
 		main_ref.play_sfx("pistol")
 		var r_sp := Vector3(randf_range(-0.004, 0.004), randf_range(-0.004, 0.004), randf_range(-0.004, 0.004))
-		main_ref.spawn_bullet(origin, (dir + r_sp).normalized(), true, 78.0, 138.0, 1.8)
+		main_ref.spawn_bullet(origin, (dir + r_sp).normalized(), true, 78.0, 128.0, 1.8)
 		main_ref.spawn_shell_casing(origin + Vector3(0, 0.1, 0), Vector3(cos(cam_yaw), 0, -sin(cam_yaw)))
 		if not infinite_fire and ammo == 0:
 			_start_reload()
@@ -1741,7 +1953,7 @@ func _physics_process(delta: float) -> void:
 		play_action_anim("pistol_shoot")
 		main_ref.play_sfx("silenced")
 		var s_sp := Vector3(randf_range(-0.002, 0.002), randf_range(-0.002, 0.002), randf_range(-0.002, 0.002))
-		main_ref.spawn_bullet(origin, (dir + s_sp).normalized(), true, 48.0, 132.0, 2.2)
+		main_ref.spawn_bullet(origin, (dir + s_sp).normalized(), true, 48.0, 90.0, 2.2)
 		main_ref.spawn_shell_casing(origin + Vector3(0, 0.1, 0), Vector3(cos(cam_yaw), 0, -sin(cam_yaw)))
 		if not infinite_fire and ammo == 0:
 			_start_reload()
@@ -1787,7 +1999,7 @@ func _physics_process(delta: float) -> void:
 		main_ref.play_sfx("wall_kick")
 		main_ref.spawn_shockwave(origin + fwd_s * 1.8, Color(0.18, 0.58, 1.0), 3.6)
 		main_ref.melee_damage(global_position + fwd_s * 2.2, 4.0, 85.0)
-		main_ref.show_banner("SCHILD-DASH 3m!", Color(0.28, 0.68, 0.98))
+		main_ref.show_banner("SHIELD DASH 3m!", Color(0.28, 0.68, 0.98))
 	elif weapon == "heavy_axe":
 		fire_cooldown = 0.58
 		recoil = 0.55
@@ -1798,7 +2010,7 @@ func _physics_process(delta: float) -> void:
 		main_ref.play_sfx("slam")
 		main_ref.spawn_shockwave(origin + fwd_a * 2.1, Color(0.95, 0.26, 0.16), 4.2)
 		main_ref.melee_damage(global_position + fwd_a * 2.0, 4.6, 145.0)
-		main_ref.show_banner("AXT-SPALTER!", Color(0.95, 0.26, 0.16))
+		main_ref.show_banner("AXE CLEAVE!", Color(0.95, 0.26, 0.16))
 	elif weapon == "force_push":
 		fire_cooldown = 0.48
 		recoil = 0.35
@@ -1818,16 +2030,24 @@ func _physics_process(delta: float) -> void:
 	elif weapon == "rocket":
 		if not infinite_fire:
 			if rockets <= 0:
-				main_ref.show_banner("KEINE ROCKETS!", Color(0.65, 0.72, 0.8))
+				main_ref.show_banner("NO ROCKETS!", Color(0.65, 0.72, 0.8))
 				return
 			rockets -= 1
 		fire_cooldown = 0.28 if infinite_fire else 0.55
 		recoil = 0.65
 		shake = maxf(shake, 0.28)
 		main_ref.play_sfx("rocket")
-		main_ref.spawn_rocket(origin, dir * 38.0)
+		main_ref.spawn_rocket(origin, dir * 52.0)
 		main_ref.spawn_smoke_puff(origin - dir * 0.9, 0.85, Color(0.65, 0.65, 0.68, 0.14)) # Very transparent rear backblast wisp
-		main_ref.show_banner("ROCKET âˆž!" if infinite_fire else ("ROCKET! (%d Ã¼brig)" % rockets), Color(0.98, 0.5, 0.12))
+		main_ref.show_banner("ROCKET ∞!" if infinite_fire else ("ROCKET! (%d left)" % rockets), Color(0.98, 0.5, 0.12))
+	# Trigger upper-body pistol_shoot animation only when upright (avoids Spine/Spine1 twist on crouch/slide/roll!)
+	if current_anim_state not in ["crouch", "slide", "roll"] and shootdodge_timer <= 0.0 and weapon not in ["revolver", "silenced_pistol", "dualswords", "melee_fists", "heavy_axe", "riot_shield", "knife", "boomerang", "molotov", "shuriken", "sticky", "landshark_sticky", "dog", "force_push"]:
+		play_action_anim("pistol_shoot")
+
+func is_crouching_now() -> bool:
+	var crouch_btn: int = int(joy_bindings.get("crouch", -1))
+	var crouch_key: Key = int(key_bindings.get("crouch", KEY_CTRL)) as Key
+	return Input.is_key_pressed(crouch_key) or (crouch_btn >= 0 and Input.is_joy_button_pressed(0, crouch_btn as JoyButton))
 
 func _get_move_input_dir() -> Vector3:
 	var f := Vector3(-sin(cam_yaw), 0, -cos(cam_yaw))
@@ -1849,7 +2069,7 @@ func _get_move_input_dir() -> Vector3:
 	return d.normalized() if d.length_squared() > 0.01 else Vector3.ZERO
 
 func take_damage(amount: float, _is_headshot: bool = false, _hit_pos: Vector3 = Vector3.ZERO, _hit_dir: Vector3 = Vector3.ZERO) -> void:
-	if main_ref == null or main_ref.is_game_over:
+	if main_ref == null or not main_ref.is_running or main_ref.is_paused or main_ref.is_game_over:
 		return
 	# Blue pentagonal Riot Shield: RMB raises shield -> 0 damage from the front!
 	if weapon == "riot_shield" and amount > 0.0:
@@ -1863,7 +2083,7 @@ func take_damage(amount: float, _is_headshot: bool = false, _hit_pos: Vector3 = 
 				from_front = (h_flat.normalized().dot(p_fwd.normalized()) < -0.2)
 		if shield_raised and from_front:
 			main_ref.play_sfx("ricochet")
-			main_ref.show_banner("GEBLOCKT!", Color(0.28, 0.78, 1.0))
+			main_ref.show_banner("BLOCKED!", Color(0.28, 0.78, 1.0))
 			return # 0 damage from the front!
 		amount *= 0.20
 		play_action_anim("shield_break" if amount > 8.0 else "shield_idle")
@@ -1911,7 +2131,8 @@ func _physics_process(delta: float) -> void:
 
 	# Bullet Time intent passed to centralized BulletTimeManager in Main.gd!
 	var rmb_bt := _is_alt_held() and weapon != "sniper" and weapon != "gravity" and weapon != "riot_shield"
-	var want_bt := infinite_bt or ((Input.is_key_pressed(KEY_SHIFT) or rmb_bt or shootdodge_timer > 0.0) and bullet_time > 1.0)
+	var bt_key: Key = int(key_bindings.get("bullet_time", KEY_SHIFT)) as Key
+	var want_bt := infinite_bt or ((Input.is_key_pressed(bt_key) or rmb_bt or shootdodge_timer > 0.0) and bullet_time > 0.01)
 	bt_active = want_bt
 
 	# Real-time delta compensating for Engine.time_scale so player moves crisply at 0.464x in BT
@@ -1922,22 +2143,20 @@ func _physics_process(delta: float) -> void:
 	if infinite_bt:
 		bullet_time = max_bullet_time
 	elif want_bt:
-		bullet_time = maxf(0.0, bullet_time - raw_dt * 7.0)
-	else:
-		bullet_time = minf(max_bullet_time, bullet_time + raw_dt * 16.0)
+		bullet_time = maxf(0.0, bullet_time - raw_dt) # Real seconds: 3.0s max, +2.0s per dead-enemy pickup!
 
 	if reload_timer > 0.0:
 		reload_timer -= player_dt
 		if reload_timer <= 0.0:
 			ammo = max_ammo
-			main_ref.show_banner("MAGAZIN VOLL (24)", Color(0.29, 0.87, 0.5))
+			main_ref.show_banner("MAG FULL (24)", Color(0.29, 0.87, 0.5))
 
 	if muzzle_timer > 0.0:
 		muzzle_timer -= raw_dt
 		if muzzle_flash_mesh != null:
 			muzzle_flash_mesh.position = muzzle_light.position
 			muzzle_flash_mesh.visible = true
-			muzzle_flash_mesh.rotation.z += raw_dt * 30.0
+			muzzle_flash_mesh.rotation.z += raw_dt * 32.0
 		if muzzle_timer <= 0.0:
 			muzzle_light.light_energy = 0.0
 			muzzle_light.light_color = Color(1.0, 0.92, 0.42) # Reset color after cyan sword parry flash
@@ -1958,7 +2177,7 @@ func _physics_process(delta: float) -> void:
 			var b_dir := shuriken_burst_dir.normalized()
 			var b_orig := global_position + Vector3(0, 1.48, 0) + b_dir * 0.9
 			main_ref.play_sfx("claw")
-			main_ref.spawn_shuriken(b_orig, b_dir * 78.0 + Vector3(0, 0.55, 0))
+			main_ref.spawn_shuriken(b_orig, b_dir * 48.0 + Vector3(0, 0.55, 0))
 
 	# Gamepad Right Stick camera look (axis 2 = X, axis 3 = Y)
 	var rx := Input.get_joy_axis(0, JOY_AXIS_RIGHT_X)
@@ -2157,7 +2376,8 @@ func _physics_process(delta: float) -> void:
 	var mspd := Vector2(velocity.x, velocity.z).length()
 	if anim_tree != null and anim_tree.active:
 		var crouch_btn: int = int(joy_bindings.get("crouch", -1))
-		var is_crouching := Input.is_key_pressed(KEY_CTRL) or (crouch_btn >= 0 and Input.is_joy_button_pressed(0, crouch_btn as JoyButton))
+		var crouch_key: Key = int(key_bindings.get("crouch", KEY_CTRL)) as Key
+		var is_crouching := Input.is_key_pressed(crouch_key) or (crouch_btn >= 0 and Input.is_joy_button_pressed(0, crouch_btn as JoyButton))
 		var target_state := "walk"
 		if roll_timer > 0.0:
 			target_state = "roll"
@@ -2223,6 +2443,38 @@ func _physics_process(delta: float) -> void:
 		rig_root.position.y = lerpf(rig_root.position.y, rest_y, minf(1.0, raw_dt * 14.0))
 	# Smooth blue 5-sided Riot Shield raise (RMB) & 3m dash (LMB)
 	shield_raised = (weapon == "riot_shield" and _is_alt_held())
+	# Snap active world-scale weapons directly into the animated hand bones (position + full hand rotation, true 1.0m scale!)
+	if right_hand_attach != null and is_instance_valid(right_hand_attach):
+		var rh_pos := right_hand_attach.global_position
+		var rh_basis := right_hand_attach.global_transform.basis.orthonormalized()
+		if fc_weapon_models.has(weapon):
+			var wnode: Node3D = fc_weapon_models[weapon]
+			if is_instance_valid(wnode):
+				var w_sc: float = wnode.scale.x
+				# Snap directly to animated right hand bone (rh_pos) while keeping barrel level & pointing forward (-Z)!
+				var w_yaw := PI if weapon == "rocket" else 0.0
+				var aim_basis := global_transform.basis.orthonormalized() * Basis(Vector3.UP, w_yaw) * Basis(Vector3.RIGHT, clampf(cam_pitch, -0.8, 0.8))
+				wnode.global_transform = Transform3D(aim_basis.scaled(Vector3.ONE * w_sc), rh_pos)
+				if weapon == "sniper":
+					wnode.visible = not sniper_scoped
+		if heavy_axe_mesh != null and heavy_axe_mesh.visible:
+			var a_sc: float = heavy_axe_mesh.scale.x
+			# axe.res: handle runs along +Z, blade juts out +X -> rotate handle straight up (+Y) & blade straight forward (-Z)!
+			var a_local := Basis(Vector3.UP, deg_to_rad(90.0)) * Basis(Vector3.RIGHT, deg_to_rad(-90.0))
+			var a_tilt := Basis(Vector3.RIGHT, deg_to_rad(-18.0))
+			var a_basis := (global_transform.basis.orthonormalized() * a_tilt * a_local).orthonormalized()
+			heavy_axe_mesh.global_transform = Transform3D(a_basis.scaled(Vector3.ONE * a_sc), rh_pos + global_transform.basis.x * 0.04)
+		if right_sword_mesh != null and right_sword_mesh.visible:
+			var rs_sc: float = right_sword_mesh.scale.x
+			# katana.res runs along +Z -> point blade straight forward (-Z) away from camera!
+			var rs_basis := (global_transform.basis.orthonormalized() * Basis(Vector3.UP, deg_to_rad(180.0)) * Basis(Vector3.RIGHT, deg_to_rad(12.0))).orthonormalized()
+			right_sword_mesh.global_transform = Transform3D(rs_basis.scaled(Vector3.ONE * rs_sc), rh_pos)
+	if left_hand_attach != null and is_instance_valid(left_hand_attach):
+		if left_sword_mesh != null and left_sword_mesh.visible:
+			var ls_sc: float = left_sword_mesh.scale.x
+			var ls_basis := (global_transform.basis.orthonormalized() * Basis(Vector3.UP, deg_to_rad(180.0)) * Basis(Vector3.RIGHT, deg_to_rad(12.0))).orthonormalized()
+			left_sword_mesh.global_transform = Transform3D(ls_basis.scaled(Vector3.ONE * ls_sc), left_hand_attach.global_position)
+
 	if riot_shield_mesh != null:
 		riot_shield_mesh.visible = (weapon == "riot_shield")
 		if riot_shield_mesh.visible:

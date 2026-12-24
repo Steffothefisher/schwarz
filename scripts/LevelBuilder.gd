@@ -25,6 +25,12 @@ static func build_map(main: Node, lvl: String) -> bool:
 		"spiral":
 			_build_spiral(main)
 			return true
+		"disco":
+			_build_disco(main)
+			return true
+		"dust2":
+			_build_dust2(main)
+			return true
 	return false
 
 static func _make_mat(col: Color, rough: float = 0.78, metal: float = 0.05, tex_src: StandardMaterial3D = null, uv_s: float = 0.25) -> StandardMaterial3D:
@@ -975,6 +981,44 @@ static func add_map_details(main: Node, lvl: String) -> void:
 					_add_mesh(main, pole, Vector3(lx, 3.75, lz), Vector3.ZERO, dark_metal)
 					_add_light(main, Vector3(lx * 0.88, 7.6, lz), Color(0.75, 0.88, 1.0), 4.0, 22.0)
 
+			# Real Downtown City MegaKit buildings framing both sides of the avenue!
+			var b_lg: PackedScene = load("res://assets/city/building_large.scn")
+			var b_md: PackedScene = load("res://assets/city/building_medium.scn")
+			var b_sm: PackedScene = load("res://assets/city/building_small.scn")
+			var b_pl: PackedScene = load("res://assets/city/planter.scn")
+			var b_bo: PackedScene = load("res://assets/city/bollard.scn")
+			var b_ac: PackedScene = load("res://assets/city/ac_unit.scn")
+			var placements := [
+				[b_lg, Vector3(-39.0, 0.0, -34.0), 90.0],
+				[b_md, Vector3(-37.0, 0.0, -8.0), 90.0],
+				[b_sm, Vector3(-36.0, 0.0, 18.0), 90.0],
+				[b_md, Vector3(37.0, 0.0, -30.0), -90.0],
+				[b_lg, Vector3(39.0, 0.0, -2.0), -90.0],
+				[b_sm, Vector3(36.0, 0.0, 26.0), -90.0],
+			]
+			for pl in placements:
+				if pl[0] != null:
+					var bi := (pl[0] as PackedScene).instantiate() as Node3D
+					bi.position = pl[1]
+					bi.rotation_degrees = Vector3(0.0, float(pl[2]), 0.0)
+					main.level_root.add_child(bi)
+			# Sidewalk planters, bollards & AC units for grounded street realism
+			for pz in [-28.0, -14.0, 4.0, 20.0]:
+				for sx in [-22.0, 22.0]:
+					if b_pl != null:
+						var pi := b_pl.instantiate() as Node3D
+						pi.position = Vector3(sx, 0.0, pz)
+						main.level_root.add_child(pi)
+					if b_bo != null:
+						var boi := b_bo.instantiate() as Node3D
+						boi.position = Vector3(sx * 0.86, 0.0, pz + 3.2)
+						main.level_root.add_child(boi)
+					if b_ac != null and pz in [-14.0, 4.0]:
+						var aci := b_ac.instantiate() as Node3D
+						aci.position = Vector3(sx * 1.18, 0.0, pz - 2.0)
+						aci.rotation_degrees = Vector3(0.0, 90.0 if sx < 0.0 else -90.0, 0.0)
+						main.level_root.add_child(aci)
+
 		"cave":
 			# Glowing crystal clusters & hanging ceiling stalactites
 			var cry_cyan := StandardMaterial3D.new()
@@ -1140,3 +1184,310 @@ static func _add_spiral_storytelling(main: Node, wood_mat: Material, dark_metal:
 	main.level_root.add_child(roof_sign)
 	var pole_m := CylinderMesh.new(); pole_m.top_radius = 0.35; pole_m.bottom_radius = 0.45; pole_m.height = 10.0
 	_add_mesh(main, pole_m, Vector3(0.0, 54.0, 0.0), Vector3.ZERO, dark_metal)
+
+static func _add_solid(main: Node, sz: Vector3, pos: Vector3, mat: Material) -> void:
+	var bm := BoxMesh.new()
+	bm.size = sz
+	_add_mesh(main, bm, pos, Vector3.ZERO, mat)
+	var sb := StaticBody3D.new()
+	sb.collision_layer = 1
+	sb.collision_mask = 0
+	sb.position = pos
+	var cs := CollisionShape3D.new()
+	var bs := BoxShape3D.new()
+	bs.size = sz
+	cs.shape = bs
+	sb.add_child(cs)
+	main.level_root.add_child(sb)
+
+static func _build_disco(main: Node) -> void:
+	# Neon Club / Disco Arena: glowing beat-reactive LED dance floor, wide side stairs up to VIP balconies,
+	# spinning mirror disco ball, DJ booth, speaker towers & dozens of colorful beat lights!
+	# Dark glossy club floor (SSR-friendly roughness!) & walls
+	var dark_floor := _make_mat(Color(0.04, 0.04, 0.06), 0.10, 0.42, main.floor_mat_pbr, 0.25)
+	var wall_mat := _make_mat(Color(0.08, 0.06, 0.12), 0.42, 0.22, main.wall_mat_pbr, 0.22)
+	var rail_mat := _make_mat(Color(0.18, 0.18, 0.24), 0.28, 0.72)
+	var speaker_mat := _make_mat(Color(0.07, 0.07, 0.09), 0.65, 0.25)
+	var chrome_mat := _make_mat(Color(0.92, 0.94, 0.98), 0.08, 0.98)
+
+	# Outer club floor, walls & ceiling (matches spawn Z = 51 and arena X = +-19.5)
+	_add_solid(main, Vector3(42.0, 1.0, 118.0), Vector3(0.0, -0.5, 0.0), dark_floor)
+	_add_solid(main, Vector3(1.4, 20.0, 118.0), Vector3(-20.5, 10.0, 0.0), wall_mat)
+	_add_solid(main, Vector3(1.4, 20.0, 118.0), Vector3(20.5, 10.0, 0.0), wall_mat)
+	_add_solid(main, Vector3(42.0, 20.0, 1.4), Vector3(0.0, 10.0, -58.5), wall_mat)
+	_add_solid(main, Vector3(42.0, 20.0, 1.4), Vector3(0.0, 10.0, 58.5), wall_mat)
+	_add_solid(main, Vector3(42.0, 1.0, 118.0), Vector3(0.0, 19.5, 0.0), wall_mat)
+
+	# Glowing Beat-Reactive LED Dance Floor in the center (6 x 10 = 60 tiles)
+	var palette := [
+		Color(1.0, 0.12, 0.62), # Hot Magenta
+		Color(0.10, 0.88, 1.0), # Electric Cyan
+		Color(1.0, 0.80, 0.10), # Gold
+		Color(0.62, 0.16, 1.0), # UV Violet
+		Color(0.18, 1.0, 0.42), # Neon Lime
+		Color(1.0, 0.34, 0.12), # Club Orange
+	]
+	var tile_mesh := BoxMesh.new()
+	tile_mesh.size = Vector3(3.1, 0.08, 3.1)
+	for ix in range(6):
+		for iz in range(10):
+			var tx := (float(ix) - 2.5) * 3.25
+			var tz := (float(iz) - 4.5) * 3.25
+			var c_idx := (ix + iz) % palette.size()
+			var col: Color = palette[c_idx]
+			var tmat := StandardMaterial3D.new()
+			tmat.albedo_color = col * 0.65
+			tmat.roughness = 0.16
+			tmat.metallic = 0.25
+			tmat.emission_enabled = true
+			tmat.emission = col
+			tmat.emission_energy_multiplier = 1.6
+			_add_mesh(main, tile_mesh, Vector3(tx, 0.04, tz), Vector3.ZERO, tmat)
+			if "disco_tiles" in main:
+				main.disco_tiles.append({"mat": tmat, "phase": c_idx, "ix": ix, "iz": iz})
+
+	# Neon border strips framing the dance floor
+	for side_x in [-10.2, 10.2]:
+		var b_mat := StandardMaterial3D.new()
+		b_mat.albedo_color = Color(0.15, 0.9, 1.0)
+		b_mat.emission_enabled = true
+		b_mat.emission = Color(0.15, 0.9, 1.0)
+		b_mat.emission_energy_multiplier = 2.6
+		var bm := BoxMesh.new(); bm.size = Vector3(0.32, 0.12, 33.4)
+		_add_mesh(main, bm, Vector3(side_x, 0.06, 0.0), Vector3.ZERO, b_mat)
+
+	# Left & Right Elevated VIP Balconies (y = 5.6m) + neon railings + hook anchors
+	var balc_h := 5.6
+	for sgn in [-1.0, 1.0]:
+		var bx: float = sgn * 16.5
+		_add_solid(main, Vector3(7.0, 0.55, 84.0), Vector3(bx, balc_h - 0.275, -10.0), dark_floor)
+		# Balcony safety glass railing on inner edge
+		var glass_mat := StandardMaterial3D.new()
+		glass_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		glass_mat.albedo_color = Color(0.72, 0.88, 1.0, 0.22)
+		glass_mat.roughness = 0.06
+		glass_mat.metallic = 0.25
+		_add_solid(main, Vector3(0.10, 1.05, 62.0), Vector3(sgn * 13.1, balc_h + 0.525, -20.0), glass_mat)
+		_add_solid(main, Vector3(0.16, 0.08, 62.0), Vector3(sgn * 13.1, balc_h + 1.06, -20.0), rail_mat)
+		# Neon strip along balcony underside
+		var neon_col := Color(1.0, 0.14, 0.66) if sgn < 0.0 else Color(0.12, 0.92, 1.0)
+		var nmat := StandardMaterial3D.new()
+		nmat.albedo_color = neon_col
+		nmat.emission_enabled = true
+		nmat.emission = neon_col
+		nmat.emission_energy_multiplier = 3.0
+		var nm := BoxMesh.new(); nm.size = Vector3(0.22, 0.22, 84.0)
+		_add_mesh(main, nm, Vector3(sgn * 13.0, balc_h - 0.35, -10.0), Vector3.ZERO, nmat)
+		# Hook / Zipline anchors on VIP balconies
+		_add_hook_anchor(main, Vector3(sgn * 14.5, balc_h + 1.8, 12.0))
+		_add_hook_anchor(main, Vector3(sgn * 14.5, balc_h + 1.8, -12.0))
+		_add_hook_anchor(main, Vector3(sgn * 14.5, balc_h + 1.8, -34.0))
+
+		# Wide Stairs along left & right edges climbing smoothly from floor (z=42) to VIP balcony (z=26)
+		var steps := 14
+		for si in range(steps):
+			var frac := float(si + 1) / float(steps)
+			var sy := balc_h * frac
+			var sz := 44.0 - frac * 16.0
+			_add_solid(main, Vector3(6.4, sy, 1.25), Vector3(bx, sy * 0.5, sz), rail_mat)
+
+	# Second set of north-edge stairs descending at the DJ end
+	for sgn in [-1.0, 1.0]:
+		var bx2: float = sgn * 16.5
+		var steps2 := 14
+		for si in range(steps2):
+			var frac := float(si + 1) / float(steps2)
+			var sy := balc_h * frac
+			var sz := -56.0 + frac * 12.0
+			_add_solid(main, Vector3(6.4, sy, 1.1), Vector3(bx2, sy * 0.5, sz), rail_mat)
+
+	# DJ Booth & 20-bar Glowing Equalizer Wall at North End (z = -38)
+	_add_solid(main, Vector3(11.0, 1.6, 3.2), Vector3(0.0, 0.8, -38.0), speaker_mat)
+	for eqi in range(20):
+		var ec: Color = palette[eqi % palette.size()]
+		var emat := StandardMaterial3D.new()
+		emat.albedo_color = ec
+		emat.emission_enabled = true
+		emat.emission = ec
+		emat.emission_energy_multiplier = 3.0
+		var eq_h: float = 1.6 + float(((eqi * 7) % 9)) * 0.48
+		var em := BoxMesh.new(); em.size = Vector3(0.42, eq_h, 0.28)
+		_add_mesh(main, em, Vector3((float(eqi) - 9.5) * 0.58, 1.8 + eq_h * 0.5, -39.5), Vector3.ZERO, emat)
+
+	# Overhead black metal lighting trusses framing the disco ball & spots
+	for tz in [-12.0, 0.0, 12.0]:
+		var truss_m := BoxMesh.new(); truss_m.size = Vector3(26.0, 0.55, 0.55)
+		_add_mesh(main, truss_m, Vector3(0.0, 17.8, tz), Vector3.ZERO, rail_mat)
+
+	# Twin Giant Speaker Towers flanking the DJ Booth
+	for sgn in [-1.0, 1.0]:
+		_add_solid(main, Vector3(3.2, 8.0, 2.8), Vector3(sgn * 8.4, 4.0, -38.5), speaker_mat)
+		for wy in [2.2, 5.2]:
+			var woofer := CylinderMesh.new(); woofer.top_radius = 1.05; woofer.bottom_radius = 1.05; woofer.height = 0.25
+			_add_mesh(main, woofer, Vector3(sgn * 8.4, wy, -37.0), Vector3(90, 0, 0), rail_mat)
+
+	# Lounge Cover Tables & Glowing Pillars along floor edges
+	for sgn in [-1.0, 1.0]:
+		for lz in [-22.0, -6.0, 10.0, 24.0]:
+			_add_solid(main, Vector3(2.4, 1.15, 2.4), Vector3(sgn * 11.4, 0.575, lz), speaker_mat)
+	# 4 corner destructible dance-floor columns
+	for px in [-10.5, 10.5]:
+		for pz in [-16.5, 16.5]:
+			_add_cyl_col(main, Vector3(px, 9.5, pz), 0.75, 19.0, wall_mat)
+
+	# Giant Spinning Mirror Disco Ball hanging from center ceiling!
+	var ball_root := Node3D.new()
+	ball_root.position = Vector3(0.0, 14.5, 0.0)
+	main.level_root.add_child(ball_root)
+	var ball_mesh := SphereMesh.new(); ball_mesh.radius = 2.0; ball_mesh.height = 4.0; ball_mesh.radial_segments = 24; ball_mesh.rings = 16
+	var ball_mi := MeshInstance3D.new(); ball_mi.mesh = ball_mesh; ball_mi.material_override = chrome_mat
+	ball_root.add_child(ball_mi)
+	# Hanging cable
+	var rod_m := CylinderMesh.new(); rod_m.top_radius = 0.08; rod_m.bottom_radius = 0.08; rod_m.height = 5.0
+	var rod_mi := MeshInstance3D.new(); rod_mi.mesh = rod_m; rod_mi.position = Vector3(0.0, 3.2, 0.0); rod_mi.material_override = rail_mat
+	ball_root.add_child(rod_mi)
+	# Colorful rotating spot beams radiating off the disco ball
+	for bi in range(6):
+		var ang := float(bi) * (TAU / 6.0)
+		var bcol: Color = palette[bi % palette.size()]
+		var beam_m := CylinderMesh.new(); beam_m.top_radius = 0.08; beam_m.bottom_radius = 1.1; beam_m.height = 14.0
+		var bmat := StandardMaterial3D.new()
+		bmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		bmat.albedo_color = Color(bcol.r, bcol.g, bcol.b, 0.16)
+		bmat.emission_enabled = true
+		bmat.emission = bcol
+		bmat.emission_energy_multiplier = 2.2
+		bmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		var bmi := MeshInstance3D.new()
+		bmi.mesh = beam_m
+		bmi.material_override = bmat
+		bmi.position = Vector3(cos(ang) * 4.2, -4.5, sin(ang) * 4.2)
+		bmi.rotation_degrees = Vector3(sin(ang) * 32.0, 0.0, -cos(ang) * 32.0)
+		ball_root.add_child(bmi)
+	if "disco_ball" in main:
+		main.disco_ball = ball_root
+
+	# Many Colorful Beat-Reactive Club Lights (OmniLight3D)
+	var light_positions := [
+		Vector3(-9.0, 12.0, -24.0), Vector3(9.0, 12.0, -24.0),
+		Vector3(-9.0, 12.0, -8.0),  Vector3(9.0, 12.0, -8.0),
+		Vector3(-9.0, 12.0, 8.0),   Vector3(9.0, 12.0, 8.0),
+		Vector3(-9.0, 12.0, 24.0),  Vector3(9.0, 12.0, 24.0),
+		Vector3(0.0, 11.5, 0.0),    Vector3(0.0, 8.0, -34.0),
+		Vector3(-16.0, 9.0, 0.0),   Vector3(16.0, 9.0, 0.0),
+	]
+	for li in range(light_positions.size()):
+		var l := OmniLight3D.new()
+		l.position = light_positions[li]
+		l.light_color = palette[li % palette.size()]
+		l.light_energy = 3.2
+		l.omni_range = 28.0
+		l.shadow_enabled = false
+		main.level_root.add_child(l)
+		if "disco_lights" in main:
+			main.disco_lights.append(l)
+
+	# Glowing "DISCO" wall sign above DJ booth
+	var dsign := Label3D.new()
+	dsign.text = "DISCO"
+	dsign.font_size = 160
+	dsign.pixel_size = 0.036
+	dsign.modulate = Color(1.0, 0.18, 0.72, 1.0)
+	dsign.outline_modulate = Color(0.12, 0.92, 1.0, 0.95)
+	dsign.outline_size = 20
+	dsign.position = Vector3(0.0, 9.5, -42.0)
+	main.level_root.add_child(dsign)
+
+static func _build_dust2(main: Node) -> void:
+	# Iconic Dust 2 inspired 3-lane desert sandstone arena (Mid Doors, A-Long, A-Short/Catwalk, B-Tunnels, Sites A & B!)
+	var sand_floor := _make_mat(Color(0.76, 0.64, 0.44), 0.92, 0.02, main.concrete_mat_pbr, 0.18)
+	var wall_sand := _make_mat(Color(0.70, 0.56, 0.38), 0.88, 0.02, main.wall_mat_pbr, 0.16)
+	var wall_trim := _make_mat(Color(0.56, 0.43, 0.28), 0.86, 0.04, main.concrete_mat_pbr, 0.22)
+	var crate_mat := _make_mat(Color(0.54, 0.38, 0.22), 0.82, 0.05)
+	var door_mat := _make_mat(Color(0.24, 0.36, 0.30), 0.62, 0.35) # Classic olive-green Dust 2 double doors!
+	var site_mat := _make_mat(Color(0.62, 0.52, 0.36), 0.90, 0.02)
+
+	# Ground & Outer Perimeter Walls (76m x 88m)
+	_add_solid(main, Vector3(78.0, 1.0, 90.0), Vector3(0.0, -0.5, 0.0), sand_floor)
+	_add_solid(main, Vector3(2.0, 12.0, 90.0), Vector3(-38.0, 6.0, 0.0), wall_sand)
+	_add_solid(main, Vector3(2.0, 12.0, 90.0), Vector3(38.0, 6.0, 0.0), wall_sand)
+	_add_solid(main, Vector3(78.0, 12.0, 2.0), Vector3(0.0, 6.0, -44.0), wall_sand)
+	_add_solid(main, Vector3(78.0, 12.0, 2.0), Vector3(0.0, 6.0, 44.0), wall_sand)
+
+	# --- 3-LANE SEPARATING WALLS ---
+	# Left divider (separates B-Tunnels/B-Site from Mid) with central Mid-to-B archway
+	_add_solid(main, Vector3(2.2, 8.0, 26.0), Vector3(-13.5, 4.0, 24.0), wall_sand)
+	_add_solid(main, Vector3(2.2, 8.0, 24.0), Vector3(-13.5, 4.0, -14.0), wall_sand)
+	_add_solid(main, Vector3(2.2, 3.0, 12.0), Vector3(-13.5, 6.5, 5.0), wall_trim) # Arch lintel
+	# Right divider (separates Mid from A-Long) with Mid-to-Short gap
+	_add_solid(main, Vector3(2.2, 8.0, 24.0), Vector3(13.5, 4.0, 24.0), wall_sand)
+	_add_solid(main, Vector3(2.2, 8.0, 20.0), Vector3(13.5, 4.0, -18.0), wall_sand)
+	_add_solid(main, Vector3(2.2, 3.0, 14.0), Vector3(13.5, 6.5, 5.0), wall_trim)
+
+	# --- MID: XBOX & CLASSIC MID DOUBLE DOORS (Sniper gap!) ---
+	_add_solid(main, Vector3(3.4, 2.2, 3.4), Vector3(-1.2, 1.1, 10.0), crate_mat) # Xbox
+	_add_solid(main, Vector3(2.4, 1.4, 2.4), Vector3(5.0, 0.7, 18.0), crate_mat)
+	# Mid Doors walls & olive double doors with narrow sniper sightline gap
+	_add_solid(main, Vector3(9.5, 7.5, 1.8), Vector3(-8.8, 3.75, -8.0), wall_sand)
+	_add_solid(main, Vector3(9.5, 7.5, 1.8), Vector3(8.8, 3.75, -8.0), wall_sand)
+	_add_solid(main, Vector3(8.5, 2.8, 1.8), Vector3(0.0, 6.1, -8.0), wall_trim) # Doorway lintel
+	_add_solid(main, Vector3(3.2, 4.7, 0.35), Vector3(-2.6, 2.35, -7.8), door_mat) # Left mid door
+	_add_solid(main, Vector3(3.2, 4.7, 0.35), Vector3(2.6, 2.35, -8.2), door_mat)  # Right mid door (sniper gap = 2.0m!)
+
+	# --- A-LONG (Right Lane) & A-SITE (North-East) ---
+	# A-Long Doors
+	_add_solid(main, Vector3(12.0, 7.0, 1.8), Vector3(20.0, 3.5, 18.0), wall_sand)
+	_add_solid(main, Vector3(6.5, 7.0, 1.8), Vector3(34.5, 3.5, 18.0), wall_sand)
+	_add_solid(main, Vector3(3.0, 4.8, 0.35), Vector3(27.2, 2.4, 17.8), door_mat)
+	# A-Long corner cover & car
+	_add_solid(main, Vector3(3.0, 2.0, 3.0), Vector3(28.0, 1.0, 2.0), crate_mat)
+	_add_parked_car(main, Vector3(32.5, 0.0, -8.0), 0.15, Color(0.56, 0.62, 0.66))
+	# Elevated A-Site platform (y = 1.6m) + ramp + cover crates
+	_add_solid(main, Vector3(18.0, 1.6, 16.0), Vector3(25.0, 0.8, -28.0), site_mat)
+	_add_solid(main, Vector3(4.5, 0.8, 6.0), Vector3(25.0, 0.4, -17.0), site_mat) # Approach ramp step
+	_add_solid(main, Vector3(2.6, 2.2, 2.6), Vector3(22.0, 2.7, -26.0), crate_mat)
+	_add_solid(main, Vector3(2.6, 2.2, 2.6), Vector3(28.0, 2.7, -30.0), crate_mat)
+	_add_solid(main, Vector3(3.6, 1.6, 2.2), Vector3(19.0, 2.4, -31.0), crate_mat)
+
+	# --- A-SHORT / CATWALK ---
+	_add_solid(main, Vector3(6.0, 1.6, 16.0), Vector3(9.5, 0.8, -18.0), site_mat)
+	_add_solid(main, Vector3(5.0, 0.8, 5.0), Vector3(9.5, 0.4, -8.0), site_mat)
+	_add_solid(main, Vector3(2.0, 1.5, 2.0), Vector3(8.5, 2.35, -20.0), crate_mat)
+
+	# --- B-TUNNELS (Left Lane) & B-SITE (North-West) ---
+	# Upper/Lower B-Tunnel roof slab & sandstone columns
+	_add_solid(main, Vector3(22.0, 1.2, 26.0), Vector3(-26.0, 6.2, 16.0), wall_trim)
+	_add_solid(main, Vector3(2.0, 6.2, 2.0), Vector3(-20.0, 3.1, 20.0), wall_sand)
+	_add_solid(main, Vector3(2.0, 6.2, 2.0), Vector3(-20.0, 3.1, 8.0), wall_sand)
+	_add_solid(main, Vector3(2.0, 6.2, 2.0), Vector3(-31.0, 3.1, 14.0), wall_sand)
+	# Elevated B-Site platform + classic B-site box cluster + car
+	_add_solid(main, Vector3(18.0, 1.4, 16.0), Vector3(-26.0, 0.7, -28.0), site_mat)
+	_add_solid(main, Vector3(4.5, 0.7, 5.0), Vector3(-26.0, 0.35, -17.5), site_mat)
+	_add_solid(main, Vector3(2.8, 2.4, 2.8), Vector3(-24.0, 2.6, -26.0), crate_mat)
+	_add_solid(main, Vector3(2.8, 2.0, 2.8), Vector3(-30.0, 2.4, -22.0), crate_mat)
+	_add_solid(main, Vector3(2.4, 1.8, 2.4), Vector3(-19.5, 2.3, -30.5), crate_mat)
+	_add_parked_car(main, Vector3(-33.0, 0.0, -34.0), -0.35, Color(0.58, 0.24, 0.20))
+
+	# Iconic red "A" and "B" bombsite markers
+	for site_pair in [[Vector3(25.0, 6.5, -28.0), "A"], [Vector3(-26.0, 6.5, -28.0), "B"]]:
+		var slbl := Label3D.new()
+		slbl.text = str(site_pair[1])
+		slbl.font_size = 180
+		slbl.pixel_size = 0.032
+		slbl.modulate = Color(0.95, 0.22, 0.16, 1.0)
+		slbl.outline_modulate = Color(0.10, 0.06, 0.04, 0.95)
+		slbl.outline_size = 20
+		slbl.billboard = BaseMaterial3D.BILLBOARD_FIXED_Y
+		slbl.position = site_pair[0]
+		main.level_root.add_child(slbl)
+
+	# Warm desert lighting accents inside B-Tunnels & sites
+	_add_light(main, Vector3(-25.0, 4.8, 16.0), Color(1.0, 0.82, 0.56), 2.8, 22.0)
+	_add_light(main, Vector3(25.0, 7.0, -26.0), Color(1.0, 0.90, 0.70), 2.4, 24.0)
+	_add_light(main, Vector3(-26.0, 7.0, -26.0), Color(1.0, 0.90, 0.70), 2.4, 24.0)
+
+	# Hook / Zipline anchors across Mid, A-Site & B-Site
+	_add_hook_anchor(main, Vector3(0.0, 5.2, -12.0))
+	_add_hook_anchor(main, Vector3(25.0, 4.5, -24.0))
+	_add_hook_anchor(main, Vector3(-26.0, 4.5, -24.0))
+	_add_hook_anchor(main, Vector3(9.5, 4.5, -16.0))

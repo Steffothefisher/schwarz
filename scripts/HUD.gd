@@ -2,7 +2,7 @@ extends CanvasLayer
 class_name HUD
 
 ## Crisp Neo-Noir HUD for Godot 4:
-## HP, Bullet Time, Biomass, Ammo, Rockets, Grenades, Painkillers,
+## HP, Bullet Time, Ammo, Rockets, Grenades, Painkillers,
 ## Combo Style Rank (D->S), Centered Crosshair, Live Radar, Vignettes & Menus.
 
 var main_ref: Node = null
@@ -10,7 +10,8 @@ var main_ref: Node = null
 var hp_bar: ProgressBar
 var bt_bar: ProgressBar
 var bt_lbl: Label
-var bio_bar: ProgressBar
+var bt_bar_top: ProgressBar
+var bt_lbl_top: Label
 var ammo_lbl: Label
 var rockets_lbl: Label
 var grenades_lbl: Label
@@ -37,26 +38,30 @@ var weather_dropdowns: Array[OptionButton] = []
 var weather_idx: int = 0
 var controller_panel: PanelContainer = null
 var controller_dropdowns: Dictionary = {}
+var keyboard_panel: PanelContainer = null
+var keyboard_dropdowns: Dictionary = {}
+var info_panel: PanelContainer = null
 var unlock_overlay: VBoxContainer = null
+var unlock_tag_lbl: Label = null
 var unlock_title_lbl: Label = null
 var unlock_desc_lbl: Label = null
 const WEATHER_IDS := ["auto", "sun", "rain", "fog", "night", "sunrise"]
 const WEATHER_NAMES := [
-	"Zufall (Offene Maps)",
-	"Sonne",
-	"Regen",
-	"Leichter Nebel",
-	"Nacht",
-	"Sonnenaufgang"
+	"Random (Open Maps)",
+	"Sun",
+	"Rain",
+	"Light Fog",
+	"Night",
+	"Sunrise"
 ]
 var crosshair_color_now: Color = Color(1, 1, 1, 0.92)
 var crosshair_dot_color_now: Color = Color(1.0, 0.16, 0.16, 0.96)
 const CROSSHAIR_NAMES := [
-	"Klassisch (Plus + Punkt)",
-	"Minimal (Nur Punkt)",
-	"Taktisch (Kreis + Punkt)",
-	"Matrix (X-Kreuz)",
-	"Sniper (Klammern)"
+	"Classic (Plus + Dot)",
+	"Minimal (Dot Only)",
+	"Tactical (Circle + Dot)",
+	"Matrix (X-Cross)",
+	"Sniper (Brackets)"
 ]
 var sniper_scope_ctrl: Control = null
 var radar_ctrl: RadarControl
@@ -64,6 +69,7 @@ var pause_stats_lbl: Label
 var debug_panel: PanelContainer = null
 var debug_lbl: Label = null
 var weapon_buttons: Dictionary = {}
+var weapon_rotator_labels: Array[Label] = []
 var active_weapon_lbl: Label = null
 
 var start_overlay: PanelContainer
@@ -72,13 +78,48 @@ var fade_rect: ColorRect = null
 var gameover_overlay: PanelContainer
 var gameover_desc: Label
 var level_cards: Dictionary = {}
+var mode_buttons: Dictionary = {}
+var bt_mode_buttons: Dictionary = {}
 var selected_start_level: String = "lobby"
+var selected_game_mode: String = "all_guns"
+var selected_unlimited_bt: bool = false
 
 func setup(p_main: Node) -> void:
 	main_ref = p_main
 	_build_ui()
 
 func _build_ui() -> void:
+	# Unified smooth rounded sans-serif font (Nunito-Regular.ttf) for ALL UI elements
+	var ui_font: Font = null
+	var f_res: FontFile = load("res://assets/fonts/Nunito-Regular.ttf") as FontFile
+	if f_res == null:
+		var ff := FontFile.new()
+		if ff.load_dynamic_font(ProjectSettings.globalize_path("res://assets/fonts/Nunito-Regular.ttf")) == OK:
+			f_res = ff
+	if f_res != null:
+		f_res.antialiasing = TextServer.FONT_ANTIALIASING_GRAY
+		f_res.hinting = TextServer.HINTING_LIGHT
+		f_res.subpixel_positioning = TextServer.SUBPIXEL_POSITIONING_AUTO
+		f_res.multichannel_signed_distance_field = false
+		f_res.generate_mipmaps = true
+		f_res.oversampling = 0.0 # Auto-match native monitor HiDPI resolution!
+		ui_font = f_res
+	else:
+		var sf := SystemFont.new()
+		sf.font_names = PackedStringArray(["Nunito", "Segoe UI", "Calibri", "Arial"])
+		sf.antialiasing = TextServer.FONT_ANTIALIASING_GRAY
+		sf.hinting = TextServer.HINTING_NONE
+		sf.subpixel_positioning = TextServer.SUBPIXEL_POSITIONING_AUTO
+		ui_font = sf
+	var ui_theme := Theme.new()
+	ui_theme.default_font = ui_font
+	ui_theme.default_font_size = 14
+	# Apply unified font to all controls added to this CanvasLayer via scene-level theme propagation
+	var _root_theme_setter := func(n: Node) -> void:
+		if n is Control and (n as Control).theme == null:
+			(n as Control).theme = ui_theme
+	child_entered_tree.connect(_root_theme_setter)
+
 	# Bullet Time & Hit Vignettes
 	bt_vig = ColorRect.new()
 	bt_vig.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -254,7 +295,7 @@ func _draw() -> void:
 	rl.position = Vector2(14, 212)
 	rl.custom_minimum_size = Vector2(132, 18)
 	rl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	rl.add_theme_font_size_override("font_size", 10)
+	rl.add_theme_font_size_override("font_size", 11)
 	rl.add_theme_color_override("font_color", Color(0.42, 0.92, 0.72))
 	add_child(rl)
 
@@ -277,19 +318,34 @@ func _draw() -> void:
 	add_child(top)
 
 	var hbox := HBoxContainer.new()
-	hbox.add_theme_constant_override("separation", 14)
+	hbox.add_theme_constant_override("separation", 18)
 	hbox.alignment = BoxContainer.ALIGNMENT_CENTER
+	hbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hbox.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	top.add_child(hbox)
 
-	var brand := Label.new()
-	brand.text = "SCHWARZ"
-	brand.add_theme_color_override("font_color", Color(0.95, 0.28, 0.28))
-	brand.add_theme_font_size_override("font_size", 14)
-	hbox.add_child(brand)
+	var logo_tex: Texture2D = load("res://assets/textures/schwarz_logo.png") as Texture2D
+	if logo_tex == null:
+		var limg := Image.load_from_file(ProjectSettings.globalize_path("res://assets/textures/schwarz_logo.png"))
+		if limg != null and not limg.is_empty():
+			logo_tex = ImageTexture.create_from_image(limg)
+	if logo_tex != null:
+		var brand_logo := TextureRect.new()
+		brand_logo.texture = logo_tex
+		brand_logo.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		brand_logo.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		brand_logo.custom_minimum_size = Vector2(146, 22)
+		hbox.add_child(brand_logo)
+	else:
+		var brand := Label.new()
+		brand.text = "SCHWARZ"
+		brand.add_theme_color_override("font_color", Color(0.95, 0.28, 0.28))
+		brand.add_theme_font_size_override("font_size", 14)
+		hbox.add_child(brand)
 
 	hp_bar = _make_bar(hbox, Color(0.22, 0.82, 0.45), "HP")
-	bt_bar = _make_bar(hbox, Color(0.22, 0.74, 0.97), "BULLET TIME")
-	bio_bar = _make_bar(hbox, Color(0.95, 0.24, 0.36), "BIOMASSE")
+	bt_bar_top = _make_bar(hbox, Color(0.22, 0.74, 0.97), "BULLET TIME")
+	bt_lbl_top = bt_lbl
 
 	ammo_lbl = _make_stat(hbox, "AMMO 24/24")
 	rockets_lbl = _make_stat(hbox, "RKT 5")
@@ -323,7 +379,7 @@ func _draw() -> void:
 	var flbl := Label.new()
 	flbl.text = "FOCUS // BULLET TIME"
 	flbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	flbl.add_theme_font_size_override("font_size", 10)
+	flbl.add_theme_font_size_override("font_size", 11)
 	flbl.add_theme_color_override("font_color", Color(0.76, 0.82, 0.80, 0.70))
 	focus_box.add_child(flbl)
 	bt_bar = focus_bar
@@ -341,6 +397,7 @@ func _draw() -> void:
 	banner_lbl.add_theme_color_override("font_outline_color", Color(0.0, 0.0, 0.0, 0.85))
 	banner_lbl.add_theme_constant_override("outline_size", 5)
 	banner_lbl.modulate.a = 0.0
+	banner_lbl.visible = false
 	add_child(banner_lbl)
 
 	# Combo Label (top right)
@@ -351,7 +408,7 @@ func _draw() -> void:
 	combo_lbl.offset_top = 84
 	combo_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	combo_lbl.add_theme_color_override("font_color", Color(0.98, 0.82, 0.12))
-	combo_lbl.add_theme_font_size_override("font_size", 26)
+	combo_lbl.add_theme_font_size_override("font_size", 28)
 	combo_lbl.text = ""
 	add_child(combo_lbl)
 
@@ -372,36 +429,40 @@ func _draw() -> void:
 
 	var dock := HBoxContainer.new()
 	dock.alignment = BoxContainer.ALIGNMENT_CENTER
-	dock.add_theme_constant_override("separation", 8)
+	dock.add_theme_constant_override("separation", 14)
 	dock_panel.add_child(dock)
-	for entry in [
-		["pistols", "[1] Dual Pistols"],
-		["mg", "[2] MG"],
-		["knife", "[3] Messer"],
-		["boomerang", "[4] Boomerang"],
-		["molotov", "[5] Molotov"],
-		["rocket", "[6] Rocket"],
-		["sniper", "[7] Sniper"],
-		["nailgun", "[8] Nailgun"]
-	]:
-		var btn := Label.new()
-		btn.text = "  " + entry[1] + "  "
-		btn.add_theme_font_size_override("font_size", 12)
-		btn.add_theme_color_override("font_color", Color(0.68, 0.72, 0.74, 0.62))
-		dock.add_child(btn)
-		weapon_buttons[entry[0]] = btn
 
-	active_weapon_lbl = Label.new()
-	active_weapon_lbl.text = "[1/22] DUAL PISTOLS"
-	active_weapon_lbl.add_theme_color_override("font_color", Color(0.86, 0.82, 0.68, 0.86))
-	active_weapon_lbl.add_theme_font_size_override("font_size", 13)
-	dock.add_child(active_weapon_lbl)
-
-	var hint := Label.new()
-	hint.text = "  |  Mausrad / 1–0: 22 Waffen  |  Strg Zipline  |  Space x2 Wallrun  |  MMB Granate  |  P BT  |  O Auto  |  B Bodycam  |  ESC"
-	hint.add_theme_color_override("font_color", Color(0.66, 0.70, 0.74, 0.58))
-	hint.add_theme_font_size_override("font_size", 11)
-	dock.add_child(hint)
+	# Sleek 7-slot Weapon Rotator Banner: [-3] [-2] [-1] [ACTIVE] [+1] [+2] [+3]
+	weapon_rotator_labels.clear()
+	var slot_sizes := [11, 11, 11, 14, 11, 11, 11]
+	var slot_alphas := [0.24, 0.44, 0.72, 1.0, 0.72, 0.44, 0.24]
+	for si in range(7):
+		var rlbl := Label.new()
+		rlbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		rlbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		rlbl.clip_text = true
+		rlbl.add_theme_font_size_override("font_size", int(slot_sizes[si]))
+		if si == 3:
+			rlbl.custom_minimum_size = Vector2(260, 28)
+			rlbl.add_theme_color_override("font_color", Color(0.28, 1.0, 0.72, 1.0))
+			active_weapon_lbl = rlbl
+			var center_box := PanelContainer.new()
+			var csb := StyleBoxFlat.new()
+			csb.bg_color = Color(0.10, 0.14, 0.14, 0.78)
+			csb.border_color = Color(0.28, 1.0, 0.72, 0.45)
+			csb.set_border_width_all(1)
+			csb.set_corner_radius_all(5)
+			csb.set_content_margin_all(4)
+			center_box.add_theme_stylebox_override("panel", csb)
+			center_box.add_child(rlbl)
+			dock.add_child(center_box)
+		else:
+			rlbl.custom_minimum_size = Vector2(168 if (si == 2 or si == 4) else (136 if (si == 1 or si == 5) else 112), 26)
+			rlbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+			rlbl.add_theme_color_override("font_color", Color(0.76, 0.80, 0.84, float(slot_alphas[si])))
+			dock.add_child(rlbl)
+		weapon_rotator_labels.append(rlbl)
+	set_active_weapon("pistols")
 
 	# F3 Debug Overlay (hidden by default, toggle with F3)
 	debug_panel = PanelContainer.new()
@@ -424,17 +485,17 @@ func _draw() -> void:
 
 	# Overlays
 	start_overlay = _make_overlay(
-		"SCHWARZ",
-		"Vulkan Forward+ Schwarz Lobby | SSR Reflexionen | SDFGI | 3D Wallrunning & Double Jump\nBullet Time (0.224x) | Shootdodge | 2.5x Headshots | Rocket Launcher & Grenades (+5 pro Kill)\n\nKlicke STARTEN für Pointer Lock.",
-		"EINSATZ STARTEN",
+		"S C H W A R Z",
+		"33 Weapons  ·  10 Arenas  ·  Bullet Time  ·  Dismemberment",
+		"START MISSION",
 		func(): main_ref.start_game()
 	)
 	add_child(start_overlay)
 
 	pause_overlay = _make_overlay(
-		"PAUSE — MENÜ",
-		"WASD Bewegen | Strg Zipline | Space x2 Wallrun | E Shootdodge | F Gun-Fu | T Wurf | 1-8 Waffen\nMMB/G Granate | Shift/RMB BT | P Unendlich BT | O Dauerfeuer | N Track | B Bodycam | H Heal",
-		"WEITERSPIELEN",
+		"PAUSE — MENU",
+		"WASD Move | Z Zipline | Ctrl Crouch | Space x2 Wallrun | E Dodge\nF Gun-Fu | G Grenade | Shift/RMB BT | P Inf BT | O Auto | N Track | B Cam | H Heal",
+		"RESUME",
 		func(): main_ref.set_paused(false),
 		true
 	)
@@ -449,9 +510,9 @@ func _draw() -> void:
 	add_child(fade_rect)
 
 	gameover_overlay = _make_overlay(
-		"SYSTEM TERMINIERT",
+		"SYSTEM TERMINATED",
 		"",
-		"NEUER EINSATZ",
+		"NEW MISSION",
 		func(): main_ref.start_game(),
 		false
 	)
@@ -460,10 +521,14 @@ func _draw() -> void:
 
 func _make_bar(parent: Control, col: Color, label_text: String) -> ProgressBar:
 	var vb := VBoxContainer.new()
-	vb.custom_minimum_size = Vector2(120, 0)
+	vb.custom_minimum_size = Vector2(128, 0)
+	vb.alignment = BoxContainer.ALIGNMENT_CENTER
+	vb.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	vb.add_theme_constant_override("separation", 3)
 	var l := Label.new()
 	l.text = label_text
-	l.add_theme_font_size_override("font_size", 10)
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.add_theme_font_size_override("font_size", 11)
 	l.add_theme_color_override("font_color", Color(0.76, 0.80, 0.82, 0.78))
 	if label_text == "BULLET TIME":
 		bt_lbl = l
@@ -487,7 +552,10 @@ func _make_bar(parent: Control, col: Color, label_text: String) -> ProgressBar:
 func _make_stat(parent: Control, txt: String) -> Label:
 	var l := Label.new()
 	l.text = txt
-	l.add_theme_font_size_override("font_size", 12)
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	l.add_theme_font_size_override("font_size", 11)
 	l.add_theme_color_override("font_color", Color(0.92, 0.95, 1.0))
 	parent.add_child(l)
 	return l
@@ -495,35 +563,57 @@ func _make_stat(parent: Control, txt: String) -> Label:
 func _make_overlay(title: String, desc: String, btn_text: String, cb: Callable, is_pause: bool = false) -> PanelContainer:
 	var p := PanelContainer.new()
 	p.set_anchors_preset(Control.PRESET_CENTER)
-	p.offset_left = -430
-	p.offset_right = 430
-	p.offset_top = -235
-	p.offset_bottom = 235
+	p.offset_left = -455
+	p.offset_right = 455
+	p.offset_top = -290
+	p.offset_bottom = 290
 	var st := StyleBoxFlat.new()
-	st.bg_color = Color(0.05, 0.06, 0.1, 0.92)
-	st.border_color = Color(0.92, 0.25, 0.25, 0.7)
-	st.set_border_width_all(2)
-	st.set_corner_radius_all(18)
-	st.set_content_margin_all(26)
+	st.bg_color = Color(0.035, 0.042, 0.055, 0.94)
+	st.border_color = Color(1.0, 1.0, 1.0, 0.14)
+	st.set_border_width_all(1)
+	st.set_corner_radius_all(12)
+	st.set_content_margin_all(22)
 	p.add_theme_stylebox_override("panel", st)
 
 	var vb := VBoxContainer.new()
 	vb.alignment = BoxContainer.ALIGNMENT_CENTER
-	vb.add_theme_constant_override("separation", 14)
+	vb.add_theme_constant_override("separation", 11)
 	p.add_child(vb)
 
-	var t := Label.new()
-	t.text = title
-	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	t.add_theme_font_size_override("font_size", 28)
-	t.add_theme_color_override("font_color", Color(0.98, 0.35, 0.35))
-	vb.add_child(t)
+	if title == "S C H W A R Z":
+		var hdr_tex: Texture2D = load("res://assets/textures/schwarz_logo.png") as Texture2D
+		if hdr_tex == null:
+			var himg := Image.load_from_file(ProjectSettings.globalize_path("res://assets/textures/schwarz_logo.png"))
+			if himg != null and not himg.is_empty():
+				hdr_tex = ImageTexture.create_from_image(himg)
+		if hdr_tex != null:
+			var hdr_logo := TextureRect.new()
+			hdr_logo.texture = hdr_tex
+			hdr_logo.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			hdr_logo.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			hdr_logo.custom_minimum_size = Vector2(360, 50)
+			hdr_logo.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+			vb.add_child(hdr_logo)
+		else:
+			var t_fb := Label.new()
+			t_fb.text = title
+			t_fb.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			t_fb.add_theme_font_size_override("font_size", 28)
+			t_fb.add_theme_color_override("font_color", Color(0.95, 0.96, 0.98))
+			vb.add_child(t_fb)
+	else:
+		var t := Label.new()
+		t.text = title
+		t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		t.add_theme_font_size_override("font_size", 28)
+		t.add_theme_color_override("font_color", Color(0.98, 0.35, 0.35))
+		vb.add_child(t)
 
 	if is_pause:
 		pause_stats_lbl = Label.new()
 		pause_stats_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		pause_stats_lbl.add_theme_color_override("font_color", Color(0.98, 0.84, 0.22))
-		pause_stats_lbl.add_theme_font_size_override("font_size", 15)
+		pause_stats_lbl.add_theme_font_size_override("font_size", 14)
 		vb.add_child(pause_stats_lbl)
 
 		# Sandbox / Mutator Panel (Feature #20)
@@ -534,8 +624,8 @@ func _make_overlay(title: String, desc: String, btn_text: String, cb: Callable, 
 		vb.add_child(mut_grid)
 
 		var g_lbl := Label.new()
-		g_lbl.text = "Schwerkraft: 1.0x"
-		g_lbl.add_theme_font_size_override("font_size", 12)
+		g_lbl.text = "Gravity: 1.0x"
+		g_lbl.add_theme_font_size_override("font_size", 11)
 		mut_grid.add_child(g_lbl)
 		var g_sl := HSlider.new()
 		g_sl.min_value = 0.3
@@ -548,34 +638,34 @@ func _make_overlay(title: String, desc: String, btn_text: String, cb: Callable, 
 				main_ref.set_gravity_scale(v)
 			elif main_ref != null:
 				main_ref.gravity_scale = v
-			g_lbl.text = "Schwerkraft: %.1fx" % v
+			g_lbl.text = "Gravity: %.1fx" % v
 			if main_ref != null and main_ref.has_method("save_settings"):
 				main_ref.save_settings()
 		)
 		mut_grid.add_child(g_sl)
 
 		var t_lbl := Label.new()
-		t_lbl.text = "Base-Speed: 0.8x"
-		t_lbl.add_theme_font_size_override("font_size", 12)
+		t_lbl.text = "Base Speed: 0.8x"
+		t_lbl.add_theme_font_size_override("font_size", 11)
 		mut_grid.add_child(t_lbl)
 		var t_sl := HSlider.new()
-		t_sl.min_value = 0.4
-		t_sl.max_value = 1.2
+		t_sl.min_value = 0.0
+		t_sl.max_value = 1.4
 		t_sl.step = 0.1
 		t_sl.value = 0.8
 		t_sl.custom_minimum_size = Vector2(180, 16)
 		t_sl.value_changed.connect(func(v: float):
 			if main_ref != null:
 				main_ref.base_time_scale = v
-			t_lbl.text = "Base-Speed: %.1fx" % v
+			t_lbl.text = "Base Speed: %.1fx" % v
 			if main_ref != null and main_ref.has_method("save_settings"):
 				main_ref.save_settings()
 		)
 		mut_grid.add_child(t_sl)
 
 		var d_lbl := Label.new()
-		d_lbl.text = "Zerstörung: 1.0x"
-		d_lbl.add_theme_font_size_override("font_size", 12)
+		d_lbl.text = "Destruction: 1.0x"
+		d_lbl.add_theme_font_size_override("font_size", 11)
 		mut_grid.add_child(d_lbl)
 		var d_sl := HSlider.new()
 		d_sl.min_value = 1.0
@@ -586,15 +676,15 @@ func _make_overlay(title: String, desc: String, btn_text: String, cb: Callable, 
 		d_sl.value_changed.connect(func(v: float):
 			if main_ref != null:
 				main_ref.destruction_mult = v
-			d_lbl.text = "Zerstörung: %.1fx" % v
+			d_lbl.text = "Destruction: %.1fx" % v
 			if main_ref != null and main_ref.has_method("save_settings"):
 				main_ref.save_settings()
 		)
 		mut_grid.add_child(d_sl)
 
 		var m_lbl := Label.new()
-		m_lbl.text = "Maus-Sens: 0.5x"
-		m_lbl.add_theme_font_size_override("font_size", 12)
+		m_lbl.text = "Mouse Sens: 0.5x"
+		m_lbl.add_theme_font_size_override("font_size", 11)
 		mut_grid.add_child(m_lbl)
 		var m_sl := HSlider.new()
 		m_sl.min_value = 0.2
@@ -605,7 +695,7 @@ func _make_overlay(title: String, desc: String, btn_text: String, cb: Callable, 
 		m_sl.value_changed.connect(func(v: float):
 			if main_ref != null:
 				main_ref.mouse_sensitivity = v
-			m_lbl.text = "Maus-Sens: %.1fx" % v
+			m_lbl.text = "Mouse Sens: %.1fx" % v
 			if main_ref != null and main_ref.has_method("save_settings"):
 				main_ref.save_settings()
 		)
@@ -617,7 +707,7 @@ func _make_overlay(title: String, desc: String, btn_text: String, cb: Callable, 
 	d.autowrap_mode = TextServer.AUTOWRAP_WORD
 	d.add_theme_color_override("font_color", Color(0.84, 0.88, 0.94))
 	vb.add_child(d)
-	if title == "SYSTEM TERMINIERT":
+	if title == "SYSTEM TERMINATED":
 		gameover_desc = d
 
 	var btn_row := HBoxContainer.new()
@@ -631,36 +721,86 @@ func _make_overlay(title: String, desc: String, btn_text: String, cb: Callable, 
 	btn.pressed.connect(cb)
 	btn_row.add_child(btn)
 
-	if title == "SCHWARZ":
+	if title == "S C H W A R Z":
+		var mode_lbl := Label.new()
+		mode_lbl.text = "GAME MODE"
+		mode_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		mode_lbl.add_theme_font_size_override("font_size", 11)
+		mode_lbl.add_theme_color_override("font_color", Color(0.98, 0.84, 0.25))
+		vb.add_child(mode_lbl)
+
+		var mode_row := HBoxContainer.new()
+		mode_row.alignment = BoxContainer.ALIGNMENT_CENTER
+		mode_row.add_theme_constant_override("separation", 12)
+		vb.add_child(mode_row)
+
+		for mpair in [
+			["all_guns", "1. ALL GUNS", "All 33 weapons unlocked · 10 classic maps"],
+			["spiral_levels", "2. LEVEL SPIRAL", "10-floor spiral · Unlock 1 gun per phase"]
+		]:
+			var m_id: String = mpair[0]
+			var m_btn := Button.new()
+			m_btn.text = "%s\n%s" % [mpair[1], mpair[2]]
+			m_btn.custom_minimum_size = Vector2(276, 52)
+			m_btn.add_theme_font_size_override("font_size", 11)
+			m_btn.pressed.connect(func():
+				set_game_mode(m_id)
+			)
+			mode_row.add_child(m_btn)
+			mode_buttons[m_id] = m_btn
+		_highlight_mode_buttons(selected_game_mode)
+
+		var bt_row := HBoxContainer.new()
+		bt_row.alignment = BoxContainer.ALIGNMENT_CENTER
+		bt_row.add_theme_constant_override("separation", 12)
+		vb.add_child(bt_row)
+		for bpair in [
+			[false, "NORMAL BT", "Limited focus meter"],
+			[true, "UNLIMITED BT", "Infinite bullet time"]
+		]:
+			var bt_flag: bool = bpair[0]
+			var bt_btn := Button.new()
+			bt_btn.text = "%s — %s" % [bpair[1], bpair[2]]
+			bt_btn.custom_minimum_size = Vector2(276, 36)
+			bt_btn.add_theme_font_size_override("font_size", 11)
+			bt_btn.pressed.connect(func():
+				set_bt_mode(bt_flag)
+			)
+			bt_row.add_child(bt_btn)
+			bt_mode_buttons[bt_flag] = bt_btn
+		_highlight_bt_mode_buttons(selected_unlimited_bt)
+
 		var grid_lbl := Label.new()
-		grid_lbl.text = "LEVEL AUSWÄHLEN (9 MAPS · HOOK [Z] FÜR ETAGE 1–3)"
+		grid_lbl.text = "SELECT LEVEL (11 MAPS · HOOK [Z] FOR FLOORS 1–3)"
 		grid_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		grid_lbl.add_theme_font_size_override("font_size", 11)
 		grid_lbl.add_theme_color_override("font_color", Color(0.55, 0.92, 0.75))
 		vb.add_child(grid_lbl)
 
 		var map_grid := GridContainer.new()
-		map_grid.columns = 3
+		map_grid.columns = 6
 		map_grid.add_theme_constant_override("h_separation", 8)
 		map_grid.add_theme_constant_override("v_separation", 8)
 		vb.add_child(map_grid)
 
 		var maps := [
-			["lobby", "LOBBY", "2 Ebenen · Marmor"],
-			["warehouse", "LAGERRAUM", "Test-Arena · Beton"],
-			["castle", "SCHLOSS", "Neuschwanstein"],
-			["cave", "HÖHLE", "3 Ebenen · Kristall"],
-			["forest", "WALD", "3 Ebenen · Baumstege"],
-			["city", "STADT", "3 Ebenen · Neon-Dach"],
-			["cellar", "RIESENKELLER", "3 Ebenen · Gewölbe"],
-			["subway", "U-BAHN", "3 Ebenen · Bahnsteig"],
-			["spiral", "SPIRALTURM", "2,5 Runden · Autos"],
+			["lobby", "LOBBY", "2 Levels · Marble"],
+			["warehouse", "WAREHOUSE", "Test Arena · Concrete"],
+			["castle", "CASTLE", "Neuschwanstein"],
+			["cave", "CAVE", "3 Levels · Crystal"],
+			["forest", "FOREST", "3 Levels · Canopy"],
+			["city", "CITY", "3 Levels · Neon Roof"],
+			["cellar", "MEGA CELLAR", "3 Levels · Vaults"],
+			["subway", "SUBWAY", "3 Levels · Platform"],
+			["disco", "DISCO", "LED Floor · Beat Lights"],
+			["dust2", "DUST 2", "3-Lane · 2x Enemies"],
+			["spiral", "SPIRAL TOWER", "10 Floors · Cars"],
 		]
 		for m in maps:
 			var mid: String = m[0]
 			var card := Button.new()
 			card.text = "%s\n%s" % [m[1], m[2]]
-			card.custom_minimum_size = Vector2(184, 54)
+			card.custom_minimum_size = Vector2(134, 48)
 			card.add_theme_font_size_override("font_size", 11)
 			card.pressed.connect(func():
 				selected_start_level = mid
@@ -671,72 +811,138 @@ func _make_overlay(title: String, desc: String, btn_text: String, cb: Callable, 
 			map_grid.add_child(card)
 			level_cards[mid] = card
 		_highlight_level_card(selected_start_level)
+		if level_cards.has("spiral"):
+			var sc_init: Button = level_cards["spiral"]
+			sc_init.disabled = (selected_game_mode == "all_guns")
+			sc_init.modulate.a = 0.35 if (selected_game_mode == "all_guns") else 1.0
 
-	# Crosshair Style Dropdown (available in Start & Pause menus, kept synced!)
-	var ch_row := HBoxContainer.new()
-	ch_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	ch_row.add_theme_constant_override("separation", 10)
-	vb.add_child(ch_row)
+	# Compact single-row settings bar (Crosshair | Weather | Wave) — sleek & zero overflow!
+	var opts_row := HBoxContainer.new()
+	opts_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	opts_row.add_theme_constant_override("separation", 16)
+	vb.add_child(opts_row)
+
+	var ch_box := HBoxContainer.new()
+	ch_box.add_theme_constant_override("separation", 6)
+	opts_row.add_child(ch_box)
 	var ch_lbl := Label.new()
-	ch_lbl.text = "CROSSHAIR:"
-	ch_lbl.add_theme_font_size_override("font_size", 12)
-	ch_lbl.add_theme_color_override("font_color", Color(0.75, 0.85, 0.82))
-	ch_row.add_child(ch_lbl)
+	ch_lbl.text = "CROSSHAIR"
+	ch_lbl.add_theme_font_size_override("font_size", 11)
+	ch_lbl.add_theme_color_override("font_color", Color(0.62, 0.68, 0.74))
+	ch_box.add_child(ch_lbl)
 	var ch_opt := OptionButton.new()
-	ch_opt.custom_minimum_size = Vector2(220, 32)
+	ch_opt.custom_minimum_size = Vector2(170, 30)
 	for cname in CROSSHAIR_NAMES:
 		ch_opt.add_item(cname)
 	ch_opt.selected = crosshair_style
 	ch_opt.item_selected.connect(func(idx: int): set_crosshair_style(idx))
-	ch_row.add_child(ch_opt)
+	ch_box.add_child(ch_opt)
 	crosshair_dropdowns.append(ch_opt)
 
-	# Weather / Time-of-Day Dropdown (only affects open maps: Castle, Forest, City, Spiral!)
-	var wt_row := HBoxContainer.new()
-	wt_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	wt_row.add_theme_constant_override("separation", 10)
-	vb.add_child(wt_row)
+	var wt_box := HBoxContainer.new()
+	wt_box.add_theme_constant_override("separation", 6)
+	opts_row.add_child(wt_box)
 	var wt_lbl := Label.new()
-	wt_lbl.text = "WETTER:"
-	wt_lbl.add_theme_font_size_override("font_size", 12)
-	wt_lbl.add_theme_color_override("font_color", Color(0.75, 0.85, 0.82))
-	wt_row.add_child(wt_lbl)
+	wt_lbl.text = "WEATHER"
+	wt_lbl.add_theme_font_size_override("font_size", 11)
+	wt_lbl.add_theme_color_override("font_color", Color(0.62, 0.68, 0.74))
+	wt_box.add_child(wt_lbl)
 	var wt_opt := OptionButton.new()
-	wt_opt.custom_minimum_size = Vector2(220, 32)
+	wt_opt.custom_minimum_size = Vector2(165, 30)
 	for wname in WEATHER_NAMES:
 		wt_opt.add_item(wname)
 	wt_opt.selected = weather_idx
 	wt_opt.item_selected.connect(func(idx: int): set_weather_style(idx))
-	wt_row.add_child(wt_opt)
+	wt_box.add_child(wt_opt)
 	weather_dropdowns.append(wt_opt)
 
+	if title == "S C H W A R Z":
+		var wv_box := HBoxContainer.new()
+		wv_box.add_theme_constant_override("separation", 6)
+		opts_row.add_child(wv_box)
+		var wv_lbl := Label.new()
+		wv_lbl.text = "WAVE"
+		wv_lbl.add_theme_font_size_override("font_size", 11)
+		wv_lbl.add_theme_color_override("font_color", Color(0.62, 0.68, 0.74))
+		wv_box.add_child(wv_lbl)
+		var wv_opt := OptionButton.new()
+		wv_opt.custom_minimum_size = Vector2(115, 30)
+		for wi in range(1, 51):
+			wv_opt.add_item("Wave %d" % wi, wi)
+		wv_opt.selected = 0
+		wv_opt.item_selected.connect(func(idx: int):
+			if main_ref != null and "start_wave" in main_ref:
+				main_ref.start_wave = wv_opt.get_item_id(idx)
+		)
+		wv_box.add_child(wv_opt)
+
+	var bind_row := HBoxContainer.new()
+	bind_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	bind_row.add_theme_constant_override("separation", 12)
+	vb.add_child(bind_row)
+
+	var kb_btn := Button.new()
+	kb_btn.text = "KEYBOARD BINDINGS"
+	kb_btn.custom_minimum_size = Vector2(180, 34)
+	kb_btn.pressed.connect(func(): open_keyboard_panel())
+	bind_row.add_child(kb_btn)
+
 	var ctrl_btn := Button.new()
-	ctrl_btn.text = "CONTROLLER-TASTEN"
-	ctrl_btn.custom_minimum_size = Vector2(220, 34)
+	ctrl_btn.text = "CONTROLLER BINDINGS"
+	ctrl_btn.custom_minimum_size = Vector2(190, 34)
 	ctrl_btn.pressed.connect(func(): open_controller_panel())
-	vb.add_child(ctrl_btn)
+	bind_row.add_child(ctrl_btn)
+
+	var info_btn := Button.new()
+	info_btn.text = "INFO"
+	info_btn.custom_minimum_size = Vector2(110, 34)
+	info_btn.pressed.connect(func(): open_info_panel())
+	bind_row.add_child(info_btn)
+
+	if title == "SYSTEM TERMINATED":
+		var go_smbtn := Button.new()
+		go_smbtn.text = "START MENU"
+		go_smbtn.custom_minimum_size = Vector2(160, 42)
+		go_smbtn.pressed.connect(func():
+			if main_ref != null and main_ref.has_method("return_to_start_menu"):
+				main_ref.return_to_start_menu()
+		)
+		btn_row.add_child(go_smbtn)
 
 	if is_pause:
 		var lbtn := Button.new()
-		lbtn.text = "MAP WECHSELN"
+		lbtn.text = "SWITCH MAP"
 		lbtn.custom_minimum_size = Vector2(170, 42)
 		lbtn.pressed.connect(func():
-			var lvls: Array = main_ref.ALL_LEVELS if (main_ref != null and "ALL_LEVELS" in main_ref) else ["lobby", "warehouse", "castle"]
-			var cur_i: int = lvls.find(main_ref.current_level)
-			var next_lvl: String = str(lvls[(cur_i + 1) % lvls.size()])
+			var pool: Array = ["lobby", "warehouse", "castle", "cave", "forest", "city", "cellar", "subway"]
+			if main_ref != null and "game_mode" in main_ref and main_ref.game_mode == "all_guns" and "ALL_GUNS_LEVELS" in main_ref:
+				pool = main_ref.ALL_GUNS_LEVELS
+			elif main_ref != null and "ALL_LEVELS" in main_ref:
+				pool = main_ref.ALL_LEVELS
+			var cur_i: int = pool.find(main_ref.current_level)
+			var next_lvl: String = str(pool[(cur_i + 1) % pool.size()])
 			main_ref.switch_level(next_lvl)
 		)
 		btn_row.add_child(lbtn)
 
 		var rbtn := Button.new()
-		rbtn.text = "NEUSTART"
-		rbtn.custom_minimum_size = Vector2(140, 42)
+		rbtn.text = "RESTART"
+		rbtn.custom_minimum_size = Vector2(120, 42)
 		rbtn.pressed.connect(func(): main_ref.start_game())
 		btn_row.add_child(rbtn)
 
+		var smbtn := Button.new()
+		smbtn.text = "START MENU"
+		smbtn.custom_minimum_size = Vector2(140, 42)
+		smbtn.pressed.connect(func():
+			if main_ref != null and main_ref.has_method("return_to_start_menu"):
+				main_ref.return_to_start_menu()
+		)
+		btn_row.add_child(smbtn)
+
 		var qbtn := Button.new()
-		qbtn.text = "BEENDEN"
-		qbtn.custom_minimum_size = Vector2(130, 42)
+		qbtn.text = "QUIT"
+		qbtn.custom_minimum_size = Vector2(110, 42)
 		qbtn.pressed.connect(func(): main_ref.get_tree().quit())
 		btn_row.add_child(qbtn)
 	return p
@@ -748,11 +954,14 @@ func set_fade(alpha: float) -> void:
 		unlock_overlay.visible = false
 
 func show_weapon_unlock(wname: String, wdesc: String) -> void:
+	show_phase_feedback(wname, wdesc, "NEW WEAPON UNLOCKED")
+
+func show_phase_feedback(title_text: String, desc_text: String, tag_text: String = "STAGE CLEAR") -> void:
 	if unlock_overlay == null:
 		unlock_overlay = VBoxContainer.new()
 		unlock_overlay.set_anchors_preset(Control.PRESET_CENTER)
-		unlock_overlay.offset_left = -360
-		unlock_overlay.offset_right = 360
+		unlock_overlay.offset_left = -380
+		unlock_overlay.offset_right = 380
 		unlock_overlay.offset_top = -70
 		unlock_overlay.offset_bottom = 70
 		unlock_overlay.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -760,28 +969,30 @@ func show_weapon_unlock(wname: String, wdesc: String) -> void:
 		unlock_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		add_child(unlock_overlay)
 
-		var tag := Label.new()
-		tag.text = "NEW WEAPON UNLOCKED"
-		tag.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		tag.add_theme_font_size_override("font_size", 14)
-		tag.add_theme_color_override("font_color", Color(0.98, 0.84, 0.25))
-		unlock_overlay.add_child(tag)
+		unlock_tag_lbl = Label.new()
+		unlock_tag_lbl.text = tag_text
+		unlock_tag_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		unlock_tag_lbl.add_theme_font_size_override("font_size", 14)
+		unlock_tag_lbl.add_theme_color_override("font_color", Color(0.98, 0.84, 0.25))
+		unlock_overlay.add_child(unlock_tag_lbl)
 
 		unlock_title_lbl = Label.new()
 		unlock_title_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		unlock_title_lbl.add_theme_font_size_override("font_size", 32)
+		unlock_title_lbl.add_theme_font_size_override("font_size", 28)
 		unlock_title_lbl.add_theme_color_override("font_color", Color(0.28, 1.0, 0.72))
 		unlock_overlay.add_child(unlock_title_lbl)
 
 		unlock_desc_lbl = Label.new()
 		unlock_desc_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		unlock_desc_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		unlock_desc_lbl.add_theme_font_size_override("font_size", 18)
+		unlock_desc_lbl.add_theme_font_size_override("font_size", 14)
 		unlock_desc_lbl.add_theme_color_override("font_color", Color(0.90, 0.94, 0.92))
 		unlock_overlay.add_child(unlock_desc_lbl)
 
-	unlock_title_lbl.text = wname
-	unlock_desc_lbl.text = wdesc
+	if unlock_tag_lbl != null:
+		unlock_tag_lbl.text = tag_text
+	unlock_title_lbl.text = title_text
+	unlock_desc_lbl.text = desc_text
 	unlock_overlay.visible = true
 
 func set_crosshair_style(idx: int) -> void:
@@ -800,7 +1011,206 @@ func set_weather_style(idx: int) -> void:
 	if main_ref != null and main_ref.has_method("set_weather_preference"):
 		main_ref.set_weather_preference(WEATHER_IDS[weather_idx])
 		if main_ref.current_level in ["castle", "forest", "city", "spiral"]:
-			main_ref.show_banner("WETTER: " + WEATHER_NAMES[weather_idx].to_upper(), Color(0.65, 0.88, 1.0))
+			main_ref.show_banner("WEATHER: " + WEATHER_NAMES[weather_idx].to_upper(), Color(0.65, 0.88, 1.0))
+
+func open_info_panel() -> void:
+	if info_panel == null:
+		_build_info_panel()
+	info_panel.visible = true
+
+func _build_info_panel() -> void:
+	var p := PanelContainer.new()
+	p.set_anchors_preset(Control.PRESET_CENTER)
+	p.offset_left = -410
+	p.offset_right = 410
+	p.offset_top = -290
+	p.offset_bottom = 290
+	p.visible = false
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.05, 0.07, 0.09, 0.97)
+	sb.border_color = Color(0.98, 0.84, 0.25, 0.85)
+	sb.set_border_width_all(2)
+	sb.set_corner_radius_all(8)
+	sb.set_content_margin_all(20)
+	p.add_theme_stylebox_override("panel", sb)
+	add_child(p)
+	info_panel = p
+
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 10)
+	p.add_child(vb)
+
+	var title := Label.new()
+	title.text = "WEAPONS INFO — 33 ARSENAL ENTRIES"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 14)
+	title.add_theme_color_override("font_color", Color(0.98, 0.84, 0.25))
+	vb.add_child(title)
+
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(760, 440)
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	vb.add_child(scroll)
+
+	var list_vb := VBoxContainer.new()
+	list_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	list_vb.add_theme_constant_override("separation", 6)
+	scroll.add_child(list_vb)
+
+	var p_script: GDScript = load("res://scripts/Player.gd")
+	var order: Array = p_script.WEAPON_ORDER
+	var labels: Dictionary = p_script.WEAPON_LABELS
+	var descs: Dictionary = p_script.WEAPON_DESC_EN
+	for i in range(order.size()):
+		var wid: String = str(order[i])
+		var row_bg := PanelContainer.new()
+		var rsb := StyleBoxFlat.new()
+		rsb.bg_color = Color(0.09, 0.11, 0.13, 0.82) if (i % 2 == 0) else Color(0.07, 0.09, 0.11, 0.72)
+		rsb.set_corner_radius_all(4)
+		rsb.set_content_margin_all(8)
+		row_bg.add_theme_stylebox_override("panel", rsb)
+		list_vb.add_child(row_bg)
+
+		var rvb := VBoxContainer.new()
+		rvb.add_theme_constant_override("separation", 2)
+		row_bg.add_child(rvb)
+
+		var name_lbl := Label.new()
+		name_lbl.text = "#%02d  %s" % [i + 1, str(labels.get(wid, wid.to_upper()))]
+		name_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		name_lbl.add_theme_font_size_override("font_size", 14)
+		name_lbl.add_theme_color_override("font_color", Color(0.28, 1.0, 0.72))
+		rvb.add_child(name_lbl)
+
+		var desc_lbl := Label.new()
+		desc_lbl.text = str(descs.get(wid, "Tactical weapon."))
+		desc_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		desc_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		desc_lbl.add_theme_font_size_override("font_size", 11)
+		desc_lbl.add_theme_color_override("font_color", Color(0.86, 0.90, 0.94))
+		rvb.add_child(desc_lbl)
+
+	var close_btn := Button.new()
+	close_btn.text = "CLOSE"
+	close_btn.custom_minimum_size = Vector2(140, 36)
+	close_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	close_btn.pressed.connect(func(): info_panel.visible = false)
+	vb.add_child(close_btn)
+
+func open_keyboard_panel() -> void:
+	if keyboard_panel == null:
+		_build_keyboard_panel()
+	_sync_keyboard_dropdowns()
+	keyboard_panel.visible = true
+
+func _build_keyboard_panel() -> void:
+	var p := PanelContainer.new()
+	p.set_anchors_preset(Control.PRESET_CENTER)
+	p.offset_left = -350
+	p.offset_right = 350
+	p.offset_top = -280
+	p.offset_bottom = 280
+	p.visible = false
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.05, 0.08, 0.07, 0.96)
+	sb.border_color = Color(0.28, 0.88, 1.0, 0.85)
+	sb.set_border_width_all(2)
+	sb.set_corner_radius_all(8)
+	sb.set_content_margin_all(20)
+	p.add_theme_stylebox_override("panel", sb)
+	add_child(p)
+	keyboard_panel = p
+
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 12)
+	p.add_child(vb)
+
+	var title := Label.new()
+	title.text = "KEYBOARD — KEY BINDINGS"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 14)
+	title.add_theme_color_override("font_color", Color(0.28, 0.88, 1.0))
+	vb.add_child(title)
+
+	var sub := Label.new()
+	sub.text = "WASD / Arrows: Move | Mouse: Aim | LMB: Fire | RMB: Aim/BT | 1–0: Weapons | ESC: Pause"
+	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	sub.add_theme_font_size_override("font_size", 11)
+	sub.add_theme_color_override("font_color", Color(0.72, 0.82, 0.80))
+	vb.add_child(sub)
+
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 24)
+	grid.add_theme_constant_override("v_separation", 8)
+	vb.add_child(grid)
+
+	var p_script: GDScript = load("res://scripts/Player.gd")
+	keyboard_dropdowns.clear()
+	for pair in p_script.KEY_ACTIONS:
+		var act_id: String = pair[0]
+		var act_lbl: String = pair[1]
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		grid.add_child(row)
+		var lbl := Label.new()
+		lbl.text = act_lbl
+		lbl.custom_minimum_size = Vector2(165, 28)
+		lbl.add_theme_font_size_override("font_size", 11)
+		lbl.add_theme_color_override("font_color", Color(0.88, 0.94, 0.92))
+		row.add_child(lbl)
+		var opt := OptionButton.new()
+		opt.custom_minimum_size = Vector2(126, 28)
+		for kpair in p_script.KEY_OPTIONS:
+			opt.add_item(str(kpair[1]), int(kpair[0]))
+		row.add_child(opt)
+		keyboard_dropdowns[act_id] = opt
+
+	var btn_row := HBoxContainer.new()
+	btn_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	btn_row.add_theme_constant_override("separation", 14)
+	vb.add_child(btn_row)
+
+	var save_btn := Button.new()
+	save_btn.text = "SAVE"
+	save_btn.custom_minimum_size = Vector2(140, 38)
+	save_btn.pressed.connect(func():
+		if main_ref != null and main_ref.player != null:
+			for act_id in keyboard_dropdowns.keys():
+				var opt: OptionButton = keyboard_dropdowns[act_id]
+				main_ref.player.key_bindings[act_id] = opt.get_selected_id()
+			main_ref.player.save_key_bindings()
+		keyboard_panel.visible = false
+	)
+	btn_row.add_child(save_btn)
+
+	var reset_btn := Button.new()
+	reset_btn.text = "DEFAULT"
+	reset_btn.custom_minimum_size = Vector2(120, 38)
+	reset_btn.pressed.connect(func():
+		if main_ref != null and main_ref.player != null:
+			main_ref.player.reset_key_bindings()
+			_sync_keyboard_dropdowns()
+	)
+	btn_row.add_child(reset_btn)
+
+	var close_btn := Button.new()
+	close_btn.text = "CLOSE"
+	close_btn.custom_minimum_size = Vector2(120, 38)
+	close_btn.pressed.connect(func(): keyboard_panel.visible = false)
+	btn_row.add_child(close_btn)
+
+func _sync_keyboard_dropdowns() -> void:
+	if main_ref == null or main_ref.player == null:
+		return
+	var p_script: GDScript = load("res://scripts/Player.gd")
+	for act_id in keyboard_dropdowns.keys():
+		var opt: OptionButton = keyboard_dropdowns[act_id]
+		var target_id: int = int(main_ref.player.key_bindings.get(act_id, p_script.DEFAULT_KEY_BINDINGS[act_id]))
+		for i in range(opt.item_count):
+			if opt.get_item_id(i) == target_id:
+				opt.selected = i
+				break
 
 func open_controller_panel() -> void:
 	if controller_panel == null:
@@ -831,14 +1241,14 @@ func _build_controller_panel() -> void:
 	p.add_child(vb)
 
 	var title := Label.new()
-	title.text = "XBOX CONTROLLER — TASTENBELEGUNG"
+	title.text = "XBOX CONTROLLER — BUTTON BINDINGS"
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_font_size_override("font_size", 18)
+	title.add_theme_font_size_override("font_size", 14)
 	title.add_theme_color_override("font_color", Color(0.28, 1.0, 0.72))
 	vb.add_child(title)
 
 	var sub := Label.new()
-	sub.text = "Stick L: Laufen | Stick R: Zielen | RT: Feuern | LT: Bullet-Time/Aim | Start: Pause"
+	sub.text = "Stick L: Move | Stick R: Aim | RT: Fire | LT: Bullet-Time/Aim | Start: Pause"
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	sub.add_theme_font_size_override("font_size", 11)
 	sub.add_theme_color_override("font_color", Color(0.72, 0.82, 0.80))
@@ -861,7 +1271,7 @@ func _build_controller_panel() -> void:
 		var lbl := Label.new()
 		lbl.text = act_lbl
 		lbl.custom_minimum_size = Vector2(165, 28)
-		lbl.add_theme_font_size_override("font_size", 12)
+		lbl.add_theme_font_size_override("font_size", 11)
 		lbl.add_theme_color_override("font_color", Color(0.88, 0.94, 0.92))
 		row.add_child(lbl)
 		var opt := OptionButton.new()
@@ -877,7 +1287,7 @@ func _build_controller_panel() -> void:
 	vb.add_child(btn_row)
 
 	var save_btn := Button.new()
-	save_btn.text = "SPEICHERN"
+	save_btn.text = "SAVE"
 	save_btn.custom_minimum_size = Vector2(140, 38)
 	save_btn.pressed.connect(func():
 		if main_ref != null and main_ref.player != null:
@@ -885,24 +1295,24 @@ func _build_controller_panel() -> void:
 				var opt: OptionButton = controller_dropdowns[act_id]
 				main_ref.player.joy_bindings[act_id] = opt.get_selected_id()
 			main_ref.player.save_joy_bindings()
-			main_ref.show_banner("CONTROLLER-BELEGUNG GESPEICHERT!", Color(0.28, 1.0, 0.72))
+			main_ref.show_banner("CONTROLLER BINDINGS SAVED!", Color(0.28, 1.0, 0.72))
 		controller_panel.visible = false
 	)
 	btn_row.add_child(save_btn)
 
 	var reset_btn := Button.new()
-	reset_btn.text = "STANDARD"
+	reset_btn.text = "DEFAULT"
 	reset_btn.custom_minimum_size = Vector2(120, 38)
 	reset_btn.pressed.connect(func():
 		if main_ref != null and main_ref.player != null:
 			main_ref.player.reset_joy_bindings()
 			_sync_controller_dropdowns()
-			main_ref.show_banner("STANDARD-BELEGUNG GELADEN", Color(0.95, 0.78, 0.25))
+			main_ref.show_banner("DEFAULT BINDINGS LOADED", Color(0.95, 0.78, 0.25))
 	)
 	btn_row.add_child(reset_btn)
 
 	var close_btn := Button.new()
-	close_btn.text = "SCHLIESSEN"
+	close_btn.text = "CLOSE"
 	close_btn.custom_minimum_size = Vector2(120, 38)
 	close_btn.pressed.connect(func(): controller_panel.visible = false)
 	btn_row.add_child(close_btn)
@@ -952,6 +1362,50 @@ func _draw_crosshair() -> void:
 			crosshair_canvas.draw_line(Vector2(c.x + 13.0, c.y + 7.0), Vector2(c.x + 8.5, c.y + 7.0), col, 2.0)
 			crosshair_canvas.draw_circle(c, 1.8, dcol)
 
+func set_game_mode(mode_id: String) -> void:
+	selected_game_mode = mode_id
+	_highlight_mode_buttons(mode_id)
+	if level_cards.has("spiral"):
+		var sc: Button = level_cards["spiral"]
+		sc.disabled = (mode_id == "all_guns")
+		sc.modulate.a = 0.35 if (mode_id == "all_guns") else 1.0
+	if main_ref != null:
+		main_ref.game_mode = mode_id
+		if mode_id == "spiral_levels":
+			selected_start_level = "spiral"
+			_highlight_level_card("spiral")
+			main_ref.switch_level("spiral")
+		elif selected_start_level == "spiral":
+			selected_start_level = "lobby"
+			_highlight_level_card("lobby")
+			main_ref.switch_level("lobby")
+
+func set_bt_mode(unlimited: bool) -> void:
+	selected_unlimited_bt = unlimited
+	_highlight_bt_mode_buttons(unlimited)
+	if main_ref != null:
+		main_ref.unlimited_bt_mode = unlimited
+		if main_ref.player != null:
+			main_ref.player.infinite_bt = unlimited
+			if unlimited:
+				main_ref.player.bullet_time = main_ref.player.max_bullet_time
+
+func _highlight_bt_mode_buttons(unlimited: bool) -> void:
+	for k in bt_mode_buttons.keys():
+		var b: Button = bt_mode_buttons[k]
+		if bool(k) == unlimited:
+			b.add_theme_color_override("font_color", Color(0.28, 0.88, 1.0))
+		else:
+			b.add_theme_color_override("font_color", Color(0.86, 0.90, 0.94))
+
+func _highlight_mode_buttons(active_mode: String) -> void:
+	for k in mode_buttons.keys():
+		var b: Button = mode_buttons[k]
+		if k == active_mode:
+			b.add_theme_color_override("font_color", Color(0.28, 1.0, 0.72))
+		else:
+			b.add_theme_color_override("font_color", Color(0.86, 0.90, 0.94))
+
 func _highlight_level_card(active_id: String) -> void:
 	for k in level_cards.keys():
 		var b: Button = level_cards[k]
@@ -961,13 +1415,30 @@ func _highlight_level_card(active_id: String) -> void:
 			b.add_theme_color_override("font_color", Color(0.86, 0.90, 0.94))
 
 func set_active_weapon(w: String) -> void:
-	for k in weapon_buttons.keys():
-		var lbl: Label = weapon_buttons[k]
-		lbl.add_theme_color_override("font_color", Color(0.92, 0.44, 0.38, 0.92) if k == w else Color(0.68, 0.72, 0.74, 0.60))
-	if active_weapon_lbl != null and main_ref != null and main_ref.player != null:
-		var idx: int = main_ref.player.WEAPON_ORDER.find(w)
-		var label_txt: String = str(main_ref.player.WEAPON_LABELS.get(w, w.to_upper()))
-		active_weapon_lbl.text = "  [%d/%d] %s  " % [idx + 1, main_ref.player.WEAPON_ORDER.size(), label_txt]
+	if weapon_rotator_labels.size() != 7:
+		return
+	var p_script: GDScript = load("res://scripts/Player.gd")
+	var order: Array = main_ref.player.WEAPON_ORDER if (main_ref != null and main_ref.player != null) else p_script.WEAPON_ORDER
+	var labels: Dictionary = main_ref.player.WEAPON_LABELS if (main_ref != null and main_ref.player != null) else p_script.WEAPON_LABELS
+	var total: int = order.size()
+	if total <= 0:
+		return
+	var idx: int = order.find(w)
+	if idx < 0:
+		idx = 0
+	var slot_alphas := [0.24, 0.44, 0.72, 1.0, 0.72, 0.44, 0.24]
+	for si in range(7):
+		var off: int = si - 3
+		var w_idx: int = posmod(idx + off, total)
+		var wid: String = str(order[w_idx])
+		var w_name: String = str(labels.get(wid, wid.to_upper()))
+		var rlbl: Label = weapon_rotator_labels[si]
+		if si == 3:
+			rlbl.text = "[%d/%d] %s" % [w_idx + 1, total, w_name]
+			rlbl.add_theme_color_override("font_color", Color(0.28, 1.0, 0.72, 1.0))
+		else:
+			rlbl.text = w_name
+			rlbl.add_theme_color_override("font_color", Color(0.76, 0.80, 0.84, float(slot_alphas[si])))
 
 func toggle_debug() -> bool:
 	if debug_panel == null:
@@ -983,11 +1454,12 @@ func toggle_bodycam() -> bool:
 		bodycam_lbl.visible = bodycam_enabled
 	return bodycam_enabled
 
-func show_banner(text: String, col: Color) -> void:
-	banner_lbl.text = text
-	banner_lbl.add_theme_color_override("font_color", col)
-	banner_lbl.modulate.a = 1.0
-	banner_timer = 1.9 if "KILL" in text else 1.2
+func show_banner(_text: String, _col: Color) -> void:
+	# Top-center big banners disabled per user preference
+	if banner_lbl != null:
+		banner_lbl.visible = false
+		banner_lbl.modulate.a = 0.0
+	banner_timer = 0.0
 
 func flash_hit() -> void:
 	hit_timer = 0.22
@@ -1002,11 +1474,11 @@ func show_start(show: bool) -> void:
 func show_pause(show: bool) -> void:
 	pause_overlay.visible = show
 	if show and pause_stats_lbl != null and main_ref != null:
-		pause_stats_lbl.text = "Welle %d  |  %d Punkte  |  %d Headshots  |  Zerstörung: %d%%  |  Best: %d" % [main_ref.wave, main_ref.score, main_ref.headshots, int(main_ref.destruction_points), main_ref.best_score]
+		pause_stats_lbl.text = "Wave %d  |  %d Points  |  %d Headshots  |  Destruction: %d%%  |  Best: %d" % [main_ref.wave, main_ref.score, main_ref.headshots, int(main_ref.destruction_points), main_ref.best_score]
 
 func show_gameover(wave: int, score: int, headshots: int, best: int = 0) -> void:
 	var dest := int(main_ref.destruction_points) if main_ref != null else 0
-	gameover_desc.text = "Welle %d erreicht  |  %d Punkte  |  %d Headshots  |  Zerstörung: %d%%\nHighscore: %d Punkte" % [wave, score, headshots, dest, best]
+	gameover_desc.text = "Wave %d reached  |  %d Points  |  %d Headshots  |  Destruction: %d%%\nHighscore: %d Points" % [wave, score, headshots, dest, best]
 	gameover_overlay.visible = true
 
 func hide_gameover() -> void:
@@ -1068,11 +1540,18 @@ func _process(delta: float) -> void:
 	if hp_fill_style != null:
 		var hp_col := Color(0.95, 0.18, 0.18).lerp(Color(0.98, 0.80, 0.12), clampf(hp_pct * 2.0, 0.0, 1.0)) if hp_pct < 0.5 else Color(0.98, 0.80, 0.12).lerp(Color(0.20, 0.88, 0.36), clampf((hp_pct - 0.5) * 2.0, 0.0, 1.0))
 		hp_fill_style.bg_color = Color(hp_col.r, hp_col.g, hp_col.b, 0.78)
-	bt_bar.value = (p.bullet_time / p.max_bullet_time) * 100.0
+	var bt_pct: float = (p.bullet_time / maxf(0.01, p.max_bullet_time)) * 100.0
+	var bt_text: String = "BULLET TIME ∞ [P]" if p.infinite_bt else "BULLET TIME %.1fs / %.0fs" % [p.bullet_time, p.max_bullet_time]
+	var bt_col: Color = Color(0.42, 0.82, 0.88, 0.85) if p.infinite_bt else Color(0.76, 0.82, 0.80, 0.70)
+	bt_bar.value = bt_pct
+	if bt_bar_top != null:
+		bt_bar_top.value = bt_pct
 	if bt_lbl != null:
-		bt_lbl.text = "BULLET TIME ∞ [P]" if p.infinite_bt else "FOCUS // BULLET TIME"
-		bt_lbl.add_theme_color_override("font_color", Color(0.42, 0.82, 0.88, 0.85) if p.infinite_bt else Color(0.76, 0.82, 0.80, 0.70))
-	bio_bar.value = p.biomass
+		bt_lbl.text = bt_text
+		bt_lbl.add_theme_color_override("font_color", bt_col)
+	if bt_lbl_top != null:
+		bt_lbl_top.text = bt_text
+		bt_lbl_top.add_theme_color_override("font_color", bt_col)
 	if p.infinite_fire:
 		ammo_lbl.text = "AMMO ∞ [O]"
 		ammo_lbl.add_theme_color_override("font_color", Color(0.98, 0.78, 0.16))
@@ -1086,7 +1565,7 @@ func _process(delta: float) -> void:
 	score_lbl.text = "%d PTS" % main_ref.score
 	if debug_panel != null and debug_panel.visible and debug_lbl != null:
 		var rdr: String = str(ProjectSettings.get_setting("rendering/renderer/rendering_method", "forward_plus"))
-		debug_lbl.text = "DEBUG [F3]\nFPS: %d  |  TimeScale: %.2fx\nMap: %s  |  Renderer: %s\nGegner: %d  |  Ragdolls: %d\nHülsen: %d  |  Debris: %d  |  FX: %d" % [
+		debug_lbl.text = "DEBUG [F3]\nFPS: %d  |  TimeScale: %.2fx\nMap: %s  |  Renderer: %s\nEnemies: %d  |  Ragdolls: %d\nCasings: %d  |  Debris: %d  |  FX: %d" % [
 			Engine.get_frames_per_second(),
 			Engine.time_scale,
 			main_ref.current_level.to_upper(),

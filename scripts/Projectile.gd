@@ -148,6 +148,14 @@ void fragment() {
 
 func _build_rocket_visual() -> void:
 	visual_mesh = MeshInstance3D.new()
+	var r_scn: PackedScene = load("res://assets/weapons/fc/rocket_round.scn")
+	if r_scn != null:
+		var inst := r_scn.instantiate()
+		inst.scale = Vector3.ONE * 1.45
+		inst.rotation_degrees = Vector3(-90.0, 0.0, 0.0) # Rotate +Y warhead tip to point forward (-Z)!
+		visual_mesh.add_child(inst)
+		add_child(visual_mesh)
+		return
 	var cyl := CylinderMesh.new()
 	cyl.top_radius = 0.1
 	cyl.bottom_radius = 0.14
@@ -170,6 +178,13 @@ func _build_rocket_visual() -> void:
 
 func _build_grenade_visual() -> void:
 	visual_mesh = MeshInstance3D.new()
+	var g_scn: PackedScene = load("res://assets/weapons/fc/frag_grenade.scn")
+	if g_scn != null:
+		var inst := g_scn.instantiate()
+		inst.scale = Vector3.ONE * 2.2
+		visual_mesh.add_child(inst)
+		add_child(visual_mesh)
+		return
 	var sph := SphereMesh.new()
 	sph.radius = 0.11 # 50% grenade size (0.22 -> 0.11)
 	sph.height = 0.22
@@ -186,16 +201,18 @@ func _build_grenade_visual() -> void:
 
 func _build_knife_visual() -> void:
 	visual_mesh = MeshInstance3D.new()
-	var bm := BoxMesh.new()
-	bm.size = Vector3(0.03, 0.045, 0.31) # 50% knife size
-	visual_mesh.mesh = bm
+	var k_res: Mesh = load("res://assets/weapons/styloo/knife.res")
+	if k_res != null:
+		visual_mesh.mesh = k_res
+		visual_mesh.scale = Vector3.ONE * 44.0 # Normalize 0.01085m FBX -> ~0.48m tactical throwing knife!
+	else:
+		var bm := BoxMesh.new()
+		bm.size = Vector3(0.03, 0.045, 0.31)
+		visual_mesh.mesh = bm
 	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(0.88, 0.92, 0.98)
-	mat.metallic = 0.95
-	mat.roughness = 0.14
-	mat.emission_enabled = true
-	mat.emission = Color(0.65, 0.85, 1.0)
-	mat.emission_energy_multiplier = 0.65
+	mat.albedo_color = Color(0.84, 0.88, 0.94)
+	mat.metallic = 0.96
+	mat.roughness = 0.16
 	visual_mesh.material_override = mat
 	add_child(visual_mesh)
 
@@ -223,6 +240,13 @@ func _build_boomerang_visual() -> void:
 
 func _build_molotov_visual() -> void:
 	visual_mesh = MeshInstance3D.new()
+	var m_scn: PackedScene = load("res://assets/weapons/fc/incendiary_grenade.scn")
+	if m_scn != null:
+		var inst := m_scn.instantiate()
+		inst.scale = Vector3.ONE * 1.9
+		visual_mesh.add_child(inst)
+		add_child(visual_mesh)
+		return
 	var cyl := CylinderMesh.new()
 	cyl.top_radius = 0.08
 	cyl.bottom_radius = 0.13
@@ -276,13 +300,21 @@ func _build_sticky_visual() -> void:
 
 func _build_shuriken_visual() -> void:
 	visual_mesh = MeshInstance3D.new()
-	var b1 := BoxMesh.new()
-	b1.size = Vector3(0.46, 0.03, 0.1)
-	visual_mesh.mesh = b1
+	var s_res: Mesh = load("res://assets/weapons/styloo/shuriken.res")
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = Color(0.85, 0.9, 0.96)
 	mat.metallic = 0.96
 	mat.roughness = 0.12
+	if s_res != null:
+		visual_mesh.mesh = s_res
+		visual_mesh.scale = Vector3.ONE * 9.0 # Normalize 0.038m FBX -> ~0.34m 3D ninja star!
+		visual_mesh.rotation_degrees = Vector3(90, 0, 0) # Spin flat horizontally!
+		visual_mesh.material_override = mat
+		add_child(visual_mesh)
+		return
+	var b1 := BoxMesh.new()
+	b1.size = Vector3(0.46, 0.03, 0.1)
+	visual_mesh.mesh = b1
 	visual_mesh.material_override = mat
 	add_child(visual_mesh)
 	var cross := MeshInstance3D.new()
@@ -540,7 +572,7 @@ func _physics_process(delta: float) -> void:
 		if main_ref.squad != null:
 			main_ref.squad.report_danger(global_position)
 		if fuse <= 0.0:
-			_explode(9.5, 195.0, "GRANATE BOOM!")
+			_explode(9.5, 195.0, "GRENADE BOOM!")
 			return
 	elif life <= 0.0:
 		if kind == "rocket":
@@ -584,7 +616,7 @@ func _physics_process(delta: float) -> void:
 			if main_ref.player.has_method("trigger_sword_deflect"):
 				main_ref.player.trigger_sword_deflect()
 			main_ref.play_sfx("ricochet")
-			main_ref.show_banner("PARIERT! → RETOUR", Color(0.28, 1.0, 0.78))
+			main_ref.show_banner("DEFLECTED!", Color(0.28, 1.0, 0.78))
 			global_position = global_position + reflect_dir * 0.5
 			return
 
@@ -639,7 +671,7 @@ func _physics_process(delta: float) -> void:
 
 		if kind == "grenade":
 			if collider != null and collider.has_method("take_damage"):
-				_explode(9.5, 195.0, "GRANATE BOOM!")
+				_explode(9.5, 195.0, "GRENADE BOOM!")
 				return
 			# Bounce off walls/floor!
 			velocity = velocity.bounce(hit_norm) * 0.55
@@ -647,7 +679,7 @@ func _physics_process(delta: float) -> void:
 			return
 		elif kind == "molotov":
 			main_ref.spawn_fire_pool(Vector3(hit_pos.x, maxf(0.05, hit_pos.y), hit_pos.z))
-			main_ref.play_sfx("glass_break")
+			main_ref.play_sfx_at("glass_break", hit_pos)
 			main_ref.show_banner("MOLOTOV!", Color(1.0, 0.45, 0.1))
 			queue_free()
 			return
@@ -667,7 +699,7 @@ func _physics_process(delta: float) -> void:
 				hit_ids.clear()
 				velocity = velocity.bounce(hit_norm) * 0.85
 				global_position = hit_pos + hit_norm * 0.28
-				main_ref.play_sfx("ricochet")
+				main_ref.play_sfx_at("ricochet", hit_pos)
 				return
 		elif kind == "knife":
 			if collider != null and collider.has_method("take_damage"):
@@ -677,11 +709,12 @@ func _physics_process(delta: float) -> void:
 				if "last_hit_kind" in collider:
 					collider.last_hit_kind = "nail" # Clean directional launch & wall-pin like nailgun!
 				collider.take_damage(damage * (3.0 if is_hs else 1.0), is_hs, hit_pos, velocity.normalized())
+				main_ref.play_sfx_at("knife_hit", hit_pos)
 			else:
 				main_ref.spawn_wall_impact(hit_pos, hit_norm)
 				if _try_pierce_wall(hit_pos):
 					return
-				main_ref.play_sfx("ricochet")
+				main_ref.play_sfx_at("knife_impact", hit_pos)
 			queue_free()
 			return
 		elif kind == "nail":
@@ -701,7 +734,7 @@ func _physics_process(delta: float) -> void:
 				main_ref.spawn_wall_impact(hit_pos, hit_norm)
 				if _try_pierce_wall(hit_pos):
 					return
-				main_ref.play_sfx("ricochet")
+				main_ref.play_sfx_at("ricochet", hit_pos)
 			queue_free()
 			return
 		elif kind == "saw":
@@ -714,7 +747,7 @@ func _physics_process(delta: float) -> void:
 				return
 			else:
 				main_ref.spawn_wall_impact(hit_pos, hit_norm)
-				main_ref.play_sfx("ricochet")
+				main_ref.play_sfx_at("ricochet", hit_pos)
 				if bounces_left > 0:
 					bounces_left -= 1
 					hit_ids.clear() # Allow rebounding saw blade to hit enemies again!
@@ -773,7 +806,7 @@ func _physics_process(delta: float) -> void:
 				if not collider.dying:
 					collider.attach_balloon(3.0, 1.5)
 				if main_ref != null:
-					main_ref.show_banner("BALLON-TREFFER!", Color(1.0, 0.28, 0.72))
+					main_ref.show_banner("BALLOON HIT!", Color(1.0, 0.28, 0.72))
 			elif collider != null and collider.has_method("take_damage"):
 				collider.take_damage(damage, false, hit_pos, velocity.normalized())
 			else:
@@ -789,7 +822,7 @@ func _physics_process(delta: float) -> void:
 					collider.last_hit_kind = "fire"
 				collider.take_damage(damage * (2.5 if is_hs else 1.0), is_hs, hit_pos, velocity.normalized())
 				main_ref.spawn_fire_pool(hit_pos)
-				main_ref.show_banner("BRENNPFEIL!", Color(1.0, 0.56, 0.12))
+				main_ref.show_banner("FIRE ARROW!", Color(1.0, 0.56, 0.12))
 			else:
 				main_ref.spawn_wall_impact(hit_pos, hit_norm)
 				main_ref.spawn_fire_pool(hit_pos + hit_norm * 0.25)
@@ -849,8 +882,9 @@ func _physics_process(delta: float) -> void:
 					global_position = hit_pos + hit_norm * 0.14
 					look_at(global_position + velocity.normalized(), Vector3.UP)
 					life = minf(life, 0.75)
-					main_ref.play_sfx("ricochet")
+					main_ref.play_sfx_at("ricochet", hit_pos)
 					return
+				main_ref.play_sfx_at("bullet_impact", hit_pos)
 			queue_free()
 			return
 
