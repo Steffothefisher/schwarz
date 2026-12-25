@@ -15,12 +15,13 @@ var velocity: Vector3 = Vector3.ZERO
 var damage: float = 32.0
 var returning: bool = false
 var hit_ids: Dictionary = {}
+var passed_rids: Array[RID] = []
 var dodge_awarded: bool = false
 var life: float = 2.2
 var fuse: float = 1.45
 var ripple_timer: float = 0.0
 var main_ref: Node = null
-var visual_mesh: MeshInstance3D = null
+var visual_mesh: Node3D = null
 
 func setup(p_kind: String, p_origin: Vector3, p_vel: Vector3, p_from_player: bool, p_damage: float, p_main: Node) -> void:
 	kind = p_kind
@@ -30,8 +31,9 @@ func setup(p_kind: String, p_origin: Vector3, p_vel: Vector3, p_from_player: boo
 	damage = p_damage
 	main_ref = p_main
 
-	# Attach hybrid Ribbon-Trail + subtle Sonic Shockwave Rings!
-	if kind in ["bullet", "rocket", "grenade", "nail", "arrow", "explosive_bolt", "fire_bolt", "molotov", "sticky"]:
+	# Attach hybrid Ribbon-Trail + subtle Sonic Shockwave Rings (skip player bullet trails when >= 20 live enemies!)
+	var skip_player_trail: bool = (from_player and kind == "bullet" and main_ref != null and main_ref.has_method("is_high_enemy_load") and main_ref.is_high_enemy_load())
+	if not skip_player_trail and kind in ["bullet", "rocket", "grenade", "nail", "arrow", "explosive_bolt", "fire_bolt", "molotov", "sticky"]:
 		var tr_script: GDScript = load("res://scripts/ProjectileTrail.gd")
 		var tr := tr_script.new() as Node3D
 		tr.name = "ProjectileTrail"
@@ -190,44 +192,218 @@ func _build_grenade_visual() -> void:
 	visual_mesh.material_override = mat
 	add_child(visual_mesh)
 
+static func build_tactical_arrow() -> Node3D:
+	# Sleek carbon arrow with sharp steel broadhead (-Z) and bright red/white fletching!
+	var root := Node3D.new()
+	var shaft_mat := StandardMaterial3D.new()
+	shaft_mat.albedo_color = Color(0.16, 0.17, 0.20)
+	shaft_mat.metallic = 0.55
+	shaft_mat.roughness = 0.42
+	var tip_mat := StandardMaterial3D.new()
+	tip_mat.albedo_color = Color(0.88, 0.92, 0.96)
+	tip_mat.metallic = 0.96
+	tip_mat.roughness = 0.14
+	var fletch_mat := StandardMaterial3D.new()
+	fletch_mat.albedo_color = Color(0.95, 0.22, 0.18)
+	fletch_mat.roughness = 0.65
+
+	# Carbon shaft
+	var shaft := MeshInstance3D.new()
+	var sm := CylinderMesh.new()
+	sm.top_radius = 0.008; sm.bottom_radius = 0.008; sm.height = 0.72; sm.radial_segments = 8
+	shaft.mesh = sm
+	shaft.rotation_degrees = Vector3(90.0, 0.0, 0.0)
+	shaft.material_override = shaft_mat
+	root.add_child(shaft)
+
+	# Sharp conical steel broadhead pointing forward (-Z)
+	var head := MeshInstance3D.new()
+	var hm := CylinderMesh.new()
+	hm.top_radius = 0.0; hm.bottom_radius = 0.022; hm.height = 0.11; hm.radial_segments = 4
+	head.mesh = hm
+	head.position = Vector3(0.0, 0.0, -0.41)
+	head.rotation_degrees = Vector3(-90.0, 0.0, 0.0)
+	head.material_override = tip_mat
+	root.add_child(head)
+
+	# 3 fletching vanes at the tail (+Z)
+	for fi in range(3):
+		var vane := MeshInstance3D.new()
+		var vm := BoxMesh.new()
+		vm.size = Vector3(0.004, 0.036, 0.13)
+		vane.mesh = vm
+		var ang := float(fi) * (TAU / 3.0)
+		vane.position = Vector3(sin(ang) * 0.018, cos(ang) * 0.018, 0.29)
+		vane.rotation = Vector3(0.0, 0.0, -ang)
+		vane.material_override = fletch_mat
+		root.add_child(vane)
+	return root
+
+static func build_tactical_knife() -> Node3D:
+	# Sleek razor-sharp double-edged tactical throwing knife pointing straight forward (-Z)!
+	var root := Node3D.new()
+	var steel_mat := StandardMaterial3D.new()
+	steel_mat.albedo_color = Color(0.86, 0.90, 0.95)
+	steel_mat.metallic = 0.96
+	steel_mat.roughness = 0.16
+	var guard_mat := StandardMaterial3D.new()
+	guard_mat.albedo_color = Color(0.24, 0.26, 0.30)
+	guard_mat.metallic = 0.88
+	guard_mat.roughness = 0.30
+	var grip_mat := StandardMaterial3D.new()
+	grip_mat.albedo_color = Color(0.11, 0.12, 0.14)
+	grip_mat.metallic = 0.15
+	grip_mat.roughness = 0.78
+
+	# 1. Double-edged diamond dagger blade (ArrayMesh pointing along -Z!)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var tip := Vector3(0.0, 0.0, -0.34)
+	var b_l := Vector3(-0.028, 0.0, -0.02)
+	var b_r := Vector3(0.028, 0.0, -0.02)
+	var b_t := Vector3(0.0, 0.008, -0.02)
+	var b_b := Vector3(0.0, -0.008, -0.02)
+	# 4 tapered bevel faces
+	for tri in [[b_l, b_t, tip], [b_t, b_r, tip], [b_r, b_b, tip], [b_b, b_l, tip]]:
+		st.add_vertex(tri[0])
+		st.add_vertex(tri[1])
+		st.add_vertex(tri[2])
+	# Flat blade base cap
+	st.add_vertex(b_l); st.add_vertex(b_b); st.add_vertex(b_t)
+	st.add_vertex(b_t); st.add_vertex(b_b); st.add_vertex(b_r)
+	st.generate_normals()
+	var blade := MeshInstance3D.new()
+	blade.mesh = st.commit()
+	blade.material_override = steel_mat
+	root.add_child(blade)
+
+	# 2. Steel crossguard
+	var guard := MeshInstance3D.new()
+	var gbm := BoxMesh.new()
+	gbm.size = Vector3(0.11, 0.018, 0.018)
+	guard.mesh = gbm
+	guard.position = Vector3(0.0, 0.0, -0.012)
+	guard.material_override = guard_mat
+	root.add_child(guard)
+
+	# 3. Slim wrapped dark tactical handle
+	var grip := MeshInstance3D.new()
+	var grbm := BoxMesh.new()
+	grbm.size = Vector3(0.032, 0.020, 0.14)
+	grip.mesh = grbm
+	grip.position = Vector3(0.0, 0.0, 0.068)
+	grip.material_override = grip_mat
+	root.add_child(grip)
+
+	# 4. Steel pommel cap
+	var pom := MeshInstance3D.new()
+	var pbm := CylinderMesh.new()
+	pbm.top_radius = 0.018
+	pbm.bottom_radius = 0.018
+	pbm.height = 0.022
+	pbm.radial_segments = 10
+	pom.mesh = pbm
+	pom.position = Vector3(0.0, 0.0, 0.148)
+	pom.rotation_degrees = Vector3(0.0, 0.0, 90.0)
+	pom.material_override = guard_mat
+	root.add_child(pom)
+
+	return root
+
 func _build_knife_visual() -> void:
-	visual_mesh = MeshInstance3D.new()
-	var k_res: Mesh = load("res://assets/weapons/styloo/knife.res")
-	if k_res != null:
-		visual_mesh.mesh = k_res
-		visual_mesh.scale = Vector3.ONE * 44.0 # Normalize 0.01085m FBX -> ~0.48m tactical throwing knife!
-	else:
-		var bm := BoxMesh.new()
-		bm.size = Vector3(0.03, 0.045, 0.31)
-		visual_mesh.mesh = bm
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(0.84, 0.88, 0.94)
-	mat.metallic = 0.96
-	mat.roughness = 0.16
-	visual_mesh.material_override = mat
+	visual_mesh = build_tactical_knife()
+	visual_mesh.scale = Vector3.ONE * 1.35
 	add_child(visual_mesh)
 
+static func build_tactical_shuriken() -> Node3D:
+	# Razor-sharp 4-point beveled steel ninja shuriken lying flat on XZ plane!
+	var root := Node3D.new()
+	var steel_mat := StandardMaterial3D.new()
+	steel_mat.albedo_color = Color(0.84, 0.89, 0.96)
+	steel_mat.metallic = 0.96
+	steel_mat.roughness = 0.14
+	var hub_mat := StandardMaterial3D.new()
+	hub_mat.albedo_color = Color(0.14, 0.16, 0.20)
+	hub_mat.metallic = 0.85
+	hub_mat.roughness = 0.35
+
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var r_out := 0.22
+	var r_in := 0.068
+	var h := 0.012
+	for i in range(4):
+		var a0 := float(i) * PI * 0.5
+		var a_l := a0 - PI * 0.25
+		var a_r := a0 + PI * 0.25
+		var tip := Vector3(cos(a0) * r_out, 0.0, sin(a0) * r_out)
+		var l_pt := Vector3(cos(a_l) * r_in, 0.0, sin(a_l) * r_in)
+		var r_pt := Vector3(cos(a_r) * r_in, 0.0, sin(a_r) * r_in)
+		var top_c := Vector3(cos(a0) * 0.032, h, sin(a0) * 0.032)
+		var bot_c := Vector3(cos(a0) * 0.032, -h, sin(a0) * 0.032)
+		for tri in [
+			[l_pt, top_c, tip], [top_c, r_pt, tip],
+			[tip, bot_c, l_pt], [r_pt, bot_c, tip],
+		]:
+			st.add_vertex(tri[0]); st.add_vertex(tri[1]); st.add_vertex(tri[2])
+	st.generate_normals()
+	var star := MeshInstance3D.new()
+	star.mesh = st.commit()
+	star.material_override = steel_mat
+	root.add_child(star)
+
+	var hub := MeshInstance3D.new()
+	var hm := CylinderMesh.new()
+	hm.top_radius = 0.036; hm.bottom_radius = 0.036; hm.height = 0.028; hm.radial_segments = 12
+	hub.mesh = hm
+	hub.material_override = hub_mat
+	root.add_child(hub)
+	return root
+
+static func build_tactical_boomerang() -> Node3D:
+	# Sleek curved V-wing carbon/gold tactical boomerang lying flat on XZ plane!
+	var root := Node3D.new()
+	var wing_mat := StandardMaterial3D.new()
+	wing_mat.albedo_color = Color(0.18, 0.20, 0.24)
+	wing_mat.metallic = 0.72
+	wing_mat.roughness = 0.28
+	var edge_mat := StandardMaterial3D.new()
+	edge_mat.albedo_color = Color(0.96, 0.74, 0.16)
+	edge_mat.metallic = 0.65
+	edge_mat.roughness = 0.22
+	edge_mat.emission_enabled = true
+	edge_mat.emission = Color(0.96, 0.68, 0.12)
+	edge_mat.emission_energy_multiplier = 0.65
+
+	# Curved airfoil arms (left & right swept wings)
+	for side in [-1.0, 1.0]:
+		for seg in range(4):
+			var f := float(seg) / 3.0
+			var arm := MeshInstance3D.new()
+			var bm := BoxMesh.new()
+			bm.size = Vector3(0.16, 0.026 * (1.0 - f * 0.35), 0.105 * (1.0 - f * 0.28))
+			arm.mesh = bm
+			var s_f: float = float(side)
+			var px: float = s_f * (0.07 + f * 0.29)
+			var pz: float = -0.05 + f * f * 0.22
+			arm.position = Vector3(px, 0.0, pz)
+			arm.rotation_degrees = Vector3(0.0, -s_f * (16.0 + f * 24.0), 0.0)
+			arm.material_override = edge_mat if seg == 3 else wing_mat
+			root.add_child(arm)
+
+	# Central elbow cap with gold stripe
+	var cap := MeshInstance3D.new()
+	var cm := BoxMesh.new()
+	cm.size = Vector3(0.14, 0.032, 0.11)
+	cap.mesh = cm
+	cap.position = Vector3(0.0, 0.0, -0.075)
+	cap.material_override = edge_mat
+	root.add_child(cap)
+	return root
+
 func _build_boomerang_visual() -> void:
-	visual_mesh = MeshInstance3D.new()
-	var bm := BoxMesh.new()
-	bm.size = Vector3(0.665, 0.056, 0.154) # -30% boomerang size
-	visual_mesh.mesh = bm
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(0.98, 0.78, 0.14)
-	mat.metallic = 0.45
-	mat.roughness = 0.28
-	mat.emission_enabled = true
-	mat.emission = Color(0.98, 0.72, 0.1)
-	mat.emission_energy_multiplier = 1.4
-	visual_mesh.material_override = mat
+	visual_mesh = build_tactical_boomerang()
 	add_child(visual_mesh)
-	var wing := MeshInstance3D.new()
-	var wbm := BoxMesh.new()
-	wbm.size = Vector3(0.22, 0.08, 0.65)
-	wing.mesh = wbm
-	wing.position = Vector3(0.36, 0.0, 0.28)
-	wing.material_override = mat
-	visual_mesh.add_child(wing)
 
 func _build_molotov_visual() -> void:
 	visual_mesh = MeshInstance3D.new()
@@ -290,30 +466,8 @@ func _build_sticky_visual() -> void:
 	add_child(visual_mesh)
 
 func _build_shuriken_visual() -> void:
-	visual_mesh = MeshInstance3D.new()
-	var s_res: Mesh = load("res://assets/weapons/styloo/shuriken.res")
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(0.85, 0.9, 0.96)
-	mat.metallic = 0.96
-	mat.roughness = 0.12
-	if s_res != null:
-		visual_mesh.mesh = s_res
-		visual_mesh.scale = Vector3.ONE * 9.0 # Normalize 0.038m FBX -> ~0.34m 3D ninja star!
-		visual_mesh.rotation_degrees = Vector3(90, 0, 0) # Spin flat horizontally!
-		visual_mesh.material_override = mat
-		add_child(visual_mesh)
-		return
-	var b1 := BoxMesh.new()
-	b1.size = Vector3(0.46, 0.03, 0.1)
-	visual_mesh.mesh = b1
-	visual_mesh.material_override = mat
+	visual_mesh = build_tactical_shuriken()
 	add_child(visual_mesh)
-	var cross := MeshInstance3D.new()
-	var b2 := BoxMesh.new()
-	b2.size = Vector3(0.1, 0.03, 0.46)
-	cross.mesh = b2
-	cross.material_override = mat
-	visual_mesh.add_child(cross)
 
 func _build_flame_visual() -> void:
 	visual_mesh = MeshInstance3D.new()
@@ -575,10 +729,15 @@ func _physics_process(delta: float) -> void:
 	var next_pos: Vector3 = global_position + velocity * delta
 	# Old time-based spawn_ripple() removed — clean distance-based sonic rings run in ProjectileTrail.gd!
 
-	# Dual Swords Automatic Projectile Deflect & Reflect (Jedi / Ghostrunner style!)
+	# Dual Swords Automatic Projectile Deflect & Reflect (front-only cone — side/rear hits connect!)
 	if kind == "bullet" and not from_player and main_ref.player != null and main_ref.player.weapon == "dualswords":
 		var p_center: Vector3 = main_ref.player.global_position + Vector3(0, 1.25, 0)
-		if global_position.distance_to(p_center) < 4.2:
+		var to_b: Vector3 = global_position - p_center
+		var to_b_flat := Vector3(to_b.x, 0.0, to_b.z)
+		var p_fwd: Vector3 = -main_ref.player.global_transform.basis.z
+		p_fwd.y = 0.0
+		var in_front: bool = (to_b_flat.length_squared() > 0.001 and p_fwd.length_squared() > 0.001 and to_b_flat.normalized().dot(p_fwd.normalized()) > 0.45)
+		if to_b.length() < 2.4 and in_front:
 			from_player = true
 			damage = 62.0
 			# Deflect straight toward the player's crosshair aim point!
@@ -640,6 +799,8 @@ func _physics_process(delta: float) -> void:
 		q.collision_mask = 1 | 4 | 8
 	else:
 		q.collision_mask = 1 | 2
+		if not passed_rids.is_empty():
+			q.exclude = passed_rids
 
 	var hit := space.intersect_ray(q)
 	if not hit.is_empty():
@@ -657,7 +818,7 @@ func _physics_process(delta: float) -> void:
 			return
 		elif kind == "molotov":
 			main_ref.spawn_fire_pool(Vector3(hit_pos.x, maxf(0.05, hit_pos.y), hit_pos.z))
-			main_ref.play_sfx_at("glass_break", hit_pos)
+			main_ref.play_sfx_at("molotov_hit", hit_pos, 2.0, 48.0)
 			main_ref.show_banner("MOLOTOV!", Color(1.0, 0.45, 0.1))
 			_finish()
 			return
@@ -762,6 +923,8 @@ func _physics_process(delta: float) -> void:
 				if "last_hit_kind" in collider:
 					collider.last_hit_kind = "fire"
 				collider.take_damage(damage, false, hit_pos, velocity.normalized())
+				if randf() < 0.35:
+					main_ref.play_sfx_at("fire_sizzle", hit_pos, -4.0, 28.0)
 			elif randf() < 0.28:
 				main_ref.spawn_fire_pool(hit_pos + hit_norm * 0.25)
 			_finish()
@@ -800,6 +963,7 @@ func _physics_process(delta: float) -> void:
 					collider.last_hit_kind = "fire"
 				collider.take_damage(damage * (2.5 if is_hs else 1.0), is_hs, hit_pos, velocity.normalized())
 				main_ref.spawn_fire_pool(hit_pos)
+				main_ref.play_sfx_at("fire_crossbow_hit", hit_pos, -1.0, 36.0)
 				main_ref.show_banner("FIRE ARROW!", Color(1.0, 0.56, 0.12))
 			else:
 				main_ref.spawn_wall_impact(hit_pos, hit_norm)
@@ -815,7 +979,6 @@ func _physics_process(delta: float) -> void:
 				stuck_offset = Vector3.ZERO
 			global_position = hit_pos
 			velocity = Vector3.ZERO
-			main_ref.play_sfx("radio")
 			return
 		elif kind == "rocket":
 			global_position = hit_pos + hit_norm * 0.2
@@ -836,13 +999,21 @@ func _physics_process(delta: float) -> void:
 					return
 			elif collider is RigidBody3D:
 				var rbb := collider as RigidBody3D
-				rbb.freeze = false
-				rbb.apply_impulse(velocity.normalized() * 8.5, (hit_pos - rbb.global_position).limit_length(1.0))
-				main_ref.spawn_blood_spray(hit_pos, false, velocity.normalized())
-				if rbb.has_meta("dismember_owner"):
-					var downer = rbb.get_meta("dismember_owner")
-					if is_instance_valid(downer) and downer.has_method("sever_post_mortem"):
-						downer.sever_post_mortem(hit_pos, velocity.normalized(), damage)
+				var r_rid: RID = rbb.get_rid()
+				if not passed_rids.has(r_rid):
+					passed_rids.append(r_rid)
+					rbb.freeze = false
+					rbb.sleeping = false
+					rbb.gravity_scale = maxf(rbb.gravity_scale, 2.0)
+					rbb.apply_impulse(velocity.normalized() * 8.5, (hit_pos - rbb.global_position).limit_length(1.0))
+					main_ref.spawn_blood_spray(hit_pos, false, velocity.normalized())
+					if rbb.has_meta("dismember_owner"):
+						var downer = rbb.get_meta("dismember_owner")
+						if is_instance_valid(downer) and downer.has_method("sever_post_mortem"):
+							downer.sever_post_mortem(hit_pos, velocity.normalized(), damage)
+				# 100% bullet pass-through: continue past dead body parts to hit live enemies behind!
+				global_position = hit_pos + velocity.normalized() * 0.14
+				return
 			else:
 				# Hit Schwarz lobby marble column, light tube, or wall!
 				if collider != null and collider.has_method("take_wall_damage"):

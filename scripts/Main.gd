@@ -65,8 +65,17 @@ var combo_timer: float = 0.0
 var wave_cooldown: float = 0.0
 var bt_blend: float = 0.0 # Smooth 0.0..1.0 Bullet Time transition
 var kill_cam_timer: float = 0.0
+var final_kill_cam: Camera3D = null
+var final_kill_target: Node3D = null
+var final_kill_pos: Vector3 = Vector3.ZERO
+var final_kill_elapsed: float = 0.0
+var _replay_buf: Array[Dictionary] = [] # Lightweight 20Hz ring buffer (last 5.0s = 100 samples)
+var _replay_sample_t: float = 0.0
+var _final_replay_frames: Array[Dictionary] = [] # [{"ep": Vector3, "pp": Vector3}, ...]
+var _final_kill_enemy_id: int = 0
 var random_map_mode: bool = false
-var flow_phase: int = 0 # 0=combat, 1=2.0s CLEAR breather, 2=0.3s fade-out -> next map, 3=0.8s orientation before spawn
+var flow_phase: int = 0 # 0=combat, 1=FINAL KILL Cam, 2=fade-out, 3=black load, 4=fade-in -> Choose Weapon
+var choose_weapon_active: bool = false
 var flow_timer: float = 0.0
 var hit_stop_timer: float = 0.0
 var bullet_cam_active: bool = false
@@ -78,9 +87,11 @@ var bullet_cam_target: Vector3 = Vector3.ZERO
 var bullet_cam_dir: Vector3 = Vector3.ZERO
 var bullet_cam_enemy: Enemy = null
 var bullet_cam_node: Camera3D = null
-var bullet_cam_slug: MeshInstance3D = null
+var bullet_cam_slug: Node3D = null
+var bullet_cam_is_arrow: bool = false
 var gravity_scale: float = 1.0
 var base_time_scale: float = 0.6
+var reload_speed_mult: float = 2.0
 var destruction_mult: float = 1.0
 var mouse_sensitivity: float = 0.5
 var world_env: Environment = null
@@ -244,8 +255,8 @@ func _setup_environment() -> void:
 	env.ssil_enabled = false # Disable noisy SSIL grain on floors & walls
 	env.sdfgi_enabled = false # Avoid speckled SDFGI noise; rely on crisp SpotLights + SSR
 	env.fog_enabled = false
-	env.volumetric_fog_enabled = true
-	env.volumetric_fog_density = 0.0045 # Subtle crisp noir haze (no milky washout!)
+	env.volumetric_fog_enabled = false
+	env.volumetric_fog_density = 0.0 # Subtle crisp noir haze (no milky washout!)
 	env.volumetric_fog_albedo = Color(0.72, 0.86, 0.94)
 	env.adjustment_enabled = true
 	env.adjustment_contrast = 1.08
@@ -674,7 +685,7 @@ func _get_north_balcony_info(lvl: String) -> Dictionary:
 	if lvl == "warehouse":
 		return {"w": 24.0, "z": -46.0, "y": 5.0, "d": 4.0}
 	if lvl == "castle":
-		return {"w": 32.0, "z": -45.5, "y": 5.0, "d": 4.0}
+		return {"w": 28.0, "z": -38.5, "y": 5.0, "d": 4.0} # Completely clear in front of Palas facade (z=-43.85)!
 	return {"w": 34.0, "z": -60.0, "y": 5.0, "d": 4.0}
 
 func _build_spiral_ramp_arc(holder: Node3D, center: Vector3, radius: float, width: float, start_deg: float, end_deg: float, top_y: float, mat: Material, steps: int = 16) -> void:
@@ -721,15 +732,16 @@ func _build_spiral_ramp_arc(holder: Node3D, center: Vector3, radius: float, widt
 		holder.add_child(sb)
 
 func _get_side_balcony_specs(lvl: String) -> Dictionary:
+	# REAL world-space coordinates (accounts for level_root.scale.x = MAP_SCALE_X = 0.5 on non-disco maps!)
 	var specs := {
-		"warehouse": {"bx": 31.5, "y": 6.0,  "zs": 42.0, "zn": -42.0, "r": 5.2, "w": 3.2},
-		"lobby":     {"bx": 36.4, "y": 6.65, "zs": 44.0, "zn": -44.0, "r": 5.4, "w": 3.2},
-		"cave":      {"bx": 28.0, "y": 7.5,  "zs": 42.0, "zn": -42.0, "r": 6.2, "w": 3.6},
-		"forest":    {"bx": 24.0, "y": 7.15, "zs": 22.0, "zn": -34.0, "r": 5.8, "w": 3.4},
-		"cellar":    {"bx": 28.0, "y": 6.75, "zs": 44.0, "zn": -44.0, "r": 5.8, "w": 3.6},
-		"subway":    {"bx": 28.0, "y": 6.5,  "zs": 48.0, "zn": -48.0, "r": 5.8, "w": 3.6},
-		"city":      {"bx": 22.0, "y": 8.0,  "zs": 44.0, "zn": -44.0, "r": 6.0, "w": 3.6},
-		"disco":     {"bx": 16.5, "y": 5.6,  "zs": 30.0, "zn": -38.0, "r": 4.4, "w": 3.0},
+		"warehouse": {"bx": 15.75, "y": 6.0,  "zs": 42.0, "zn": -42.0, "r": 4.2, "w": 2.8},
+		"lobby":     {"bx": 17.9,  "y": 6.65, "zs": 44.0, "zn": -44.0, "r": 4.2, "w": 2.2},
+		"cave":      {"bx": 14.0,  "y": 7.5,  "zs": 42.0, "zn": -42.0, "r": 4.8, "w": 3.0},
+		"forest":    {"bx": 12.0,  "y": 7.15, "zs": 22.0, "zn": -34.0, "r": 4.4, "w": 2.8},
+		"cellar":    {"bx": 14.0,  "y": 6.75, "zs": 44.0, "zn": -44.0, "r": 4.8, "w": 3.0},
+		"subway":    {"bx": 14.0,  "y": 6.5,  "zs": 48.0, "zn": -48.0, "r": 4.8, "w": 3.0},
+		"city":      {"bx": 11.0,  "y": 8.0,  "zs": 44.0, "zn": -44.0, "r": 4.6, "w": 2.8},
+		"disco":     {"bx": 16.5,  "y": 5.6,  "zs": 30.0, "zn": -38.0, "r": 4.4, "w": 3.0},
 	}
 	return specs[lvl] if specs.has(lvl) else {}
 
@@ -762,13 +774,13 @@ func _add_corner_spiral_ramps(lvl: String) -> void:
 		rmat.emission_energy_multiplier = 0.28
 
 	# SW (south-west): ground toward center, curves smoothly outward to left balcony (-bx, zs)
-	_build_spiral_ramp_arc(holder, Vector3(-bx + r, 0.0, zs), r, w, 0.0, 180.0, top_y, rmat, 16)
+	_build_spiral_ramp_arc(holder, Vector3(-bx + r, 0.0, zs), r, w, 0.0, 180.0, top_y, rmat, 28)
 	# SO (south-east): ground toward center, curves smoothly outward to right balcony (+bx, zs)
-	_build_spiral_ramp_arc(holder, Vector3(bx - r, 0.0, zs), r, w, 180.0, 0.0, top_y, rmat, 16)
+	_build_spiral_ramp_arc(holder, Vector3(bx - r, 0.0, zs), r, w, 180.0, 0.0, top_y, rmat, 28)
 	# NW (north-west): ground toward center, curves smoothly outward to left balcony (-bx, zn)
-	_build_spiral_ramp_arc(holder, Vector3(-bx + r, 0.0, zn), r, w, 0.0, -180.0, top_y, rmat, 16)
+	_build_spiral_ramp_arc(holder, Vector3(-bx + r, 0.0, zn), r, w, 0.0, -180.0, top_y, rmat, 28)
 	# NO (north-east): ground toward center, curves smoothly outward to right balcony (+bx, zn)
-	_build_spiral_ramp_arc(holder, Vector3(bx - r, 0.0, zn), r, w, -180.0, 0.0, top_y, rmat, 16)
+	_build_spiral_ramp_arc(holder, Vector3(bx - r, 0.0, zn), r, w, -180.0, 0.0, top_y, rmat, 28)
 
 func _spawn_physics_props(lvl: String) -> void:
 	# HL2-style grab-able RigidBody3D crates (mass=3.5) & heavy barrels (mass=15.0) with body_entered damage!
@@ -996,8 +1008,8 @@ func apply_weather(mode: String = "") -> void:
 	if world_env == null:
 		return
 	world_env.background_mode = Environment.BG_COLOR
-	world_env.volumetric_fog_enabled = true
-	world_env.volumetric_fog_density = 0.0045
+	world_env.volumetric_fog_enabled = false
+	world_env.volumetric_fog_density = 0.0
 
 	match chosen:
 		"sun":
@@ -1013,7 +1025,7 @@ func apply_weather(mode: String = "") -> void:
 			world_env.background_color = Color(0.22, 0.28, 0.34)
 			world_env.ambient_light_color = Color(0.56, 0.66, 0.76)
 			world_env.ambient_light_energy = 0.38
-			world_env.fog_enabled = true
+			world_env.fog_enabled = false
 			world_env.fog_light_color = Color(0.30, 0.36, 0.42)
 			world_env.fog_density = 0.011
 			world_env.fog_aerial_perspective = 0.35
@@ -1025,7 +1037,7 @@ func apply_weather(mode: String = "") -> void:
 			world_env.background_color = Color(0.62, 0.68, 0.72)
 			world_env.ambient_light_color = Color(0.78, 0.83, 0.86)
 			world_env.ambient_light_energy = 0.50
-			world_env.fog_enabled = true
+			world_env.fog_enabled = false
 			world_env.fog_light_color = Color(0.68, 0.74, 0.78)
 			world_env.fog_density = 0.018
 			world_env.fog_aerial_perspective = 0.45
@@ -1037,7 +1049,7 @@ func apply_weather(mode: String = "") -> void:
 			world_env.background_color = Color(0.03, 0.05, 0.11)
 			world_env.ambient_light_color = Color(0.22, 0.30, 0.48)
 			world_env.ambient_light_energy = 0.22
-			world_env.fog_enabled = true
+			world_env.fog_enabled = false
 			world_env.fog_light_color = Color(0.05, 0.08, 0.16)
 			world_env.fog_density = 0.008
 			world_env.fog_aerial_perspective = 0.25
@@ -1049,7 +1061,7 @@ func apply_weather(mode: String = "") -> void:
 			world_env.background_color = Color(0.84, 0.48, 0.32)
 			world_env.ambient_light_color = Color(0.98, 0.68, 0.48)
 			world_env.ambient_light_energy = 0.48
-			world_env.fog_enabled = true
+			world_env.fog_enabled = false
 			world_env.fog_light_color = Color(0.94, 0.60, 0.38)
 			world_env.fog_density = 0.009
 			world_env.fog_aerial_perspective = 0.40
@@ -1057,6 +1069,9 @@ func apply_weather(mode: String = "") -> void:
 				sun_light.light_color = Color(1.0, 0.68, 0.38)
 				sun_light.light_energy = 1.55
 				sun_light.rotation_degrees = Vector3(-14.0, 52.0, 0.0)
+	if current_level == "castle" and world_env != null:
+		world_env.fog_density *= 0.20
+		world_env.volumetric_fog_density *= 0.20
 
 func switch_level(lvl: String) -> void:
 	if lvl == "random":
@@ -1077,7 +1092,7 @@ func _scale_hook_anchors() -> void:
 	for i in hook_anchors.size():
 		hook_anchors[i] = Vector3(hook_anchors[i].x * MAP_SCALE_X, hook_anchors[i].y, hook_anchors[i].z * MAP_SCALE_Z)
 
-func _add_castle_mesh(mesh: Mesh, pos: Vector3, rot_deg: Vector3, mat: Material) -> MeshInstance3D:
+func _add_castle_mesh(mesh: Mesh, pos: Vector3, rot_deg: Vector3, mat: Material, with_col: bool = false) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
 	mi.mesh = mesh
 	mi.position = pos
@@ -1085,6 +1100,24 @@ func _add_castle_mesh(mesh: Mesh, pos: Vector3, rot_deg: Vector3, mat: Material)
 	mi.material_override = mat
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	level_root.add_child(mi)
+	if with_col and mesh != null:
+		var sb := StaticBody3D.new()
+		sb.collision_layer = 1
+		sb.position = pos
+		sb.rotation_degrees = rot_deg
+		var cs := CollisionShape3D.new()
+		if mesh is CylinderMesh:
+			var cm := mesh as CylinderMesh
+			var cyl := CylinderShape3D.new()
+			cyl.radius = maxf(cm.top_radius, cm.bottom_radius)
+			cyl.height = cm.height
+			cs.shape = cyl
+		else:
+			var bs := BoxShape3D.new()
+			bs.size = mesh.get_aabb().size
+			cs.shape = bs
+		sb.add_child(cs)
+		level_root.add_child(sb)
 	return mi
 
 func _build_castle_turret(x: float, z: float, base_y: float, tower_h: float, radius: float, spire_h: float, wall_mat: Material, roof_mat: Material, gold_mat: Material, win_mat: Material) -> void:
@@ -1094,7 +1127,7 @@ func _build_castle_turret(x: float, z: float, base_y: float, tower_h: float, rad
 	shaft.bottom_radius = radius * 1.06
 	shaft.height = tower_h
 	shaft.radial_segments = 16
-	_add_castle_mesh(shaft, Vector3(x, base_y + tower_h * 0.5, z), Vector3.ZERO, wall_mat)
+	_add_castle_mesh(shaft, Vector3(x, base_y + tower_h * 0.5, z), Vector3.ZERO, wall_mat, true)
 
 	# Flared stone watch-gallery corbel ring near top
 	var corbel := CylinderMesh.new()
@@ -1132,8 +1165,8 @@ func _build_castle_level() -> void:
 		world_env.ambient_light_color = Color(0.84, 0.92, 1.0)
 		world_env.ambient_light_energy = 0.62
 		world_env.fog_enabled = false
-		world_env.volumetric_fog_enabled = true
-		world_env.volumetric_fog_density = 0.0045
+		world_env.volumetric_fog_enabled = false
+		world_env.volumetric_fog_density = 0.0 # -80% fog for crisp Alpine Castle visibility!
 		world_env.tonemap_mode = Environment.TONE_MAPPER_ACES
 		world_env.tonemap_exposure = 1.02
 	if sun_light != null:
@@ -1196,8 +1229,8 @@ func _build_castle_level() -> void:
 	_add_static_box(Vector3(-c_w * 0.5 + 3.6, 10.5, 0), Vector3(4.4, 0.9, c_l - 8.0), limestone_mat)
 	_add_static_box(Vector3(c_w * 0.5 - 3.6, 10.5, 0), Vector3(4.4, 0.9, c_l - 8.0), limestone_mat)
 	for bz in range(-58, 59, 6):
-		_add_static_box(Vector3(-c_w * 0.5 + 0.6, wall_h + 1.1, float(bz)), Vector3(1.6, 2.2, 2.8), limestone_mat, false)
-		_add_static_box(Vector3(c_w * 0.5 - 0.6, wall_h + 1.1, float(bz)), Vector3(1.6, 2.2, 2.8), limestone_mat, false)
+		_add_static_box(Vector3(-c_w * 0.5 + 0.6, wall_h + 1.1, float(bz)), Vector3(1.6, 2.2, 2.8), limestone_mat, true)
+		_add_static_box(Vector3(c_w * 0.5 - 0.6, wall_h + 1.1, float(bz)), Vector3(1.6, 2.2, 2.8), limestone_mat, true)
 
 	# NORTH GRAND PALAS (Iconic Schloss Neuschwanstein Main Keep!)
 	_add_static_box(Vector3(0, 14.0, -52.0), Vector3(54.0, 28.0, 16.0), limestone_mat)
@@ -1237,7 +1270,7 @@ func _build_castle_level() -> void:
 	_add_static_box(Vector3(0.0, 12.5, 58.0), Vector3(12.0, 5.0, 10.0), brick_gate_mat)
 	var gate_roof := PrismMesh.new()
 	gate_roof.size = Vector3(48.0, 6.5, 11.5)
-	_add_castle_mesh(gate_roof, Vector3(0, 18.2, 58.0), Vector3.ZERO, slate_roof_mat)
+	_add_castle_mesh(gate_roof, Vector3(0, 18.2, 58.0), Vector3.ZERO, slate_roof_mat, true)
 
 	# Interactive South Gatehouse Portcullis (raises smoothly on approach)
 	var gate_door := InteractiveDoor.new()
@@ -1259,7 +1292,7 @@ func _build_castle_level() -> void:
 	basin_outer.bottom_radius = 6.5
 	basin_outer.height = 1.2
 	basin_outer.radial_segments = 24
-	_add_castle_mesh(basin_outer, Vector3(0, 0.6, 2.0), Vector3.ZERO, limestone_mat)
+	_add_castle_mesh(basin_outer, Vector3(0, 0.6, 2.0), Vector3.ZERO, limestone_mat, true)
 	var basin_water := CylinderMesh.new()
 	basin_water.top_radius = 5.4
 	basin_water.bottom_radius = 5.4
@@ -1270,7 +1303,7 @@ func _build_castle_level() -> void:
 	f_spire.top_radius = 0.35
 	f_spire.bottom_radius = 1.1
 	f_spire.height = 4.2
-	_add_castle_mesh(f_spire, Vector3(0, 2.1, 2.0), Vector3.ZERO, limestone_mat)
+	_add_castle_mesh(f_spire, Vector3(0, 2.1, 2.0), Vector3.ZERO, limestone_mat, true)
 	var f_orb := SphereMesh.new()
 	f_orb.radius = 0.55
 	_add_castle_mesh(f_orb, Vector3(0, 4.4, 2.0), Vector3.ZERO, gold_mat)
@@ -1394,8 +1427,8 @@ func _build_schwarz_lobby() -> void:
 		world_env.ambient_light_color = Color(0.18, 0.25, 0.21)
 		world_env.ambient_light_energy = 0.32
 		world_env.fog_enabled = false
-		world_env.volumetric_fog_enabled = true
-		world_env.volumetric_fog_density = 0.0045
+		world_env.volumetric_fog_enabled = false
+		world_env.volumetric_fog_density = 0.0
 		world_env.tonemap_mode = Environment.TONE_MAPPER_ACES
 		world_env.tonemap_exposure = 1.15
 	if sun_light != null:
@@ -1627,6 +1660,13 @@ func start_game() -> void:
 	wave_cooldown = 0.0
 	bt_blend = 0.0
 	kill_cam_timer = 0.0
+	choose_weapon_active = false
+	if is_instance_valid(final_kill_cam):
+		final_kill_cam.queue_free()
+	final_kill_cam = null
+	final_kill_target = null
+	_replay_buf.clear()
+	_final_replay_frames.clear()
 	flow_phase = 0
 	flow_timer = 0.0
 	if hud != null:
@@ -1717,6 +1757,7 @@ func _load_settings() -> void:
 	mouse_sensitivity = float(cfg.get_value("controls", "mouse_sensitivity", mouse_sensitivity))
 	gravity_scale = float(cfg.get_value("gameplay", "gravity_scale", gravity_scale))
 	base_time_scale = float(cfg.get_value("gameplay", "base_time_scale", base_time_scale))
+	reload_speed_mult = clampf(float(cfg.get_value("gameplay", "reload_speed_mult", reload_speed_mult)), 0.5, 2.0)
 	if base_time_scale <= 0.0:
 		base_time_scale = 0.6 # Always start unfrozen; 0.0 is allowed live for screenshots!
 	destruction_mult = float(cfg.get_value("gameplay", "destruction_mult", destruction_mult))
@@ -1729,6 +1770,7 @@ func save_settings() -> void:
 	cfg.set_value("controls", "mouse_sensitivity", mouse_sensitivity)
 	cfg.set_value("gameplay", "gravity_scale", gravity_scale)
 	cfg.set_value("gameplay", "base_time_scale", base_time_scale)
+	cfg.set_value("gameplay", "reload_speed_mult", reload_speed_mult)
 	cfg.set_value("gameplay", "destruction_mult", destruction_mult)
 	cfg.set_value("display", "fullscreen", DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN)
 	cfg.save("user://settings.cfg")
@@ -1895,6 +1937,50 @@ func spawn_arena_tracer(from_pos: Vector3, to_pos: Vector3, team: int) -> void:
 	tw.tween_callback(mi.queue_free)
 
 func _unhandled_input(event: InputEvent) -> void:
+	# Choose Your Weapon overlay after wave transition: Scroll/Arrows cycle, any other key/click starts!
+	if choose_weapon_active:
+		if event is InputEventMouseButton and event.pressed:
+			get_viewport().set_input_as_handled()
+			if event.button_index == MOUSE_BUTTON_WHEEL_UP and player != null:
+				player._cycle_weapon(-1)
+				return
+			if event.button_index == MOUSE_BUTTON_WHEEL_DOWN and player != null:
+				player._cycle_weapon(1)
+				return
+			choose_weapon_active = false
+			Engine.time_scale = base_time_scale
+			show_banner("WAVE %d — GO!" % wave, Color(0.28, 1.0, 0.72))
+			return
+		if event is InputEventKey and event.pressed and not event.echo:
+			get_viewport().set_input_as_handled()
+			if event.keycode in [KEY_LEFT, KEY_A] and player != null:
+				player._cycle_weapon(-1)
+				return
+			if event.keycode in [KEY_RIGHT, KEY_D] and player != null:
+				player._cycle_weapon(1)
+				return
+			choose_weapon_active = false
+			Engine.time_scale = base_time_scale
+			show_banner("WAVE %d — GO!" % wave, Color(0.28, 1.0, 0.72))
+			return
+		if event is InputEventJoypadButton and event.pressed:
+			choose_weapon_active = false
+			Engine.time_scale = base_time_scale
+			show_banner("WAVE %d — GO!" % wave, Color(0.28, 1.0, 0.72))
+			return
+		return
+	# Allow skipping the 5.0s Final-Kill Replay Cam with any key, mouse click, or button!
+	if kill_cam_timer > 0.0 and is_instance_valid(final_kill_cam) and event.is_pressed() and ((event is InputEventKey and not event.echo) or event is InputEventMouseButton or event is InputEventJoypadButton):
+		kill_cam_timer = 0.0
+		choose_weapon_active = false
+		final_kill_cam.queue_free()
+		final_kill_cam = null
+		final_kill_target = null
+		if player != null and player.camera != null and not bullet_cam_active:
+			player.camera.current = true
+		if flow_phase == 1:
+			flow_timer = minf(flow_timer, 0.1)
+		return
 	if event is InputEventJoypadButton and event.pressed:
 		if event.button_index == JOY_BUTTON_START:
 			if is_running and not is_game_over:
@@ -1924,7 +2010,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			arena_ui.call("toggle_open")
 			return
 		if event.keycode == KEY_ESCAPE:
-			if is_running and not is_game_over:
+			if is_running and not is_game_over and flow_phase == 0:
 				set_paused(not is_paused)
 		elif event.keycode == KEY_F3:
 			if hud != null:
@@ -1937,7 +2023,16 @@ func _unhandled_input(event: InputEvent) -> void:
 				DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
 			save_settings()
 
-const MAX_ENEMIES: int = 60
+const MAX_ENEMIES: int = 40 # Sweet-spot cap (overflow auto-upgrades enemies to LVL 2!)
+
+func is_high_enemy_load() -> bool:
+	var alive := 0
+	for en in enemies:
+		if is_instance_valid(en) and not en.dying:
+			alive += 1
+			if alive >= 20:
+				return true
+	return false
 
 func spawn_wave(w: int) -> void:
 	if current_level == "ai_arena":
@@ -2030,8 +2125,11 @@ func spawn_wave(w: int) -> void:
 		var e := Enemy.new()
 		add_child(e)
 		e.setup(etype, w, self, player)
-		if i < lvl2_count:
-			e.promote_to_level2()
+		var base_lvl_bonus: int = overflow / maxi(1, count)
+		var rem_lvl_bonus: int = overflow % maxi(1, count)
+		var bonus_lvls: int = base_lvl_bonus + (1 if i < rem_lvl_bonus else 0)
+		for _lv in range(bonus_lvls):
+			e.promote_to_level2() # Every overflow enemy beyond MAX_ENEMIES (40) adds +1 level!
 		var sb_spec: Dictionary = _get_side_balcony_specs(current_level)
 		var on_balcony := (not sb_spec.is_empty() and w >= 2 and i % 4 == 2)
 		var lane_x := (-10.0 if i % 2 == 0 else 10.0)
@@ -2437,7 +2535,7 @@ func fire_gravity_gun(origin: Vector3, dir: Vector3) -> void:
 	play_sfx("wall_kick") # Kinetic thump instead of explosion SFX
 	show_banner("GRAVITY BLAST ×%d!" % maxi(1, launched), Color(0.98, 0.65, 0.18))
 
-func start_sniper_bullet_cam(start_pos: Vector3, head_pos: Vector3, dir: Vector3, enemy: Enemy) -> void:
+func start_sniper_bullet_cam(start_pos: Vector3, head_pos: Vector3, dir: Vector3, enemy: Enemy, is_knife: bool = false, is_arrow: bool = false) -> void:
 	if bullet_cam_active:
 		return
 	bullet_cam_active = true
@@ -2448,34 +2546,59 @@ func start_sniper_bullet_cam(start_pos: Vector3, head_pos: Vector3, dir: Vector3
 	bullet_cam_target = head_pos
 	bullet_cam_dir = dir.normalized()
 	bullet_cam_enemy = enemy
+	bullet_cam_is_arrow = is_arrow
 
-	# Create bullet-POV camera + gleaming brass sniper slug
+	# Create bullet-POV camera + brass slug / 3D throwing knife / 3D arrow
 	bullet_cam_node = Camera3D.new()
 	bullet_cam_node.fov = 58.0
 	add_child(bullet_cam_node)
 	bullet_cam_node.current = true
 
-	bullet_cam_slug = MeshInstance3D.new()
-	var cyl := CylinderMesh.new()
-	cyl.top_radius = 0.012
-	cyl.bottom_radius = 0.022
-	cyl.height = 0.22
-	bullet_cam_slug.mesh = cyl
-	var smat := StandardMaterial3D.new()
-	smat.albedo_color = Color(0.98, 0.82, 0.28)
-	smat.metallic = 0.95
-	smat.roughness = 0.14
-	smat.emission_enabled = true
-	smat.emission = Color(1.0, 0.85, 0.35)
-	smat.emission_energy_multiplier = 2.6
-	bullet_cam_slug.material_override = smat
-	bullet_cam_slug.position = start_pos
-	add_child(bullet_cam_slug)
-	_safe_look_at(bullet_cam_slug, start_pos + bullet_cam_dir)
-	bullet_cam_slug.rotate_object_local(Vector3.RIGHT, PI * 0.5)
-
-	play_sfx("shoot")
-	show_banner("HEADSHOT BULLET-CAM!", Color(0.98, 0.84, 0.16))
+	if is_arrow:
+		bullet_cam_slug = Projectile.build_tactical_arrow()
+		bullet_cam_slug.scale = Vector3.ONE * 1.25
+		bullet_cam_slug.position = start_pos
+		add_child(bullet_cam_slug)
+		_safe_look_at(bullet_cam_slug, start_pos + bullet_cam_dir)
+		play_sfx("claw")
+		var dist_a := start_pos.distance_to(head_pos)
+		if dist_a > 5.0:
+			show_banner("ARROW HEADSHOT DISTANCE %.1f m" % dist_a, Color(0.98, 0.72, 0.22))
+		else:
+			show_banner("ARROW HEADSHOT CAM!", Color(0.98, 0.72, 0.22))
+	elif is_knife:
+		bullet_cam_slug = Projectile.build_tactical_knife()
+		bullet_cam_slug.scale = Vector3.ONE * 1.45
+		bullet_cam_slug.position = start_pos
+		add_child(bullet_cam_slug)
+		_safe_look_at(bullet_cam_slug, start_pos + bullet_cam_dir)
+		play_sfx("claw")
+		var dist_m := start_pos.distance_to(head_pos)
+		if dist_m > 5.0:
+			show_banner("KNIFE HEADSHOT DISTANCE %.1f m" % dist_m, Color(0.32, 0.96, 1.0))
+		else:
+			show_banner("KNIFE HEADSHOT CAM!", Color(0.32, 0.96, 1.0))
+	else:
+		bullet_cam_slug = MeshInstance3D.new()
+		var cyl := CylinderMesh.new()
+		cyl.top_radius = 0.012
+		cyl.bottom_radius = 0.022
+		cyl.height = 0.22
+		bullet_cam_slug.mesh = cyl
+		var smat := StandardMaterial3D.new()
+		smat.albedo_color = Color(0.98, 0.82, 0.28)
+		smat.metallic = 0.95
+		smat.roughness = 0.14
+		smat.emission_enabled = true
+		smat.emission = Color(1.0, 0.85, 0.35)
+		smat.emission_energy_multiplier = 2.6
+		bullet_cam_slug.material_override = smat
+		bullet_cam_slug.position = start_pos
+		add_child(bullet_cam_slug)
+		_safe_look_at(bullet_cam_slug, start_pos + bullet_cam_dir)
+		bullet_cam_slug.rotate_object_local(Vector3.RIGHT, PI * 0.5)
+		play_sfx("shoot")
+		show_banner("HEADSHOT BULLET-CAM!", Color(0.98, 0.84, 0.16))
 
 func _end_sniper_bullet_cam() -> void:
 	bullet_cam_active = false
@@ -2623,7 +2746,7 @@ func trigger_explosion(pos: Vector3, radius: float, max_dmg: float, label: Strin
 	light_node.light_energy = 28.0
 	light_node.omni_range = radius * 3.0
 	add_child(light_node)
-	active_fx.append({"node": light_node, "light": light_node, "life": 0.62, "max_life": 0.62, "type": "light"})
+	active_fx.append({"node": light_node, "light": light_node, "life": 0.31, "max_life": 0.31, "type": "light"})
 
 	# 3b. Instant white-hot ignition core sphere
 	var flash_sph := MeshInstance3D.new()
@@ -2635,11 +2758,11 @@ func trigger_explosion(pos: Vector3, radius: float, max_dmg: float, label: Strin
 	fcore_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	fcore_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	fcore_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	fcore_mat.albedo_color = Color(1.0, 0.96, 0.78, 0.95)
+	fcore_mat.albedo_color = Color(1.0, 0.96, 0.78, 0.48) # 2x more transparent!
 	flash_sph.material_override = fcore_mat
 	flash_sph.position = pos + Vector3(0, 0.75, 0)
 	add_child(flash_sph)
-	active_fx.append({"node": flash_sph, "mat": fcore_mat, "life": 0.16, "max_life": 0.16, "max_scale": 2.4, "type": "ripple"})
+	active_fx.append({"node": flash_sph, "mat": fcore_mat, "life": 0.08, "max_life": 0.08, "max_scale": 1.68, "type": "ripple"})
 
 	# 4. Multi-stage rising fireball plume (white-hot -> yellow -> orange -> soot) with growth curve & turbulence
 	var fire_p := GPUParticles3D.new()
@@ -2647,10 +2770,10 @@ func trigger_explosion(pos: Vector3, radius: float, max_dmg: float, label: Strin
 	fire_p.one_shot = true
 	fire_p.explosiveness = 0.94
 	fire_p.amount = 64
-	fire_p.lifetime = 0.95
+	fire_p.lifetime = 0.48
 	var fproc := ParticleProcessMaterial.new()
 	fproc.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
-	fproc.emission_sphere_radius = 1.05
+	fproc.emission_sphere_radius = 0.74
 	fproc.direction = Vector3(0, 1, 0)
 	fproc.spread = 72.0
 	fproc.initial_velocity_min = 4.2
@@ -2660,8 +2783,8 @@ func trigger_explosion(pos: Vector3, radius: float, max_dmg: float, label: Strin
 	fproc.damping_max = 4.8
 	fproc.turbulence_enabled = true
 	fproc.turbulence_noise_strength = 2.2
-	fproc.scale_min = 1.6
-	fproc.scale_max = 3.8
+	fproc.scale_min = 1.12
+	fproc.scale_max = 2.66
 	var fcurve := Curve.new()
 	fcurve.add_point(Vector2(0.0, 0.4))
 	fcurve.add_point(Vector2(0.25, 1.0))
@@ -2672,10 +2795,10 @@ func trigger_explosion(pos: Vector3, radius: float, max_dmg: float, label: Strin
 	var fgrad := Gradient.new()
 	fgrad.offsets = PackedFloat32Array([0.0, 0.14, 0.38, 0.72, 1.0])
 	fgrad.colors = PackedColorArray([
-		Color(1.0, 0.99, 0.9, 1.0),
-		Color(1.0, 0.76, 0.18, 0.96),
-		Color(0.98, 0.32, 0.04, 0.88),
-		Color(0.32, 0.06, 0.03, 0.48),
+		Color(1.0, 0.99, 0.9, 0.50),
+		Color(1.0, 0.76, 0.18, 0.48),
+		Color(0.98, 0.32, 0.04, 0.44),
+		Color(0.32, 0.06, 0.03, 0.24),
 		Color(0.06, 0.05, 0.05, 0.0)
 	])
 	var fgrad_tex := GradientTexture1D.new()
@@ -2683,7 +2806,7 @@ func trigger_explosion(pos: Vector3, radius: float, max_dmg: float, label: Strin
 	fproc.color_ramp = fgrad_tex
 	fire_p.process_material = fproc
 	var fquad := QuadMesh.new()
-	fquad.size = Vector2(2.4, 2.4)
+	fquad.size = Vector2(1.68, 1.68)
 	var fmat := StandardMaterial3D.new()
 	fmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	fmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -2695,7 +2818,7 @@ func trigger_explosion(pos: Vector3, radius: float, max_dmg: float, label: Strin
 	fire_p.draw_pass_1 = fquad
 	add_child(fire_p)
 	fire_p.emitting = true
-	active_fx.append({"node": fire_p, "life": 1.8, "max_life": 1.8, "type": "particle"})
+	active_fx.append({"node": fire_p, "life": 0.90, "max_life": 0.90, "type": "particle"})
 
 	# 4b. Ground-hugging radial dust skirt blast wave
 	var skirt_p := GPUParticles3D.new()
@@ -2703,7 +2826,7 @@ func trigger_explosion(pos: Vector3, radius: float, max_dmg: float, label: Strin
 	skirt_p.one_shot = true
 	skirt_p.explosiveness = 0.95
 	skirt_p.amount = 36
-	skirt_p.lifetime = 1.4
+	skirt_p.lifetime = 0.35 # Smoke fades 2x faster!
 	var skproc := ParticleProcessMaterial.new()
 	skproc.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_RING
 	skproc.emission_ring_radius = 1.2
@@ -2718,7 +2841,7 @@ func trigger_explosion(pos: Vector3, radius: float, max_dmg: float, label: Strin
 	skproc.scale_min = 2.0
 	skproc.scale_max = 3.8
 	var skgrad := Gradient.new()
-	skgrad.colors = PackedColorArray([Color(0.68, 0.64, 0.58, 0.62), Color(0.28, 0.27, 0.25, 0.0)])
+	skgrad.colors = PackedColorArray([Color(0.68, 0.64, 0.58, 0.31), Color(0.28, 0.27, 0.25, 0.0)])
 	var skgrad_tex := GradientTexture1D.new()
 	skgrad_tex.gradient = skgrad
 	skproc.color_ramp = skgrad_tex
@@ -2734,7 +2857,7 @@ func trigger_explosion(pos: Vector3, radius: float, max_dmg: float, label: Strin
 	skirt_p.draw_pass_1 = skquad
 	add_child(skirt_p)
 	skirt_p.emitting = true
-	active_fx.append({"node": skirt_p, "life": 2.0, "max_life": 2.0, "type": "particle"})
+	active_fx.append({"node": skirt_p, "life": 1.0, "max_life": 1.0, "type": "particle"})
 
 	# 5. Lingering dark billowing smoke column with turbulence
 	var smoke_p := GPUParticles3D.new()
@@ -2867,6 +2990,8 @@ func trigger_explosion(pos: Vector3, radius: float, max_dmg: float, label: Strin
 				dl.take_wall_damage(100.0, dl.global_position, Vector3.DOWN)
 
 func spawn_shell_casing(pos: Vector3, side_dir: Vector3) -> void:
+	if is_high_enemy_load():
+		return
 	# Real Jolt RigidBody3D brass shell casing (bounces on marble & reacts to Gravity Gun / blasts!)
 	var rb := RigidBody3D.new()
 	rb.collision_layer = 0
@@ -2913,12 +3038,12 @@ func spawn_smoke_puff(pos: Vector3, scale_val: float = 0.65, col: Color = Color(
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-	mat.albedo_color = col
+	mat.albedo_color = Color(col.r, col.g, col.b, col.a * 0.5) # 2x more transparent smoke
 	mat.albedo_texture = soft_puff_tex
 	mi.material_override = mat
 	mi.position = pos
 	add_child(mi)
-	active_fx.append({"node": mi, "mat": mat, "life": 0.45, "max_life": 0.45, "max_scale": 2.2, "type": "ripple"})
+	active_fx.append({"node": mi, "mat": mat, "life": 0.225, "max_life": 0.225, "max_scale": 2.2, "type": "ripple"}) # Fades 2x faster!
 
 func spawn_blood_splatter(pos: Vector3, is_headshot: bool = false, hit_dir: Vector3 = Vector3.ZERO) -> void:
 	var decal := MeshInstance3D.new()
@@ -2949,14 +3074,14 @@ func spawn_blood_splatter(pos: Vector3, is_headshot: bool = false, hit_dir: Vect
 	decal.rotation_degrees = Vector3(-90.0, randf_range(0.0, 360.0), 0.0)
 	add_child(decal)
 	bullet_decals.append(decal)
-	if bullet_decals.size() > 160:
+	if bullet_decals.size() > 45:
 		var old: Node3D = bullet_decals.pop_front()
 		if is_instance_valid(old):
 			old.queue_free()
 
 func register_ragdoll(rb: RigidBody3D) -> void:
 	ragdolls.append(rb)
-	if ragdolls.size() > 24:
+	if ragdolls.size() > 5:
 		var old: RigidBody3D = ragdolls.pop_front()
 		if is_instance_valid(old):
 			spawn_smoke_puff(old.global_position + Vector3(0, 0.35, 0), 0.75, Color(0.55, 0.62, 0.60, 0.32))
@@ -3095,7 +3220,8 @@ func on_enemy_hit(e: Enemy, dmg: float, is_headshot: bool, pos: Vector3, hit_dir
 		spawn_blood_splatter(e.global_position, false, hit_dir + Vector3(randf_range(-0.4, 0.4), 0.0, randf_range(-0.4, 0.4)))
 	if is_headshot:
 		headshots += 1
-		play_sfx("headshot")
+		var is_sniper_hs: bool = (player != null and "weapon" in player and player.weapon == "sniper")
+		play_sfx("sniper_headshot" if is_sniper_hs else "headshot")
 		hit_stop_timer = 0.038 # 38ms crisp cinematic headshot hit-stop!
 		show_banner("HEADSHOT! -%d" % int(dmg), Color(0.98, 0.82, 0.12))
 		spawn_shockwave(pos, Color(0.98, 0.82, 0.12), 2.2)
@@ -3252,45 +3378,43 @@ func on_enemy_killed(e: Enemy, is_headshot: bool) -> void:
 	player.biomass = minf(100.0, player.biomass + 12.0)
 	player.grenades += 5
 	player.rockets += 5
+	player.bullet_time = minf(player.max_bullet_time, player.bullet_time + (3.5 if is_headshot else 2.5))
 	# Last enemy of the wave triggers cinematic Kill-Cam slow-mo!
 	var alive_left := enemies.filter(func(en): return is_instance_valid(en) and not en.dying).size()
 	if alive_left == 0:
-		kill_cam_timer = 0.4 # Crisp 0.4s Slow-Mo on final kill
+		kill_cam_timer = 5.0 # Dramatic 5.0s Enemy-POV Final-Kill Replay Cam (skippable with any key)!
+		final_kill_elapsed = 0.0
+		final_kill_pos = e.global_position + Vector3(0.0, 1.55, 0.0)
+		final_kill_target = e.ragdoll_rb if is_instance_valid(e.ragdoll_rb) else null
+		_final_kill_enemy_id = e.get_instance_id()
+		_final_replay_frames.clear()
+		var last_ep := e.global_position + Vector3(0.0, 1.55, 0.0)
+		var last_pp := (player.global_position + Vector3(0.0, 1.25, 0.0)) if player != null else (last_ep + Vector3(0, 0, 1))
+		for rf in _replay_buf:
+			var epos_map: Dictionary = rf["enemies"]
+			var ep_s: Vector3 = epos_map.get(_final_kill_enemy_id, last_ep)
+			var pp_s: Vector3 = rf["player"]
+			last_ep = ep_s
+			_final_replay_frames.append({"ep": ep_s, "pp": pp_s})
+		_final_replay_frames.append({"ep": e.global_position + Vector3(0.0, 1.55, 0.0), "pp": last_pp})
+		if not bullet_cam_active:
+			if is_instance_valid(final_kill_cam):
+				final_kill_cam.queue_free()
+			final_kill_cam = Camera3D.new()
+			final_kill_cam.fov = 62.0
+			add_child(final_kill_cam)
+			final_kill_cam.current = true
 		flow_phase = 1
-		flow_timer = 2.0 # 2.0s calm breather before 0.3s black fade -> next map
-		show_banner("CLEAR!", Color(0.98, 0.84, 0.2))
+		flow_timer = 5.4 # Give 5.0s Final-Kill Replay Cam time before black fade -> next wave!
+		show_banner(("FINAL HEADSHOT!  [Any Key to Skip]" if is_headshot else "FINAL KILL!  [Any Key to Skip]"), Color(0.98, 0.84, 0.2) if is_headshot else Color(0.32, 0.96, 1.0))
 	elif not is_headshot:
 		show_banner("+5 GRENADES  +5 ROCKETS", Color(0.29, 0.87, 0.5))
 
-	# Drop glowing Biomass Orb
-	var orb := MeshInstance3D.new()
-	var sph := SphereMesh.new()
-	sph.radius = 0.072 # 20% of 0.36
-	sph.height = 0.144 # 20% of 0.72
-	orb.mesh = sph
-	var omat := StandardMaterial3D.new()
-	omat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	omat.albedo_color = Color(0.98, 0.2, 0.22)
-	orb.material_override = omat
-	orb.position = Vector3(e.global_position.x, maxf(0.6, e.global_position.y + 0.6), e.global_position.z)
-	add_child(orb)
-	biomass_orbs.append(orb)
-
-	# 25% Painkiller Medkit drop
-	if randf() < 0.25:
-		var med := MeshInstance3D.new()
-		var bm := BoxMesh.new()
-		bm.size = Vector3(0.55, 0.35, 0.42)
-		med.mesh = bm
-		var mmat := StandardMaterial3D.new()
-		mmat.albedo_color = Color(0.22, 0.74, 0.97)
-		mmat.emission_enabled = true
-		mmat.emission = Color(0.12, 0.62, 0.95)
-		mmat.emission_energy_multiplier = 2.5
-		med.material_override = mmat
-		med.position = Vector3(e.global_position.x + 0.8, 0.65, e.global_position.z)
-		add_child(med)
-		medkits.append(med)
+	# Auto-heal directly on kill (no red/yellow clutter dots on the floor!)
+	if player != null:
+		player.hp = minf(player.max_hp, player.hp + (20.0 if is_headshot else 12.0))
+		player.biomass = minf(100.0, player.biomass + 35.0)
+	# Red biomass orb drop & blue medkit block removed for cleaner floor + better FPS!
 
 func try_consume_orb(pos: Vector3) -> void:
 	for i in range(biomass_orbs.size() - 1, -1, -1):
@@ -3300,7 +3424,6 @@ func try_consume_orb(pos: Vector3) -> void:
 			biomass_orbs.remove_at(i)
 			player.hp = minf(player.max_hp, player.hp + 25.0)
 			player.biomass = minf(100.0, player.biomass + 35.0)
-			play_sfx("consume")
 			show_banner("CONSUME! +25 HP & +35% BIOMASS", Color(0.29, 0.87, 0.5))
 			spawn_shockwave(pos, Color(0.22, 0.85, 0.45), 3.0)
 			return
@@ -3344,29 +3467,16 @@ func spawn_shockwave(pos: Vector3, col: Color, max_scale: float) -> void:
 	add_child(mi)
 	active_fx.append({"node": mi, "mat": mat, "life": 0.38, "max_life": 0.38, "max_scale": max_scale, "type": "ripple"})
 
-func spawn_weapon_drop(pos: Vector3) -> void:
-	if weapon_drops.size() >= 10:
-		var old: Node3D = weapon_drops.pop_front()
-		if is_instance_valid(old):
-			old.queue_free()
-	var drop := MeshInstance3D.new()
-	var bm := BoxMesh.new()
-	bm.size = Vector3(0.18, 0.22, 0.62)
-	drop.mesh = bm
-	var dm := StandardMaterial3D.new()
-	dm.albedo_color = Color(0.98, 0.82, 0.16)
-	dm.emission_enabled = true
-	dm.emission = Color(0.98, 0.82, 0.16)
-	dm.emission_energy_multiplier = 1.6
-	drop.material_override = dm
-	drop.position = pos
-	add_child(drop)
-	weapon_drops.append(drop)
+func spawn_weapon_drop(_pos: Vector3) -> void:
+	# Yellow ground weapon drops disabled per user request (cleaner floor + better FPS!)
+	return
 
 func spawn_wall_impact(pos: Vector3, normal: Vector3) -> void:
 	if randf() < 0.32:
 		play_sfx("ricochet")
 	register_destruction(0.15)
+	if is_high_enemy_load():
+		return # Skip bullet holes & debris when >= 20 live enemies!
 
 	# Instantiate BulletImpact.tscn (Decal + Debris + DustPuff) aligned cleanly along wall normal!
 	if bullet_impact_scene == null:
@@ -3376,7 +3486,7 @@ func spawn_wall_impact(pos: Vector3, normal: Vector3) -> void:
 		add_child(impact)
 		impact.setup(pos, normal, 15.0)
 		bullet_decals.append(impact)
-		if bullet_decals.size() > 140:
+		if bullet_decals.size() > 45:
 			var old = bullet_decals.pop_front()
 			if is_instance_valid(old):
 				old.queue_free()
@@ -3398,7 +3508,7 @@ func show_banner(text: String, col: Color) -> void:
 		hud.show_banner(text, col)
 
 func _process(delta: float) -> void:
-	if not is_running or is_paused or is_game_over:
+	if not is_running or is_paused or is_game_over or choose_weapon_active:
 		return
 
 	# Keep 3D rain box centered above the player on open rainy maps
@@ -3419,14 +3529,15 @@ func _process(delta: float) -> void:
 			var pos_now := bullet_cam_start.lerp(bullet_cam_target, bullet_cam_t)
 			if is_instance_valid(bullet_cam_slug):
 				bullet_cam_slug.position = pos_now
-				bullet_cam_slug.rotate_object_local(Vector3.UP, real_dt * 24.0)
+				if not bullet_cam_is_arrow:
+					bullet_cam_slug.rotate_object_local(Vector3.UP, real_dt * 24.0)
 			if is_instance_valid(bullet_cam_node):
 				var cam_off := -bullet_cam_dir * 1.15 + side * (0.24 * (1.0 - bullet_cam_t * 0.4)) + Vector3(0, 0.14, 0)
 				bullet_cam_node.global_position = pos_now + cam_off
 				bullet_cam_node.look_at(bullet_cam_target, Vector3.UP)
 			if bullet_cam_t >= 1.0:
 				bullet_cam_phase = 1
-				bullet_cam_hold = 0.52
+				bullet_cam_hold = 1.52 # +1.0s longer so you watch the real head fly off in slow-mo!
 				if is_instance_valid(bullet_cam_slug):
 					bullet_cam_slug.visible = false
 				if is_instance_valid(bullet_cam_enemy) and not bullet_cam_enemy.dying:
@@ -3440,8 +3551,46 @@ func _process(delta: float) -> void:
 				_end_sniper_bullet_cam()
 		return
 
+	# Record lightweight 20Hz position ring buffer (last 5.0s) for Enemy-POV Final-Kill Replay!
+	if kill_cam_timer <= 0.0 and flow_phase == 0 and player != null:
+		_replay_sample_t += real_dt
+		if _replay_sample_t >= 0.05:
+			_replay_sample_t = 0.0
+			var emap := {}
+			for en in enemies:
+				if is_instance_valid(en) and not en.dying:
+					emap[en.get_instance_id()] = en.global_position + Vector3(0.0, 1.55, 0.0)
+			_replay_buf.append({"player": player.global_position + Vector3(0.0, 1.25, 0.0), "enemies": emap})
+			if _replay_buf.size() > 100:
+				_replay_buf.pop_front()
+
 	if kill_cam_timer > 0.0:
 		kill_cam_timer -= real_dt
+		final_kill_elapsed += real_dt
+		if is_instance_valid(final_kill_cam):
+			# Show the last enemy directly for 5.0s (clean low-angle orbit right on the falling ragdoll!)
+			var focus_pt: Vector3 = final_kill_target.global_position if is_instance_valid(final_kill_target) else final_kill_pos
+			var u_fk := clampf(final_kill_elapsed / 5.0, 0.0, 1.0)
+			var ang_fk := u_fk * 1.45
+			var cam_p := focus_pt + Vector3(cos(ang_fk) * 3.4, lerpf(0.90, 1.55, u_fk), sin(ang_fk) * 3.4)
+			var sp_fk := get_world_3d().direct_space_state
+			if sp_fk != null:
+				var q_fk := PhysicsRayQueryParameters3D.create(focus_pt, cam_p)
+				q_fk.collision_mask = 1
+				var hit_fk := sp_fk.intersect_ray(q_fk)
+				if not hit_fk.is_empty():
+					var to_cam := (cam_p - focus_pt).normalized()
+					var safe_d := maxf(0.65, focus_pt.distance_to(hit_fk["position"] as Vector3) - 0.35)
+					cam_p = focus_pt + to_cam * safe_d
+			final_kill_cam.global_position = cam_p
+			final_kill_cam.look_at(focus_pt, Vector3.UP)
+		if kill_cam_timer <= 0.0:
+			if is_instance_valid(final_kill_cam):
+				final_kill_cam.queue_free()
+			final_kill_cam = null
+			final_kill_target = null
+			if player != null and player.camera != null and not bullet_cam_active:
+				player.camera.current = true
 	if hit_stop_timer > 0.0:
 		hit_stop_timer -= real_dt
 		Engine.time_scale = 0.06
@@ -3480,6 +3629,19 @@ func _process(delta: float) -> void:
 
 	# Clean up dead enemy refs & run Schwarz Flow:
 	# 0.4s Slow-Mo + "CLEAR!" -> 2.0s breather -> 0.3s black fade -> next map -> 0.8s orientation -> spawn wave!
+	# Fade-in AFTER spawn_wave() finishes (MUST run outside `enemies.is_empty()`!)
+	if flow_phase == 4:
+		flow_timer -= real_dt
+		if hud != null:
+			hud.set_fade(clampf(flow_timer / 0.35, 0.0, 1.0))
+		if flow_timer <= 0.0:
+			if hud != null:
+				hud.set_fade(0.0)
+			flow_phase = 0
+			choose_weapon_active = true
+			Engine.time_scale = 0.0
+			show_banner("CHOOSE YOUR WEAPON  [Scroll / A·D]  ·  Any Key to Start", Color(0.98, 0.84, 0.22))
+
 	enemies = enemies.filter(func(e): return is_instance_valid(e) and not e.dying)
 	if enemies.is_empty():
 		if flow_phase == 0:
@@ -3592,14 +3754,13 @@ func _process(delta: float) -> void:
 		elif flow_phase == 3:
 			flow_timer -= real_dt
 			if hud != null:
-				hud.set_fade(clampf(flow_timer / 0.35, 0.0, 1.0))
+				hud.set_fade(1.0) # Keep screen pitch black until ALL enemies & geometry finish loading!
 			if flow_timer <= 0.0:
-				if hud != null:
-					hud.set_fade(0.0)
-				flow_phase = 0
 				wave += 1
 				wave_cooldown = 0.0
 				spawn_wave(wave)
+				flow_phase = 4
+				flow_timer = 0.35
 
 	# Update Attack Dogs (Labrador Retriever sprints to target & bites off the exact struck limb!)
 	for i in range(attack_dogs.size() - 1, -1, -1):
@@ -3787,10 +3948,8 @@ func _process(delta: float) -> void:
 			o.queue_free()
 			biomass_orbs.remove_at(i)
 			player.hp = minf(player.max_hp, player.hp + 25.0)
-			player.bullet_time = minf(player.max_bullet_time, player.bullet_time + 2.0)
 			player.biomass = minf(100.0, player.biomass + 35.0)
-			play_sfx("consume")
-			show_banner("PICKUP! +25 HP & +2s BULLET TIME", Color(0.29, 0.87, 0.5))
+			show_banner("PICKUP! +25 HP", Color(0.29, 0.87, 0.5))
 			spawn_shockwave(player.global_position, Color(0.22, 0.85, 0.45), 2.8)
 		elif odist < 7.0:
 			var ptarget := player.global_position + Vector3(0, 1.0, 0)

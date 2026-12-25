@@ -63,19 +63,29 @@ func _ready() -> void:
 	clips["shoot"] = _make_synth(0.11, 520.0, 95.0, 0.25, "noise_mix")
 	clips["headshot"] = _make_headshot_crunch()
 	clips["hit"] = _make_enemy_hit()
-	clips["jump"] = _make_synth(0.12, 220.0, 410.0, 0.16, "sine")
-	clips["double_jump"] = _make_synth(0.16, 360.0, 690.0, 0.2, "triangle")
-	clips["wall_kick"] = _make_synth(0.11, 300.0, 510.0, 0.18, "square")
+	var j_w := _load_mp3_stream("res://assets/audio/jump_tactical.wav")
+	clips["jump"] = j_w if j_w != null else _make_synth(0.12, 220.0, 410.0, 0.16, "sine")
+	var dj_w := _load_mp3_stream("res://assets/audio/double_jump_tactical.wav")
+	clips["double_jump"] = dj_w if dj_w != null else _make_synth(0.16, 360.0, 690.0, 0.2, "triangle")
+	var wk_w := _load_mp3_stream("res://assets/audio/wall_kick_tactical.wav")
+	clips["wall_kick"] = wk_w if wk_w != null else _make_synth(0.11, 300.0, 510.0, 0.18, "square")
 	clips["claw"] = _make_synth(0.16, 210.0, 60.0, 0.24, "noise_mix")
 	clips["slam"] = _make_synth(0.36, 110.0, 32.0, 0.34, "noise_mix")
 	clips["rocket"] = _make_synth(0.32, 160.0, 55.0, 0.28, "noise_mix")
-	clips["explosion"] = _make_synth(0.55, 115.0, 28.0, 0.38, "noise_mix")
+	var ex_w := _load_mp3_stream("res://assets/audio/explosion_cine_2.wav")
+	clips["explosion"] = ex_w if ex_w != null else _make_synth(0.55, 115.0, 28.0, 0.38, "noise_mix")
 	clips["consume"] = _make_synth(0.28, 160.0, 420.0, 0.24, "sine")
 	clips["reload"] = _make_synth(0.14, 340.0, 490.0, 0.16, "square")
 	clips["heal"] = _make_synth(0.24, 480.0, 740.0, 0.2, "sine")
 	clips["footstep"] = _make_synth(0.055, 145.0, 72.0, 0.1, "noise_mix")
 	clips["ricochet"] = _make_metallic_ricochet()
 	clips["glass_break"] = _make_synth(0.26, 2200.0, 480.0, 0.22, "noise_mix")
+	clips["molotov_hit"] = _make_molotov_hit()
+	var fd_w := _load_mp3_stream("res://assets/audio/fire_damage.wav")
+	clips["fire_sizzle"] = fd_w if fd_w != null else _make_fire_sizzle()
+	var fch_w := _load_mp3_stream("res://assets/audio/fire_crossbow_hit.wav")
+	if fch_w != null:
+		clips["fire_crossbow_hit"] = fch_w
 	clips["radio"] = _make_synth(0.09, 1320.0, 1760.0, 0.12, "square")
 	clips["callout_danger"] = _make_callout_danger()
 	clips["callout_flank"] = _make_synth(0.14, 1480.0, 1020.0, 0.16, "triangle")
@@ -104,15 +114,25 @@ func _ready() -> void:
 		clips["rifle"] = rfl
 	else:
 		clips["rifle"] = clips["shoot"]
-	var hs_w := _load_mp3_stream("res://assets/audio/helmet_headshot.wav")
+	var hs_w := _load_mp3_stream("res://assets/audio/headshot_normal.wav")
+	if hs_w == null:
+		hs_w = _load_mp3_stream("res://assets/audio/helmet_headshot.wav")
 	if hs_w != null:
 		clips["headshot"] = hs_w
+	var shs_w := _load_mp3_stream("res://assets/audio/sniper_headshot.wav")
+	if shs_w != null:
+		clips["sniper_headshot"] = shs_w
 	var fh_w := _load_mp3_stream("res://assets/audio/flesh_hit.wav")
 	if fh_w != null:
 		clips["hit"] = fh_w
-	var bi_w := _load_mp3_stream("res://assets/audio/bullet_impact.wav")
+	var bi_w := _load_mp3_stream("res://assets/audio/bullet_impact.mp3")
+	if bi_w == null:
+		bi_w = _load_mp3_stream("res://assets/audio/bullet_impact.wav")
 	if bi_w != null:
 		clips["bullet_impact"] = bi_w
+	var ric_w := _load_mp3_stream("res://assets/audio/ricochet_synth_zip.wav")
+	if ric_w != null:
+		clips["ricochet"] = ric_w
 
 	# Reactive 5-track MP3 soundtrack deck (filtered by Master LowPass in Bullet Time!)
 	music_player = AudioStreamPlayer.new()
@@ -204,8 +224,16 @@ func play(clip_name: String, vol_db: float = -4.0, pitch_scale_override: float =
 		return
 	var target_stream: AudioStream = clips[clip_name]
 	var eff_vol: float = vol_db
+	if clip_name == "fire_sizzle":
+		return # Muted until real recorded fire damage loop is added
+	if clip_name == "ricochet":
+		eff_vol -= 12.0 # Subtle background zip (-12 dB = quarter volume)!
+	if clip_name in ["jump", "double_jump", "wall_kick"]:
+		eff_vol -= 14.0 # 20% volume placeholder until upgraded!
+	if clip_name == "explosion":
+		eff_vol -= 6.0 # 50% volume for cinematic grenade boom!
 	if clip_name == "bullet_impact":
-		eff_vol -= 6.0 # Half perceived volume (-6 dB) for muffled wall impacts!
+		eff_vol -= 2.0 # Balanced crisp concrete crack without overpowering gunshots!
 	# Prevent heavy_mg / rapid rifle overlap clipping & hard-stop clicks during full-auto!
 	if clip_name == "rocket" or clip_name == "rifle":
 		var now_ms: int = Time.get_ticks_msec()
@@ -222,6 +250,8 @@ func play(clip_name: String, vol_db: float = -4.0, pitch_scale_override: float =
 	p.volume_db = eff_vol
 	if pitch_scale_override > 0.0:
 		p.pitch_scale = pitch_scale_override
+	elif clip_name == "sniper_headshot":
+		p.pitch_scale = 1.0 # Exception: always play sniper headshot at normal speed even in Bullet Time!
 	else:
 		# Subtle Schwarz pitch drop when Bullet Time slows the engine!
 		p.pitch_scale = clampf(0.58 + Engine.time_scale * 0.45, 0.52, 1.08)
@@ -256,6 +286,8 @@ func _make_synth(dur: float, f_start: float, f_end: float, amp: float, mode: Str
 	wav.stereo = false
 	wav.data = data
 	return wav
+
+
 
 func _make_club_track(info: Dictionary) -> AudioStreamWAV:
 	# 2-bar (8-beat) seamless Deep House / Techno loop with sidechained kick, offbeat hats, claps & synth stabs
@@ -350,6 +382,8 @@ func _make_club_track(info: Dictionary) -> AudioStreamWAV:
 	wav.data = data
 	return wav
 
+
+
 func _make_silenced_shot() -> AudioStreamWAV:
 	# Authentic muffled silenced pistol "pff-t!" (tight air puff + damped slide thump)
 	var dur: float = 0.085
@@ -377,6 +411,8 @@ func _make_silenced_shot() -> AudioStreamWAV:
 	wav.data = data
 	return wav
 
+
+
 func _make_enemy_hit() -> AudioStreamWAV:
 	# Crisp tactical body/kevlar hit confirm (replaces harsh square-wave beep): tight low thump + subtle dry pop
 	var dur: float = 0.085
@@ -402,6 +438,8 @@ func _make_enemy_hit() -> AudioStreamWAV:
 	wav.stereo = false
 	wav.data = data
 	return wav
+
+
 
 func _make_headshot_crunch() -> AudioStreamWAV:
 	# Crisp tactical FPS headshot: dry bone/helmet crack + punchy sub thump + tight steel "dink" confirm!
@@ -438,6 +476,8 @@ func _make_headshot_crunch() -> AudioStreamWAV:
 	wav.data = data
 	return wav
 
+
+
 func _make_knife_impact() -> AudioStreamWAV:
 	# Crisp tactical throwing-knife wall stick: tight deep "THUNK" + short damped steel blade ring + dry surface grit!
 	var dur: float = 0.22
@@ -470,6 +510,8 @@ func _make_knife_impact() -> AudioStreamWAV:
 	wav.data = data
 	return wav
 
+
+
 func _make_knife_hit() -> AudioStreamWAV:
 	# Tight visceral blade-slice impact on enemy: punchy low thump + crisp short metallic snip
 	var dur: float = 0.13
@@ -496,6 +538,8 @@ func _make_knife_hit() -> AudioStreamWAV:
 	wav.stereo = false
 	wav.data = data
 	return wav
+
+
 func _make_metallic_ricochet() -> AudioStreamWAV:
 	# Darker, realistic heavy bullet ricochet off concrete/steel: low thud transient + deep spinning steel zing!
 	var dur: float = 0.24
@@ -530,6 +574,8 @@ func _make_metallic_ricochet() -> AudioStreamWAV:
 	wav.data = data
 	return wav
 
+
+
 func _make_callout_danger() -> AudioStreamWAV:
 	# Urgent tactical double-chirp radio alarm when enemies spot a grenade/sticky!
 	var dur: float = 0.24
@@ -552,6 +598,8 @@ func _make_callout_danger() -> AudioStreamWAV:
 	wav.data = data
 	return wav
 
+
+
 func _make_dog_whistle() -> AudioStreamWAV:
 	# Subtle, airy, non-intrusive dog whistle (soft glide + gentle breath whisper)
 	var dur: float = 0.28
@@ -569,6 +617,72 @@ func _make_dog_whistle() -> AudioStreamWAV:
 		var env: float = sin(clampf(t / 0.18, 0.0, 1.0) * PI * 0.5) * pow(1.0 - maxf(0.0, (t - 0.55) / 0.45), 1.6)
 		var tone: float = sin(phase) * 0.88 + randf_range(-1.0, 1.0) * 0.12
 		var sample: float = clampf(tone * env * 0.13, -1.0, 1.0)
+		data.encode_s16(i * 2, int(sample * 32767.0))
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = SAMPLE_RATE
+	wav.stereo = false
+	wav.data = data
+	return wav
+
+func _make_molotov_hit() -> AudioStreamWAV:
+	# Realistic Molotov shatter: crisp glass bottle clink/crack + fiery ignition whoosh & crackle tail
+	var dur: float = 0.62
+	var count := int(dur * float(SAMPLE_RATE))
+	var data := PackedByteArray()
+	data.resize(count * 2)
+	var lp_fire := 0.0
+	var hp_prev := 0.0
+	var shard_phases := [0.0, 0.0, 0.0, 0.0]
+	var shard_freqs := [3420.0, 4890.0, 6120.0, 2740.0]
+	var shard_starts := [0.00, 0.015, 0.032, 0.055]
+	for i in count:
+		var t_sec: float = float(i) / float(SAMPLE_RATE)
+		var t_norm: float = float(i) / float(count)
+		var noise := randf_range(-1.0, 1.0)
+		var crack_env := exp(-t_sec * 42.0)
+		var hp_noise := noise - hp_prev
+		hp_prev = noise * 0.65
+		var glass := hp_noise * crack_env * 0.45
+		for s in range(4):
+			var st: float = t_sec - shard_starts[s]
+			if st >= 0.0:
+				shard_phases[s] += (TAU * shard_freqs[s]) / float(SAMPLE_RATE)
+				glass += sin(shard_phases[s]) * exp(-st * 26.0) * 0.14
+		var whoosh_env := clampf(t_sec / 0.065, 0.0, 1.0) * pow(maxf(0.0, 1.0 - t_norm), 1.55)
+		var cutoff := lerpf(0.06, 0.20, clampf(t_sec / 0.12, 0.0, 1.0)) * lerpf(1.0, 0.45, t_norm)
+		lp_fire = lerpf(lp_fire, noise, cutoff)
+		var fire := lp_fire * whoosh_env * 0.92
+		if t_sec > 0.08 and randf() < 0.0045:
+			fire += randf_range(-0.35, 0.35) * (1.0 - t_norm)
+		var sample := clampf((glass * 0.72 + fire * 0.85) * 0.78, -1.0, 1.0)
+		data.encode_s16(i * 2, int(sample * 32767.0))
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = SAMPLE_RATE
+	wav.stereo = false
+	wav.data = data
+	return wav
+
+func _make_fire_sizzle() -> AudioStreamWAV:
+	# Soft, organic flame body-hit sizzle: warm filtered hiss + subtle crackling pops (no slapping bullet thud!)
+	var dur: float = 0.24
+	var count := int(dur * float(SAMPLE_RATE))
+	var data := PackedByteArray()
+	data.resize(count * 2)
+	var lp := 0.0
+	var hp_prev := 0.0
+	for i in count:
+		var t: float = float(i) / float(count)
+		var noise := randf_range(-1.0, 1.0)
+		# Soft rounded swell-in + smooth fade-out
+		var env := sin(clampf(t / 0.18, 0.0, 1.0) * PI * 0.5) * pow(maxf(0.0, 1.0 - t), 1.35)
+		# Bandpass sizzle (warm body hiss, not harsh white static)
+		lp = lerpf(lp, noise, 0.26)
+		var bp := lp - hp_prev
+		hp_prev = lp * 0.72
+		var crackle := randf_range(-0.30, 0.30) if randf() < 0.006 else 0.0
+		var sample := clampf((bp * 0.95 + crackle * 0.45) * env * 0.42, -1.0, 1.0)
 		data.encode_s16(i * 2, int(sample * 32767.0))
 	var wav := AudioStreamWAV.new()
 	wav.format = AudioStreamWAV.FORMAT_16_BITS

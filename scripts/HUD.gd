@@ -17,14 +17,16 @@ var rockets_lbl: Label
 var grenades_lbl: Label
 var pk_lbl: Label
 var wave_lbl: Label
+var enemies_lbl: Label
 var score_lbl: Label
 var banner_lbl: Label
+var choose_weapon_lbl: Label
 var combo_lbl: Label
 var bt_vig: ColorRect
 var hit_vig: ColorRect
 var bodycam_rect: ColorRect
 var bodycam_lbl: Label
-var bodycam_enabled: bool = false
+var bodycam_enabled: bool = true
 var hit_timer: float = 0.0
 var banner_timer: float = 0.0
 var hitmarker_timer: float = 0.0
@@ -137,14 +139,14 @@ func _build_ui() -> void:
 	bodycam_rect = ColorRect.new()
 	bodycam_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
 	bodycam_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	bodycam_rect.visible = false
+	bodycam_rect.visible = bodycam_enabled
 	var bc_shader := Shader.new()
 	bc_shader.code = """
 shader_type canvas_item;
 uniform sampler2D SCREEN_TEXTURE : hint_screen_texture, filter_linear_mipmap;
 uniform float distortion : hint_range(0.0, 0.25) = 0.075;
 uniform float aberration : hint_range(0.0, 0.01) = 0.0026;
-uniform float grain_strength : hint_range(0.0, 0.15) = 0.045;
+uniform float grain_strength : hint_range(0.0, 0.15) = 0.0;
 uniform float vignette_strength : hint_range(0.0, 1.5) = 0.58;
 
 float rand(vec2 co) {
@@ -194,7 +196,7 @@ void fragment() {
 	bodycam_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	bodycam_lbl.add_theme_color_override("font_color", Color(1.0, 0.22, 0.22, 0.92))
 	bodycam_lbl.add_theme_font_size_override("font_size", 14)
-	bodycam_lbl.visible = false
+	bodycam_lbl.visible = bodycam_enabled
 	add_child(bodycam_lbl)
 
 	# Fullscreen Sniper Scope Overlay (visible when Sniper [7] + Right Mouse Button!)
@@ -352,6 +354,7 @@ func _draw() -> void:
 	grenades_lbl = _make_stat(hbox, "GRN 5")
 	pk_lbl = _make_stat(hbox, "MED 2")
 	wave_lbl = _make_stat(hbox, "W1")
+	enemies_lbl = _make_stat(hbox, "FOES 0")
 	score_lbl = _make_stat(hbox, "0 PTS")
 
 	# Concept-art centered "FOCUS // BULLET TIME" segmented bar above bottom dock!
@@ -399,6 +402,23 @@ func _draw() -> void:
 	banner_lbl.modulate.a = 0.0
 	banner_lbl.visible = false
 	add_child(banner_lbl)
+
+	# Dedicated always-crisp Choose Your Weapon prompt (never frozen by Engine.time_scale = 0!)
+	choose_weapon_lbl = Label.new()
+	choose_weapon_lbl.text = "CHOOSE YOUR WEAPON\n[Scroll / A·D]  ·  Any Key to Start"
+	choose_weapon_lbl.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	choose_weapon_lbl.offset_left = -360
+	choose_weapon_lbl.offset_right = 360
+	choose_weapon_lbl.offset_top = -195
+	choose_weapon_lbl.offset_bottom = -125
+	choose_weapon_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	choose_weapon_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	choose_weapon_lbl.add_theme_font_size_override("font_size", 28)
+	choose_weapon_lbl.add_theme_color_override("font_color", Color(0.98, 0.84, 0.22))
+	choose_weapon_lbl.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.92))
+	choose_weapon_lbl.add_theme_constant_override("shadow_offset_y", 2)
+	choose_weapon_lbl.visible = false
+	add_child(choose_weapon_lbl)
 
 	# Combo Label (top right)
 	combo_lbl = Label.new()
@@ -494,7 +514,7 @@ func _draw() -> void:
 
 	pause_overlay = _make_overlay(
 		"PAUSE — MENU",
-		"WASD Move | Z Zipline | Ctrl Crouch | Space x2 Wallrun | E Dodge\nF Gun-Fu | G Grenade | Shift/RMB BT | P Inf BT | O Auto | N Track | B Cam | H Heal",
+		"WASD Move | MMB Zipline | Ctrl Crouch | Space x2 Wallrun | G Dodge\nF Gun-Fu | E Grenade | Shift/RMB BT | P Inf BT | O Auto | N Track | B Cam | H Heal",
 		"RESUME",
 		func(): main_ref.set_paused(false),
 		true
@@ -796,7 +816,7 @@ func _make_overlay(title: String, desc: String, btn_text: String, cb: Callable, 
 			["dust2", "DUST 2", "3-Lane · 2x Enemies"],
 			["spiral", "SPIRAL TOWER", "10 Floors · Cars"],
 			["random", "RANDOM MAP", "Switch Every Wave"],
-			["ai_arena", "AI ARENA 20v20", "Scriptable Blue vs Red"],
+			["ai_arena", "AI ARENA 20v20", "(Alpha) · Blue vs Red"],
 		]
 		for m in maps:
 			var mid: String = m[0]
@@ -898,6 +918,47 @@ func _make_overlay(title: String, desc: String, btn_text: String, cb: Callable, 
 					main_ref.show_banner("MUSIC: " + info_txt, Color(0.28, 0.92, 1.0))
 		)
 		mus_box.add_child(mus_opt)
+
+		var bc_chk := CheckBox.new()
+		bc_chk.text = "BODYCAM"
+		bc_chk.button_pressed = bodycam_enabled
+		bc_chk.add_theme_font_size_override("font_size", 11)
+		bc_chk.add_theme_color_override("font_color", Color(0.82, 0.88, 0.94))
+		bc_chk.toggled.connect(func(on: bool):
+			bodycam_enabled = on
+			if bodycam_rect != null:
+				bodycam_rect.visible = on
+			if bodycam_lbl != null:
+				bodycam_lbl.visible = on
+		)
+		opts_row.add_child(bc_chk)
+
+		var rel_row := HBoxContainer.new()
+		rel_row.alignment = BoxContainer.ALIGNMENT_CENTER
+		rel_row.add_theme_constant_override("separation", 10)
+		vb.add_child(rel_row)
+		var rel_cur: float = float(main_ref.reload_speed_mult) if (main_ref != null and "reload_speed_mult" in main_ref) else 2.0
+		var rel_lbl := Label.new()
+		rel_lbl.text = "RELOAD SPEED: %.1fx" % rel_cur
+		rel_lbl.custom_minimum_size = Vector2(150, 22)
+		rel_lbl.add_theme_font_size_override("font_size", 11)
+		rel_lbl.add_theme_color_override("font_color", Color(0.62, 0.68, 0.74))
+		rel_row.add_child(rel_lbl)
+		var rel_sl := HSlider.new()
+		rel_sl.min_value = 0.5
+		rel_sl.max_value = 2.0
+		rel_sl.step = 0.1
+		rel_sl.value = rel_cur
+		rel_sl.custom_minimum_size = Vector2(220, 22)
+		rel_sl.value_changed.connect(func(v: float):
+			var snapped: float = snappedf(v, 0.1)
+			rel_lbl.text = "RELOAD SPEED: %.1fx" % snapped
+			if main_ref != null and "reload_speed_mult" in main_ref:
+				main_ref.reload_speed_mult = snapped
+				if main_ref.has_method("save_settings"):
+					main_ref.save_settings()
+		)
+		rel_row.add_child(rel_sl)
 
 	var bind_row := HBoxContainer.new()
 	bind_row.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -1589,7 +1650,16 @@ func _process(delta: float) -> void:
 	grenades_lbl.text = "GRN %d" % p.grenades
 	pk_lbl.text = "MED %d" % p.painkillers
 	wave_lbl.text = "W%d" % main_ref.wave
+	if enemies_lbl != null:
+		var alive_cnt := 0
+		for en in main_ref.enemies:
+			if is_instance_valid(en) and not en.dying:
+				alive_cnt += 1
+		enemies_lbl.text = "FOES %d" % alive_cnt
+		enemies_lbl.add_theme_color_override("font_color", Color(0.98, 0.36, 0.32) if alive_cnt > 0 else Color(0.29, 0.87, 0.50))
 	score_lbl.text = "%d PTS" % main_ref.score
+	if choose_weapon_lbl != null and main_ref != null and "choose_weapon_active" in main_ref:
+		choose_weapon_lbl.visible = bool(main_ref.choose_weapon_active)
 	if debug_panel != null and debug_panel.visible and debug_lbl != null:
 		var rdr: String = str(ProjectSettings.get_setting("rendering/renderer/rendering_method", "forward_plus"))
 		debug_lbl.text = "DEBUG [F3]\nFPS: %d  |  TimeScale: %.2fx\nMap: %s  |  Renderer: %s\nEnemies: %d  |  Ragdolls: %d\nCasings: %d  |  Debris: %d  |  FX: %d" % [

@@ -13,8 +13,8 @@ var max_hp: float = 100.0
 var ammo: int = 24
 var max_ammo: int = 24
 var reload_timer: float = 0.0
-var bullet_time: float = 3.0
-var max_bullet_time: float = 3.0
+var bullet_time: float = 8.0
+var max_bullet_time: float = 8.0
 var biomass: float = 0.0
 var grenades: int = 5
 var rockets: int = 5
@@ -216,6 +216,10 @@ var cam_pivot: Node3D = null
 var spring_arm: SpringArm3D = null
 var shoulder_side: float = 1.0 # +1.0 = right (+0.75m), -1.0 = left (-0.75m), toggled with [Q]
 var camera: Camera3D = null
+var flashlight: SpotLight3D = null
+var flashlight_on: bool = true
+var knife_arc_mesh: MeshInstance3D = null
+var knife_arc_im: ImmediateMesh = null
 var rig_root: Node3D = null
 var anim_player: AnimationPlayer = null
 var anim_tree: AnimationTree = null
@@ -239,7 +243,9 @@ var right_pistol_model: Node3D = null
 var left_sword_mesh: MeshInstance3D = null
 var right_sword_mesh: MeshInstance3D = null
 var riot_shield_mesh: MeshInstance3D = null
+var bow_mesh: Node3D = null
 var fc_weapon_models: Dictionary = {} # weapon_id -> Node3D (CC0 PBR weapon scenes)
+var fc_weapon_scales: Dictionary = {} # weapon_id -> constant scale (never read back from rotated transform!)
 var shield_raised: bool = false
 var shield_dash_timer: float = 0.0
 var shield_dash_dir: Vector3 = Vector3.ZERO
@@ -257,6 +263,11 @@ func setup(p_main: Node) -> void:
 	load_key_bindings()
 	collision_layer = 2 # Player
 	collision_mask = 1 # World
+	# Smooth ramp climbing (curved spiral ramps & steep walkways never snag!)
+	floor_max_angle = deg_to_rad(58.0)
+	floor_snap_length = 0.35
+	floor_constant_speed = true
+	floor_stop_on_slope = true
 
 	# Capsule collider snugly matching Xbot.glb silhouette & exact floor contact (bottom at y = 0.000)
 	var col := CollisionShape3D.new()
@@ -409,58 +420,52 @@ func _build_articulated_rig() -> void:
 	var axe_res: Mesh = load("res://assets/weapons/styloo/axe.res")
 
 	var build_katana := func(x_off: float) -> MeshInstance3D:
+		# Sleek 1:1 real-world tactical katana (fixed scale = 1.0, blade points forward -Z!)
 		var root_mi := MeshInstance3D.new()
 		root_mi.visible = false
-		add_child(root_mi) # Direct child of Player (scale = 1.0 world space, same as riot_shield_mesh!)
-		if katana_res != null:
-			root_mi.mesh = katana_res
-			root_mi.material_override = steel_mat
-			root_mi.scale = Vector3.ONE * 95.0 # Sleek ~0.51m katana oriented cleanly forward!
-			root_mi.rotation_degrees = Vector3(28.0, 180.0, 0.0) # Blade angles forward & slightly up!
-			root_mi.position = Vector3(x_off, 1.18, -0.52)
-			return root_mi
 		root_mi.position = Vector3(x_off, 1.18, -0.52)
-		# Wrapped grip (tsuka)
+		add_child(root_mi)
+		# Slim dark wrapped grip (tsuka) extending slightly back (+Z)
 		var grip := MeshInstance3D.new()
-		var gm := CylinderMesh.new(); gm.top_radius = 0.022; gm.bottom_radius = 0.024; gm.height = 0.28; gm.radial_segments = 8
+		var gm := CylinderMesh.new(); gm.top_radius = 0.017; gm.bottom_radius = 0.019; gm.height = 0.26; gm.radial_segments = 10
 		grip.mesh = gm; grip.material_override = grip_mat
-		grip.rotation_degrees = Vector3(90, 0, 0); grip.position = Vector3(0, 0, -0.06)
+		grip.rotation_degrees = Vector3(90, 0, 0); grip.position = Vector3(0, 0, 0.06)
 		root_mi.add_child(grip)
 		# Pommel cap (kashira)
 		var pom := MeshInstance3D.new()
-		var pm := CylinderMesh.new(); pm.top_radius = 0.027; pm.bottom_radius = 0.024; pm.height = 0.035; pm.radial_segments = 8
+		var pm := CylinderMesh.new(); pm.top_radius = 0.021; pm.bottom_radius = 0.018; pm.height = 0.026; pm.radial_segments = 10
 		pom.mesh = pm; pom.material_override = brass_mat
-		pom.rotation_degrees = Vector3(90, 0, 0); pom.position = Vector3(0, 0, -0.21)
+		pom.rotation_degrees = Vector3(90, 0, 0); pom.position = Vector3(0, 0, 0.195)
 		root_mi.add_child(pom)
-		# Crossguard (tsuba)
+		# Sleek oval guard (tsuba)
 		var guard := MeshInstance3D.new()
-		var tm := CylinderMesh.new(); tm.top_radius = 0.072; tm.bottom_radius = 0.072; tm.height = 0.02; tm.radial_segments = 12
+		var tm := CylinderMesh.new(); tm.top_radius = 0.052; tm.bottom_radius = 0.052; tm.height = 0.014; tm.radial_segments = 12
 		guard.mesh = tm; guard.material_override = guard_mat
-		guard.rotation_degrees = Vector3(90, 0, 0); guard.position = Vector3(0, 0, 0.085)
+		guard.rotation_degrees = Vector3(90, 0, 0); guard.position = Vector3(0, 0, -0.075)
 		root_mi.add_child(guard)
 		# Brass collar (habaki)
 		var hab := MeshInstance3D.new()
-		var hm := BoxMesh.new(); hm.size = Vector3(0.032, 0.056, 0.048)
+		var hm := BoxMesh.new(); hm.size = Vector3(0.022, 0.040, 0.036)
 		hab.mesh = hm; hab.material_override = brass_mat
-		hab.position = Vector3(0, 0, 0.115)
+		hab.position = Vector3(0, 0, -0.098)
 		root_mi.add_child(hab)
-		# Steel blade spine (mune)
+		# Razor-thin brushed steel blade spine (mune) pointing forward (-Z)
 		var spine := MeshInstance3D.new()
-		var sm := BoxMesh.new(); sm.size = Vector3(0.018, 0.044, 0.96)
+		var sm := BoxMesh.new(); sm.size = Vector3(0.011, 0.032, 0.82)
 		spine.mesh = sm; spine.material_override = steel_mat
-		spine.position = Vector3(0, 0.008, 0.61)
+		spine.position = Vector3(0, 0.005, -0.52)
 		root_mi.add_child(spine)
-		# Glowing razor edge (ha)
+		# Subtle gleaming razor edge (ha)
 		var edge := MeshInstance3D.new()
-		var em := BoxMesh.new(); em.size = Vector3(0.008, 0.018, 0.96)
+		var em := BoxMesh.new(); em.size = Vector3(0.005, 0.012, 0.82)
 		edge.mesh = em; edge.material_override = edge_mat
-		edge.position = Vector3(0, -0.020, 0.61)
+		edge.position = Vector3(0, -0.015, -0.52)
 		root_mi.add_child(edge)
-		# Pointed katana tip (kissaki)
+		# Pointed katana tip (kissaki) facing forward (-Z)
 		var tip := MeshInstance3D.new()
-		var km := PrismMesh.new(); km.size = Vector3(0.018, 0.18, 0.054)
+		var km := PrismMesh.new(); km.size = Vector3(0.011, 0.14, 0.036)
 		tip.mesh = km; tip.material_override = edge_mat
-		tip.rotation_degrees = Vector3(90, 0, 0); tip.position = Vector3(0, 0.0, 1.18)
+		tip.rotation_degrees = Vector3(-90, 0, 0); tip.position = Vector3(0, 0.0, -0.99)
 		root_mi.add_child(tip)
 		return root_mi
 
@@ -474,7 +479,7 @@ func _build_articulated_rig() -> void:
 		"revolver": ["revolver.scn", 0.72, Vector3.ZERO],
 		"shotgun": ["pump_shotgun.scn", 0.58, Vector3.ZERO],
 		"sniper": ["sniper_ph.scn", 0.58, Vector3.ZERO],
-		"heavy_mg": ["lmg.scn", 0.60, Vector3.ZERO],
+		"heavy_mg": ["lmg.scn", 0.72, Vector3.ZERO],
 		"mg": ["smg.scn", 0.58, Vector3.ZERO],
 		"uzi": ["smg.scn", 0.46, Vector3.ZERO],
 		"rocket": ["rocket_launcher.scn", 0.62, Vector3(0.0, 180.0, 0.0)],
@@ -489,10 +494,11 @@ func _build_articulated_rig() -> void:
 			var wnode := wscn.instantiate() as Node3D
 			wnode.scale = Vector3.ONE * float(spec[1])
 			wnode.rotation_degrees = spec[2] # Exact forward -Z barrel orientation!
-			wnode.position = Vector3(0.28, 1.20, -0.45)
+			wnode.position = Vector3(0.32, 1.18, -0.58) if wid == "heavy_mg" else Vector3(0.28, 1.20, -0.45)
 			wnode.visible = false
 			add_child(wnode)
 			fc_weapon_models[wid] = wnode
+			fc_weapon_scales[wid] = float(spec[1])
 
 	# Iconic blue 5-sided pentagonal Riot Shield (visible when weapon == "riot_shield")
 	riot_shield_mesh = MeshInstance3D.new()
@@ -516,6 +522,47 @@ func _build_articulated_rig() -> void:
 	riot_shield_mesh.position = Vector3(-0.38, 1.15, -0.78)
 	riot_shield_mesh.visible = false
 	add_child(riot_shield_mesh)
+
+	# Sleek 1:1 tactical recurve bow held upright in the left hand (only visible when weapon == "bow"!)
+	bow_mesh = Node3D.new()
+	bow_mesh.visible = false
+	var riser_mat := StandardMaterial3D.new()
+	riser_mat.albedo_color = Color(0.14, 0.15, 0.18)
+	riser_mat.metallic = 0.78
+	riser_mat.roughness = 0.30
+	var limb_mat := StandardMaterial3D.new()
+	limb_mat.albedo_color = Color(0.22, 0.24, 0.28)
+	limb_mat.metallic = 0.50
+	limb_mat.roughness = 0.38
+	var str_mat := StandardMaterial3D.new()
+	str_mat.albedo_color = Color(0.82, 0.85, 0.90)
+	str_mat.roughness = 0.55
+	var riser := MeshInstance3D.new()
+	var r_bm := BoxMesh.new(); r_bm.size = Vector3(0.038, 0.36, 0.055)
+	riser.mesh = r_bm; riser.material_override = riser_mat
+	bow_mesh.add_child(riser)
+	for s_y in [-1.0, 1.0]:
+		var limb1 := MeshInstance3D.new()
+		var l1 := BoxMesh.new(); l1.size = Vector3(0.028, 0.38, 0.034)
+		limb1.mesh = l1; limb1.material_override = limb_mat
+		limb1.position = Vector3(0.0, s_y * 0.34, 0.045)
+		limb1.rotation_degrees = Vector3(-s_y * 16.0, 0.0, 0.0)
+		bow_mesh.add_child(limb1)
+		var limb2 := MeshInstance3D.new()
+		var l2 := BoxMesh.new(); l2.size = Vector3(0.020, 0.26, 0.024)
+		limb2.mesh = l2; limb2.material_override = limb_mat
+		limb2.position = Vector3(0.0, s_y * 0.58, 0.14)
+		limb2.rotation_degrees = Vector3(-s_y * 32.0, 0.0, 0.0)
+		bow_mesh.add_child(limb2)
+	var bstring := MeshInstance3D.new()
+	var st_c := CylinderMesh.new(); st_c.top_radius = 0.004; st_c.bottom_radius = 0.004; st_c.height = 1.32; st_c.radial_segments = 6
+	bstring.mesh = st_c; bstring.material_override = str_mat
+	bstring.position = Vector3(0.0, 0.0, 0.22)
+	bow_mesh.add_child(bstring)
+	var nocked := Projectile.build_tactical_arrow()
+	nocked.position = Vector3(0.0, 0.0, -0.10)
+	bow_mesh.add_child(nocked)
+	add_child(bow_mesh)
 
 	# Half-Life 2 Zero-Point Gravity Gun Rig (3 articulated metal claws + glowing orange OmniLight3D core!)
 	gravity_gun_rig = Node3D.new()
@@ -770,7 +817,6 @@ func _setup_animation_tree(model: Node3D, ap: AnimationPlayer) -> void:
 	bs.add_blend_point(n_left, Vector2(-1.0, 0.0), -1, &"strafe_left")
 	var n_right := AnimationNodeAnimation.new(); n_right.animation = str_r
 	bs.add_blend_point(n_right, Vector2(1.0, 0.0), -1, &"strafe_right")
-	# 4 Pro Diagonal Jog blend points for silky 8-way locomotion!
 	if ap.has_animation(&"schwarz/jog_fwd_l"):
 		var n_fl := AnimationNodeAnimation.new(); n_fl.animation = &"schwarz/jog_fwd_l"
 		bs.add_blend_point(n_fl, Vector2(-0.7, 0.7), -1, &"jog_fwd_l")
@@ -955,13 +1001,44 @@ func _build_camera_rig() -> void:
 	spring_arm = SpringArm3D.new()
 	spring_arm.spring_length = 3.0 # Punchy action Over-the-Shoulder distance
 	spring_arm.collision_mask = 1 # World walls/pillars prevent clipping!
-	spring_arm.margin = 0.25
+	var arm_sh := SphereShape3D.new()
+	arm_sh.radius = 0.28 # Real sphere sweep so camera never clips corners or thin walls!
+	spring_arm.shape = arm_sh
+	spring_arm.margin = 0.20
+	spring_arm.add_excluded_object(get_rid())
 	cam_pivot.add_child(spring_arm)
 
 	camera = Camera3D.new()
 	camera.fov = 68.0
 	camera.current = true
 	spring_arm.add_child(camera)
+
+	# Tight long-range tactical flashlight beam with real dynamic shadows (toggle with [L]!)
+	flashlight = SpotLight3D.new()
+	flashlight.light_color = Color(0.95, 0.98, 1.0)
+	flashlight.light_energy = 9.5
+	flashlight.spot_range = 85.0
+	flashlight.spot_angle = 13.5
+	flashlight.spot_attenuation = 0.65
+	flashlight.spot_angle_attenuation = 1.4
+	flashlight.shadow_enabled = true
+	flashlight.position = Vector3(0.18, -0.14, -0.25)
+	flashlight.visible = flashlight_on
+	camera.add_child(flashlight)
+
+	# Throwing-knife trajectory arc preview line (20% opacity, ONLY visible when weapon == "knife"!)
+	knife_arc_im = ImmediateMesh.new()
+	knife_arc_mesh = MeshInstance3D.new()
+	knife_arc_mesh.mesh = knife_arc_im
+	knife_arc_mesh.top_level = true
+	knife_arc_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var ka_mat := StandardMaterial3D.new()
+	ka_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	ka_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	ka_mat.albedo_color = Color(0.92, 0.96, 1.0, 0.20)
+	knife_arc_mesh.material_override = ka_mat
+	knife_arc_mesh.visible = false
+	add_child(knife_arc_mesh)
 
 func _make_box(sz: Vector3, pos: Vector3, mat: Material, parent: Node) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
@@ -1113,6 +1190,8 @@ func select_weapon(w: String) -> void:
 		right_sword_mesh.visible = w_is_swords
 	if riot_shield_mesh != null:
 		riot_shield_mesh.visible = (w == "riot_shield")
+	if bow_mesh != null:
+		bow_mesh.visible = (w == "bow")
 	if gravity_gun_rig != null:
 		gravity_gun_rig.visible = (w == "gravity")
 	left_weapon.scale = sc
@@ -1222,9 +1301,9 @@ const DEFAULT_KEY_BINDINGS := {
 	"jump": KEY_SPACE,
 	"crouch": KEY_CTRL,
 	"bullet_time": KEY_SHIFT,
-	"shootdodge": KEY_E,
+	"shootdodge": KEY_G,
 	"reload": KEY_R,
-	"grenade": KEY_G,
+	"grenade": KEY_E,
 	"zipline": KEY_Z,
 	"gunfu": KEY_F,
 	"quick_melee": KEY_V,
@@ -1339,6 +1418,8 @@ func _update_autopilot(dt: float) -> void:
 			_handle_attack()
 
 func _unhandled_input(event: InputEvent) -> void:
+	if main_ref != null and "choose_weapon_active" in main_ref and main_ref.choose_weapon_active:
+		return # Let Main.gd handle Choose Your Weapon scroll/keys exactly once!
 	if main_ref == null or not main_ref.is_running or main_ref.is_paused or main_ref.is_game_over:
 		return
 
@@ -1379,7 +1460,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 	if event is InputEventMouseButton and event.pressed:
 		if event.button_index == MOUSE_BUTTON_MIDDLE:
-			_throw_grenade()
+			_toggle_zipline()
 		elif event.button_index == MOUSE_BUTTON_WHEEL_UP:
 			_cycle_weapon(-1)
 		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
@@ -1389,11 +1470,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		var kc: int = int(event.keycode)
 		if kc == int(key_bindings.get("jump", KEY_SPACE)):
 			_handle_jump()
-		elif kc == int(key_bindings.get("shootdodge", KEY_E)):
+		elif kc == int(key_bindings.get("shootdodge", KEY_G)):
 			_trigger_shootdodge()
 		elif kc == int(key_bindings.get("reload", KEY_R)):
 			_start_reload()
-		elif kc == int(key_bindings.get("grenade", KEY_G)):
+		elif kc == int(key_bindings.get("grenade", KEY_E)):
 			_throw_grenade()
 		elif kc == int(key_bindings.get("consume", KEY_C)):
 			main_ref.try_consume_orb(global_position)
@@ -1454,6 +1535,12 @@ func _unhandled_input(event: InputEvent) -> void:
 					if main_ref != null and main_ref.sfx != null:
 						var muted: bool = main_ref.sfx.toggle_music_mute()
 						main_ref.show_banner("MUSIC: OFF [M]" if muted else "MUSIC: ON [M]", Color(0.75, 0.85, 0.92))
+				KEY_L:
+					flashlight_on = not flashlight_on
+					if flashlight != null:
+						flashlight.visible = flashlight_on
+					if main_ref != null:
+						main_ref.show_banner("FLASHLIGHT: ON [L]" if flashlight_on else "FLASHLIGHT: OFF [L]", Color(0.92, 0.96, 1.0))
 				KEY_B:
 					if main_ref != null and main_ref.hud != null:
 						var on: bool = main_ref.hud.toggle_bodycam()
@@ -1487,7 +1574,7 @@ func _handle_jump() -> void:
 		wall_kick_lock = 0.2
 		jumps_left = 1
 		used_ninja_jump = true
-		play_action_anim("backflip" if Input.is_key_pressed(KEY_S) else "wall_kick_flip")
+		play_action_anim("wall_kick_flip")
 		main_ref.play_sfx("wall_kick")
 		main_ref.show_banner("WALL-KICK!", Color(0.98, 0.45, 0.45))
 		main_ref.spawn_shockwave(global_position, Color(0.95, 0.25, 0.25), 2.4)
@@ -1526,6 +1613,8 @@ func _start_jump_roll() -> void:
 		roll_dir_x = dv.x
 		roll_dir_z = dv.y
 		roll_timer = roll_duration
+		if absf(roll_dir_z) > absf(roll_dir_x):
+			play_action_anim("dodge_left" if roll_dir_z > 0.0 else "dodge_right")
 		main_ref.spawn_smoke_puff(global_position + Vector3(0, 0.25, 0), 0.32, Color(0.85, 0.9, 0.88, 0.12))
 
 func trigger_sword_deflect() -> void:
@@ -1676,7 +1765,8 @@ func _trigger_shootdodge() -> void:
 func _start_reload() -> void:
 	if reload_timer > 0.0 or ammo >= max_ammo:
 		return
-	reload_timer = 0.55 # -50% faster reload!
+	var rmult: float = maxf(0.5, float(main_ref.reload_speed_mult)) if (main_ref != null and "reload_speed_mult" in main_ref) else 2.0
+	reload_timer = 1.1 / rmult # 2.0x = 0.55s, 1.0x = 1.10s, 0.5x = 2.20s
 	play_action_anim("reload_pistol")
 	main_ref.play_sfx("reload")
 	main_ref.show_banner("RELOADING...", Color(0.22, 0.74, 0.97))
@@ -1748,7 +1838,7 @@ func _handle_attack() -> void:
 		muzzle_light.light_energy = 5.2
 		muzzle_timer = 0.05
 		main_ref.play_sfx("shoot")
-		main_ref.spawn_bullet(gun_origin, gun_dir, true, 32.0, 108.0, 2.45) # 9mm pistol (+50% precision)
+		main_ref.spawn_bullet(gun_origin, gun_dir, true, 22.0, 108.0, 2.45) # 9mm dual pistols (balanced: 3 body / 2 HS on trooper)
 		main_ref.spawn_shell_casing(gun_origin, global_transform.basis.x * gun_hand)
 		if randf() < 0.3:
 			main_ref.spawn_smoke_puff(gun_origin + gun_dir * 0.6, 0.11, Color(0.85, 0.88, 0.9, 0.025)) # Ultra-subtle wisp or nothing
@@ -1772,7 +1862,7 @@ func _handle_attack() -> void:
 		muzzle_light.light_energy = 4.6
 		muzzle_timer = 0.04
 		main_ref.play_sfx("rifle")
-		main_ref.spawn_bullet(mg_origin, mg_dir, true, 24.0, 165.0, 1.55) # MG (+50% precision)
+		main_ref.spawn_bullet(mg_origin, mg_dir, true, 20.0, 165.0, 1.55) # MG (+50% precision)
 		main_ref.spawn_shell_casing(mg_origin, global_transform.basis.x)
 		if not infinite_fire and ammo == 0:
 			_start_reload()
@@ -1796,7 +1886,7 @@ func _handle_attack() -> void:
 		muzzle_light.light_energy = 7.5
 		muzzle_timer = 0.06
 		main_ref.play_sfx("rocket") # Booming heavyweight rifle roar!
-		main_ref.spawn_bullet(hmg_origin, hmg_dir, true, 52.0, 185.0, 1.9)
+		main_ref.spawn_bullet(hmg_origin, hmg_dir, true, 38.0, 185.0, 1.9)
 		main_ref.spawn_shell_casing(hmg_origin, global_transform.basis.x)
 		if not infinite_fire and ammo == 0:
 			_start_reload()
@@ -1805,7 +1895,31 @@ func _handle_attack() -> void:
 		recoil = 0.38
 		shake = maxf(shake, 0.06)
 		main_ref.play_sfx("claw")
-		main_ref.spawn_knife(origin, dir * 42.0 + Vector3(0, 0.9, 0)) # +50% knife precision
+		var k_vel := dir * 42.0 + Vector3(0, 0.9, 0)
+		var k_g: float = 6.75 * (main_ref.gravity_scale if (main_ref != null and "gravity_scale" in main_ref) else 1.0)
+		# Trigger cinematic bullet cam on knife headshot!
+		var b_triggered := false
+		var sp_k := get_world_3d().direct_space_state
+		if sp_k != null and main_ref != null and main_ref.has_method("start_sniper_bullet_cam") and not main_ref.bullet_cam_active:
+			var kp := origin
+			var kv := k_vel
+			for _si in range(36):
+				var next_kp := kp + kv * 0.045
+				kv.y -= k_g * 0.045
+				var qk := PhysicsRayQueryParameters3D.create(kp, next_kp)
+				qk.collision_mask = 1 | 4
+				qk.exclude = [get_rid()]
+				var kh := sp_k.intersect_ray(qk)
+				if not kh.is_empty():
+					var kc = kh["collider"]
+					var khp: Vector3 = kh["position"]
+					if kc is Enemy and not kc.dying and kc.has_method("is_headshot_pos") and kc.is_headshot_pos(khp):
+						main_ref.start_sniper_bullet_cam(origin + global_transform.basis.x * 0.25, khp, (khp - origin).normalized(), kc as Enemy, true)
+						b_triggered = true
+					break
+				kp = next_kp
+		if not b_triggered:
+			main_ref.spawn_knife(origin, k_vel) # +50% knife precision
 		main_ref.show_banner("THROWING KNIFE!", Color(0.82, 0.92, 1.0))
 	elif weapon == "boomerang":
 		fire_cooldown = 0.55 if infinite_fire else 0.85
@@ -1946,7 +2060,7 @@ func _physics_process(delta: float) -> void:
 		var usp := Vector3(randf_range(-0.018, 0.018), randf_range(-0.014, 0.014), randf_range(-0.018, 0.018))
 		var u_orig := origin + global_transform.basis.x * (gun_hand * 0.18)
 		main_ref.play_sfx("shoot")
-		main_ref.spawn_bullet(u_orig, (dir + usp).normalized(), true, 16.0, 102.0, 2.8)
+		main_ref.spawn_bullet(u_orig, (dir + usp).normalized(), true, 14.0, 102.0, 2.8)
 		main_ref.spawn_shell_casing(u_orig, global_transform.basis.x * gun_hand)
 	elif weapon == "emp":
 		fire_cooldown = 0.42 if infinite_fire else 0.65
@@ -1980,7 +2094,30 @@ func _physics_process(delta: float) -> void:
 		recoil = 0.28
 		shake = maxf(shake, 0.05)
 		main_ref.play_sfx("claw")
-		main_ref.spawn_arrow(origin, (aim - origin).normalized() * 78.0) # 100% precision (zero spread, zero loft offset)
+		var a_vel := (aim - origin).normalized() * 78.0
+		var a_g: float = 3.84 * (main_ref.gravity_scale if (main_ref != null and "gravity_scale" in main_ref) else 1.0)
+		var a_cam_triggered := false
+		var sp_a := get_world_3d().direct_space_state
+		if sp_a != null and main_ref != null and main_ref.has_method("start_sniper_bullet_cam") and not main_ref.bullet_cam_active:
+			var ap := origin
+			var av := a_vel
+			for _si in range(42):
+				var next_ap := ap + av * 0.045
+				av.y -= a_g * 0.045
+				var qa := PhysicsRayQueryParameters3D.create(ap, next_ap)
+				qa.collision_mask = 1 | 4
+				qa.exclude = [get_rid()]
+				var ah := sp_a.intersect_ray(qa)
+				if not ah.is_empty():
+					var ac = ah["collider"]
+					var ahp: Vector3 = ah["position"]
+					if ac is Enemy and not ac.dying and ac.has_method("is_headshot_pos") and ac.is_headshot_pos(ahp):
+						main_ref.start_sniper_bullet_cam(origin + global_transform.basis.x * 0.25, ahp, (ahp - origin).normalized(), ac as Enemy, false, true)
+						a_cam_triggered = true
+					break
+				ap = next_ap
+		if not a_cam_triggered:
+			main_ref.spawn_arrow(origin, a_vel) # 100% precision (zero spread, zero loft offset)
 	elif weapon == "crossbow":
 		fire_cooldown = 0.48 if infinite_fire else 0.78
 		recoil = 0.42
@@ -1991,7 +2128,6 @@ func _physics_process(delta: float) -> void:
 		fire_cooldown = 0.44 if infinite_fire else 0.68
 		recoil = 0.36
 		shake = maxf(shake, 0.11)
-		main_ref.play_sfx("ricochet")
 		main_ref.spawn_fire_bolt(origin, (aim - origin).normalized() * 88.0 + Vector3(0, 0.6, 0))
 	elif weapon == "balloon_crossbow":
 		fire_cooldown = 0.44 if infinite_fire else 0.72
@@ -2014,9 +2150,9 @@ func _physics_process(delta: float) -> void:
 		if muzzle_light != null:
 			muzzle_light.light_energy = 6.2
 		play_action_anim("pistol_shoot")
-		main_ref.play_sfx("pistol")
+		main_ref.play_sfx("rocket") # Heavy booming revolver report (same as heavy_mg)!
 		var r_sp := Vector3(randf_range(-0.004, 0.004), randf_range(-0.004, 0.004), randf_range(-0.004, 0.004))
-		main_ref.spawn_bullet(origin, (dir + r_sp).normalized(), true, 78.0, 128.0, 1.8)
+		main_ref.spawn_bullet(origin, (dir + r_sp).normalized(), true, 72.0, 128.0, 1.8)
 		main_ref.spawn_shell_casing(origin + Vector3(0, 0.1, 0), Vector3(cos(cam_yaw), 0, -sin(cam_yaw)))
 		if not infinite_fire and ammo == 0:
 			_start_reload()
@@ -2037,7 +2173,7 @@ func _physics_process(delta: float) -> void:
 		play_action_anim("pistol_shoot")
 		main_ref.play_sfx("silenced")
 		var s_sp := Vector3(randf_range(-0.002, 0.002), randf_range(-0.002, 0.002), randf_range(-0.002, 0.002))
-		main_ref.spawn_bullet(origin, (dir + s_sp).normalized(), true, 48.0, 90.0, 2.2)
+		main_ref.spawn_bullet(origin, (dir + s_sp).normalized(), true, 34.0, 90.0, 2.2)
 		main_ref.spawn_shell_casing(origin + Vector3(0, 0.1, 0), Vector3(cos(cam_yaw), 0, -sin(cam_yaw)))
 		if not infinite_fire and ammo == 0:
 			_start_reload()
@@ -2207,7 +2343,7 @@ func _physics_process(delta: float) -> void:
 	# Bullet Time intent passed to centralized BulletTimeManager in Main.gd!
 	var rmb_bt := _is_alt_held() and weapon != "sniper" and weapon != "gravity" and weapon != "riot_shield"
 	var bt_key: Key = int(key_bindings.get("bullet_time", KEY_SHIFT)) as Key
-	var want_bt := infinite_bt or _ap_want_bt or ((Input.is_key_pressed(bt_key) or rmb_bt or shootdodge_timer > 0.0) and bullet_time > 0.01)
+	var want_bt := _ap_want_bt or ((Input.is_key_pressed(bt_key) or rmb_bt or shootdodge_timer > 0.0) and (infinite_bt or bullet_time > 0.01))
 	bt_active = want_bt
 
 	# Real-time delta compensating for Engine.time_scale so player moves crisply at 0.464x in BT
@@ -2218,7 +2354,7 @@ func _physics_process(delta: float) -> void:
 	if infinite_bt:
 		bullet_time = max_bullet_time
 	elif want_bt:
-		bullet_time = maxf(0.0, bullet_time - raw_dt) # Real seconds: 3.0s max, +2.0s per dead-enemy pickup!
+		bullet_time = maxf(0.0, bullet_time - raw_dt) # Real seconds: 8.0s max, +2.5s per kill (+3.5s headshot) & +3.0s per orb!
 
 	if reload_timer > 0.0:
 		reload_timer -= player_dt
@@ -2300,7 +2436,7 @@ func _physics_process(delta: float) -> void:
 			# Onion-Layer ("Zwiebel-Prinzip") tempo split:
 			# Interior spiral = weighty Duck & Cover (9.2); Exterior facade on spiral = High-Mobility flank (11.4)!
 			var on_spiral_ext: bool = (main_ref != null and "current_level" in main_ref and main_ref.current_level == "spiral" and Vector2(global_position.x, global_position.z).length() > 20.6)
-			var target_spd := (13.6 if on_spiral_ext else 12.2) if wall_running else (11.4 if on_spiral_ext else 9.2)
+			var target_spd := (9.52 if on_spiral_ext else 8.54) if wall_running else (7.98 if on_spiral_ext else 6.44) # 70% speed
 			var accel := 54.0 if on_spiral_ext else 46.0
 			var friction := 42.0
 			var air_control := 15.5 if on_spiral_ext else 12.5
@@ -2319,6 +2455,37 @@ func _physics_process(delta: float) -> void:
 			# Asymmetric Jump Gravity: 1.7x heavier while falling so jumps & dives feel weighty!
 			var grav_val := 28.0 if velocity.y > 0.0 else 47.6
 			velocity.y -= grav_val * grav_mult * player_dt
+
+	# Update throwing-knife trajectory arc (ONLY visible while weapon == "knife", 20% opacity!)
+	if knife_arc_mesh != null and knife_arc_im != null:
+		knife_arc_im.clear_surfaces()
+		if weapon == "knife" and (main_ref == null or not main_ref.bullet_cam_active):
+			var ko := global_position + Vector3(0, 1.48, 0) + global_transform.basis.x * 0.24
+			var k_aim := _get_aim_point()
+			var k_dir := (k_aim - ko).normalized()
+			var kv := k_dir * 42.0 + Vector3(0, 0.9, 0)
+			var kg: float = 6.75 * (main_ref.gravity_scale if (main_ref != null and "gravity_scale" in main_ref) else 1.0)
+			var kp := ko
+			var sp_ka := get_world_3d().direct_space_state
+			knife_arc_mesh.visible = true
+			knife_arc_im.surface_begin(Mesh.PRIMITIVE_LINE_STRIP)
+			knife_arc_im.surface_add_vertex(kp)
+			for _si in range(28):
+				var next_p := kp + kv * 0.055
+				kv.y -= kg * 0.055
+				if sp_ka != null:
+					var qka := PhysicsRayQueryParameters3D.create(kp, next_p)
+					qka.collision_mask = 1 | 4
+					qka.exclude = [get_rid()]
+					var hit_ka := sp_ka.intersect_ray(qka)
+					if not hit_ka.is_empty():
+						knife_arc_im.surface_add_vertex(hit_ka["position"] as Vector3)
+						break
+				knife_arc_im.surface_add_vertex(next_p)
+				kp = next_p
+			knife_arc_im.surface_end()
+		else:
+			knife_arc_mesh.visible = false
 
 	move_and_slide()
 	_update_spiral_unlocks()
@@ -2366,7 +2533,19 @@ func _physics_process(delta: float) -> void:
 			dive_clear = 0.30
 	var target_len := 0.25 if sniper_scoped else maxf(1.6, (2.2 if want_bt else 3.0) - aim_up * 0.35 + dive_clear)
 	spring_arm.spring_length = lerpf(spring_arm.spring_length, target_len, 0.26 if sniper_scoped else 0.18)
-	cam_pivot.position.x = lerpf(cam_pivot.position.x, target_cam_x, minf(1.0, raw_dt * 12.0))
+	var shoulder_check := target_cam_x
+	var sp_cam := get_world_3d().direct_space_state
+	if sp_cam != null and absf(target_cam_x) > 0.05:
+		var chest_pt := global_position + Vector3(0.0, cam_pivot.position.y, 0.0)
+		var side_dir := global_transform.basis.x * signf(target_cam_x)
+		var q_side := PhysicsRayQueryParameters3D.create(chest_pt, chest_pt + side_dir * (absf(target_cam_x) + 0.34))
+		q_side.collision_mask = 1
+		q_side.exclude = [get_rid()]
+		var side_hit := sp_cam.intersect_ray(q_side)
+		if not side_hit.is_empty():
+			var safe_x := maxf(0.0, chest_pt.distance_to(side_hit["position"] as Vector3) - 0.34)
+			shoulder_check = safe_x * signf(target_cam_x)
+	cam_pivot.position.x = lerpf(cam_pivot.position.x, shoulder_check, minf(1.0, raw_dt * 18.0))
 	var dive_fov_kick := 8.0 if (shootdodge_timer > 0.0 or roll_timer > 0.0) else 0.0
 	camera.fov = lerpf(camera.fov, 16.0 if sniper_scoped else (76.0 if zip_active else (44.0 if weapon == "sniper" else ((52.0 if want_bt else 68.0) + dive_fov_kick))), 0.26 if sniper_scoped else 0.18)
 
@@ -2454,8 +2633,8 @@ func _physics_process(delta: float) -> void:
 		var crouch_key: Key = int(key_bindings.get("crouch", KEY_CTRL)) as Key
 		var is_crouching := Input.is_key_pressed(crouch_key) or (crouch_btn >= 0 and Input.is_joy_button_pressed(0, crouch_btn as JoyButton))
 		var target_state := "walk"
-		if roll_timer > 0.0:
-			target_state = "roll"
+		if roll_timer > 0.0 and roll_dir_x < -0.5:
+			target_state = "roll" # Only play forward front-flip roll when actually jumping forward!
 		elif is_airborne:
 			target_state = "ninja_air" if used_ninja_jump else ("jump_up" if velocity.y > 0.0 else "jump_down")
 		elif is_crouching:
@@ -2470,12 +2649,17 @@ func _physics_process(delta: float) -> void:
 		if roll_timer <= 0.0 and target_state == "slide":
 			cam_pivot.position.y = lerpf(cam_pivot.position.y, 0.96, minf(1.0, raw_dt * 12.0))
 
-		# Feed pure speed ratio along +Y into BlendSpace2D so Walk/Run always face straight forward with zero diagonal twist!
-		var move_blend_y: float = 0.0 if mspd < 0.45 else (0.48 if mspd < 5.2 else 1.0)
-		var move_norm := Vector2(0.0, move_blend_y)
-		current_blend_pos = current_blend_pos.lerp(move_norm, minf(1.0, raw_dt * 14.0))
+		# Live 8-way UAL1 Pro BlendSpace2D locomotion (real strafe_left/right, strafe_back & diagonals!)
+		var move_blend_mag: float = 0.0 if mspd < 0.45 else (0.50 if mspd < 5.2 else 1.0)
+		var loc_pv: Vector3 = global_transform.basis.inverse() * Vector3(velocity.x, 0.0, velocity.z)
+		var loc_2d := Vector2(loc_pv.x, -loc_pv.z) # +Y = forward (-Z), +X = right, -X = left
+		var blend_vec: Vector2 = Vector2.ZERO if loc_2d.length() < 0.45 else (loc_2d.normalized() * move_blend_mag)
+		current_blend_pos = current_blend_pos.lerp(blend_vec, minf(1.0, raw_dt * 14.0))
 		anim_tree.set("parameters/movement_blend/blend_position", current_blend_pos)
 		anim_tree.set("parameters/strafe_blend/blend_position", current_blend_pos)
+		# Grounding is now baked directly into schwarz_anim_lib.tres Hips POSITION_3D tracks (zero double-offset!)
+		if rig_root != null:
+			rig_root.position.y = lerpf(rig_root.position.y, 0.0, minf(1.0, raw_dt * 14.0))
 		# Smooth Bullet-Time TimeScale compensation (keeps player snappy in slow-mo without double-slowing!)
 		var cur_ets: float = maxf(Engine.time_scale, 0.22)
 		var ts_comp: float = clampf((1.0 / cur_ets) * 0.85, 0.85, 2.8)
@@ -2525,23 +2709,27 @@ func _physics_process(delta: float) -> void:
 		if fc_weapon_models.has(weapon):
 			var wnode: Node3D = fc_weapon_models[weapon]
 			if is_instance_valid(wnode):
-				var w_sc: float = wnode.scale.x
-				# Snap directly to animated right hand bone (rh_pos) while keeping barrel level & pointing forward (-Z)!
+				var w_sc: float = float(fc_weapon_scales.get(weapon, 0.60))
+				# Snap directly to animated right hand bone with constant scale (zero Basis.scaled drift!)
 				var w_yaw := PI if weapon == "rocket" else 0.0
-				var aim_basis := global_transform.basis.orthonormalized() * Basis(Vector3.UP, w_yaw) * Basis(Vector3.RIGHT, clampf(cam_pitch, -0.8, 0.8))
-				wnode.global_transform = Transform3D(aim_basis.scaled(Vector3.ONE * w_sc), rh_pos)
+				var aim_basis := (global_transform.basis.orthonormalized() * Basis(Vector3.UP, w_yaw) * Basis(Vector3.RIGHT, clampf(cam_pitch, -0.8, 0.8))).orthonormalized()
+				var fwd_off := Vector3(0.0, 0.0, -0.22) if weapon == "heavy_mg" else Vector3.ZERO
+				wnode.global_transform = Transform3D(aim_basis * Basis.from_scale(Vector3.ONE * w_sc), rh_pos + aim_basis * fwd_off)
 				if weapon == "sniper":
 					wnode.visible = not sniper_scoped
 		if right_sword_mesh != null and right_sword_mesh.visible:
-			var rs_sc: float = right_sword_mesh.scale.x
-			# katana.res runs along +Z -> point blade straight forward (-Z) away from camera!
-			var rs_basis := (global_transform.basis.orthonormalized() * Basis(Vector3.UP, deg_to_rad(180.0)) * Basis(Vector3.RIGHT, deg_to_rad(12.0))).orthonormalized()
-			right_sword_mesh.global_transform = Transform3D(rs_basis.scaled(Vector3.ONE * rs_sc), rh_pos)
+			# Clean forward/outward Ghostrunner dual-katana guard stance (scale = 1.0, blade points forward -Z!)
+			var rs_basis := (global_transform.basis.orthonormalized() * Basis(Vector3.UP, deg_to_rad(-24.0)) * Basis(Vector3.RIGHT, deg_to_rad(14.0))).orthonormalized()
+			right_sword_mesh.global_transform = Transform3D(rs_basis, rh_pos + global_transform.basis.x * 0.06 - global_transform.basis.z * 0.08)
 	if left_hand_attach != null and is_instance_valid(left_hand_attach):
 		if left_sword_mesh != null and left_sword_mesh.visible:
-			var ls_sc: float = left_sword_mesh.scale.x
-			var ls_basis := (global_transform.basis.orthonormalized() * Basis(Vector3.UP, deg_to_rad(180.0)) * Basis(Vector3.RIGHT, deg_to_rad(12.0))).orthonormalized()
-			left_sword_mesh.global_transform = Transform3D(ls_basis.scaled(Vector3.ONE * ls_sc), left_hand_attach.global_position)
+			var ls_basis := (global_transform.basis.orthonormalized() * Basis(Vector3.UP, deg_to_rad(24.0)) * Basis(Vector3.RIGHT, deg_to_rad(14.0))).orthonormalized()
+			left_sword_mesh.global_transform = Transform3D(ls_basis, left_hand_attach.global_position - global_transform.basis.x * 0.06 - global_transform.basis.z * 0.08)
+		if bow_mesh != null:
+			bow_mesh.visible = (weapon == "bow")
+			if bow_mesh.visible:
+				var bw_basis := (global_transform.basis.orthonormalized() * Basis(Vector3.RIGHT, clampf(cam_pitch, -0.8, 0.8)) * Basis(Vector3.FORWARD, deg_to_rad(12.0))).orthonormalized()
+				bow_mesh.global_transform = Transform3D(bw_basis, left_hand_attach.global_position - global_transform.basis.z * 0.14)
 
 	if riot_shield_mesh != null:
 		riot_shield_mesh.visible = (weapon == "riot_shield")
