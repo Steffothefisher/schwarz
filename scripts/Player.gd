@@ -21,7 +21,7 @@ var rockets: int = 5
 var painkillers: int = 2
 const WEAPON_ORDER := [
 	# Sorted by projectile speed (melee/special -> thrown/arc -> bows -> pistols/SMG -> rifles -> sniper/beam)
-	"melee_fists", "dualswords", "riot_shield", "force_push", "gravity",
+	"melee_fists", "dualswords", "riot_shield",
 	"dog", "landshark", "landshark_sticky",
 	"molotov", "sticky", "flamethrower", "saw", "boomerang", "knife", "shuriken", "rocket",
 	"balloon_crossbow", "firecrossbow", "crossbow", "bow",
@@ -40,7 +40,6 @@ const WEAPON_LABELS := {
 	"nailgun": "NAILGUN (WALL-PIN)",
 	"shotgun": "SHOTGUN",
 	"harpoon": "HARPOON",
-	"gravity": "GRAVITY GUN",
 	"saw": "SAW BLADE (3x RICOCHET)",
 	"uzi": "DUAL UZI",
 	"emp": "EMP CANNON",
@@ -59,8 +58,7 @@ const WEAPON_LABELS := {
 	"dog": "DOG ATTACK (LABRADOR)",
 	"dualswords": "DUAL SWORDS (AUTO-DEFLECT)",
 	"melee_fists": "MARTIAL ARTS (COMBO)",
-	"riot_shield": "RIOT SHIELD (BLOCK & DASH)",
-	"force_push": "TELEKINESIS (FORCE PUSH)"
+	"riot_shield": "RIOT SHIELD (BLOCK & DASH)"
 }
 var weapon: String = "pistols" # 1..33
 var spiral_unlocked_floor: int = 1
@@ -73,9 +71,9 @@ const SPIRAL_UNLOCK_QUEUE := [
 	"uzi", "mg", "shotgun", "boomerang",
 	"sniper", "nailgun", "shuriken", "bow",
 	"molotov", "flamethrower", "saw", "firecrossbow",
-	"balloon_crossbow", "sticky", "force_push",
+	"balloon_crossbow", "sticky",
 	"heavy_mg", "crossbow", "rocket",
-	"emp", "railgun", "gravity",
+	"emp", "railgun",
 	"landshark", "dog", "landshark_sticky",
 ]
 
@@ -99,13 +97,11 @@ const WEAPON_DESC_EN := {
 	"harpoon": "Heavy iron bolt that reels in or impales targets.",
 	"balloon_crossbow": "Inflates a balloon to lift enemies 3m before falling.",
 	"sticky": "Adhesive grenades that cling to walls and enemies.",
-	"force_push": "Telekinetic blast that hurls foes and debris away.",
 	"heavy_mg": "200-round beast that suppresses entire squads.",
 	"crossbow": "Explosive-tipped bolts for heavy armored targets.",
 	"rocket": "Shoulder-fired launcher with massive blast radius.",
 	"emp": "Disables shields, drones, and electronic hazards.",
 	"railgun": "Hyper-velocity beam piercing cover in a line.",
-	"gravity": "Grab debris up to 150 kg and launch it like ammo.",
 	"landshark": "Summons a concrete-tunneling shark to devour foes.",
 	"dog": "Whistle for a loyal Labrador to tear off a target limb.",
 	"landshark_sticky": "Sticks to any foe or boss and triggers shark panic.",
@@ -1297,7 +1293,7 @@ func select_weapon(w: String) -> void:
 	if sticky_mesh != null:
 		sticky_mesh.visible = w_is_sticky
 	if gravity_gun_rig != null:
-		gravity_gun_rig.visible = (w == "gravity")
+		gravity_gun_rig.visible = false
 	left_weapon.scale = sc
 	right_weapon.scale = Vector3.ONE if w_is_heavy else sc
 	if main_ref != null and main_ref.hud != null:
@@ -1822,11 +1818,14 @@ func _trigger_slide() -> void:
 func _trigger_quick_melee() -> void:
 	if gunfu_cooldown > 0.0:
 		return
-	gunfu_cooldown = 0.28
 	var clips := ["punch_jab", "punch_cross", "gunfu_kick"]
 	var chosen: String = clips[melee_combo_idx % clips.size()]
 	melee_combo_idx += 1
 	play_action_anim(chosen)
+	var clip_len := 1.100
+	if anim_player != null and anim_player.has_animation("schwarz/" + chosen):
+		clip_len = anim_player.get_animation("schwarz/" + chosen).length
+	gunfu_cooldown = clip_len # Lock next melee until current animation finishes!
 	var fwd := -global_transform.basis.z
 	velocity += fwd * 4.5
 	recoil = 0.32
@@ -1838,7 +1837,7 @@ func _trigger_quick_melee() -> void:
 func _trigger_gunfu() -> void:
 	if gunfu_cooldown > 0.0:
 		return
-	gunfu_cooldown = 0.45
+	gunfu_cooldown = 1.100 # Exact length of gunfu_kick animation
 	recoil = 0.45
 	shake = maxf(shake, 0.16)
 	var fwd := -global_transform.basis.z
@@ -2370,12 +2369,16 @@ func _physics_process(delta: float) -> void:
 		shake = maxf(shake, 0.06)
 		main_ref.spawn_attack_dog(origin, dir, aim)
 	elif weapon == "dualswords":
-		fire_cooldown = 0.24
 		recoil = 0.48
 		shake = maxf(shake, 0.12)
 		var combo_clips := ["sword_slash_l", "sword_slash_r", "sword_slash_c", "sword_combo"]
-		play_action_anim(combo_clips[sword_combo_idx % combo_clips.size()])
+		var chosen_sw: String = combo_clips[sword_combo_idx % combo_clips.size()]
+		play_action_anim(chosen_sw)
 		sword_combo_idx += 1
+		var sw_len := 3.000
+		if anim_player != null and anim_player.has_animation("schwarz/" + chosen_sw):
+			sw_len = anim_player.get_animation("schwarz/" + chosen_sw).length
+		fire_cooldown = sw_len # Lock next swing until current sword animation finishes!
 		var fwd := -global_transform.basis.z
 		velocity += fwd * 7.5
 		main_ref.play_sfx("claw")
@@ -2384,7 +2387,7 @@ func _physics_process(delta: float) -> void:
 	elif weapon == "melee_fists":
 		_trigger_quick_melee()
 	elif weapon == "riot_shield":
-		fire_cooldown = 0.48
+		fire_cooldown = 1.100 # Exact length of shield_dash animation
 		recoil = 0.30
 		shake = maxf(shake, 0.16)
 		var fwd_s := -global_transform.basis.z
@@ -2803,25 +2806,21 @@ func _physics_process(delta: float) -> void:
 	var move_spd := Vector2(velocity.x, velocity.z).length()
 	if was_on_floor and not is_on_floor() and velocity.y > 4.0:
 		squash_y = 1.18 # Launch stretch!
-	elif is_on_floor() and prev_move_spd - move_spd > 4.2:
-		squash_y = minf(squash_y, 0.88) # Braking weight compression!
-	if recoil > 0.25:
-		squash_y = minf(squash_y, 0.91)
 	was_on_floor = is_on_floor()
 	prev_move_spd = move_spd
 	squash_y = lerpf(squash_y, 1.0, minf(1.0, raw_dt * 11.0))
 	var sq_xz := 1.0 / sqrt(maxf(0.5, squash_y))
 	rig_root.scale = Vector3(sq_xz, squash_y, sq_xz)
 	if slide_timer > 0.0:
-		cam_pivot.position.y = lerpf(cam_pivot.position.y, 0.92, 0.28)
+		cam_pivot.position.y = lerpf(cam_pivot.position.y, 0.92, minf(1.0, raw_dt * 14.0))
 	elif is_on_floor() and move_spd > 1.8:
-		cam_pivot.position.y = 1.65 + target_cam_y_boost + sin(anim_time * 13.0) * 0.055
+		cam_pivot.position.y = lerpf(cam_pivot.position.y, 1.65 + target_cam_y_boost, minf(1.0, raw_dt * 12.0))
 		footstep_timer -= player_dt
 		if footstep_timer <= 0.0:
 			footstep_timer = 0.34 if move_spd > 7.5 else 0.46
 			main_ref.play_sfx("footstep")
 	else:
-		cam_pivot.position.y = 1.65 + target_cam_y_boost + sin(anim_time * 2.2) * 0.015
+		cam_pivot.position.y = lerpf(cam_pivot.position.y, 1.65 + target_cam_y_boost, minf(1.0, raw_dt * 12.0))
 
 	if wall_running:
 		wall_dust_timer -= player_dt
@@ -2897,12 +2896,12 @@ func _physics_process(delta: float) -> void:
 		if roll_timer <= 0.0 and target_state == "slide":
 			cam_pivot.position.y = lerpf(cam_pivot.position.y, 0.96, minf(1.0, raw_dt * 12.0))
 
-		# Live 8-way UAL1 Pro BlendSpace2D locomotion (real strafe_left/right, strafe_back & diagonals!)
-		var move_blend_mag: float = 0.0 if mspd < 0.45 else (0.50 if mspd < 5.2 else 1.0)
+		# Live 8-way UAL1 Pro BlendSpace2D locomotion (continuous speed scaling, zero stepping!)
+		var move_blend_mag: float = clampf(mspd / 6.4, 0.0, 1.0)
 		var loc_pv: Vector3 = global_transform.basis.inverse() * Vector3(velocity.x, 0.0, velocity.z)
 		var loc_2d := Vector2(loc_pv.x, -loc_pv.z) # +Y = forward (-Z), +X = right, -X = left
-		var blend_vec: Vector2 = Vector2.ZERO if loc_2d.length() < 0.45 else (loc_2d.normalized() * move_blend_mag)
-		current_blend_pos = current_blend_pos.lerp(blend_vec, minf(1.0, raw_dt * 14.0))
+		var blend_vec: Vector2 = Vector2.ZERO if loc_2d.length() < 0.25 else (loc_2d.normalized() * move_blend_mag)
+		current_blend_pos = current_blend_pos.lerp(blend_vec, minf(1.0, raw_dt * 9.5))
 		anim_tree.set("parameters/movement_blend/blend_position", current_blend_pos)
 		anim_tree.set("parameters/strafe_blend/blend_position", current_blend_pos)
 		# Grounding is now baked directly into schwarz_anim_lib.tres Hips POSITION_3D tracks (zero double-offset!)
@@ -2991,9 +2990,27 @@ func _physics_process(delta: float) -> void:
 			var target_sh_pos := Vector3(0.0, 1.22, -0.92) if shield_raised else Vector3(-0.42, 1.12, -0.74)
 			riot_shield_mesh.position = riot_shield_mesh.position.lerp(target_sh_pos, minf(1.0, raw_dt * 16.0))
 	if shield_dash_timer > 0.0:
-		shield_dash_timer = maxf(0.0, shield_dash_timer - player_dt)
-		velocity.x = shield_dash_dir.x * 16.7
-		velocity.z = shield_dash_dir.z * 16.7
+		var hit_enemy_dash := false
+		if main_ref != null and "enemies" in main_ref:
+			for e in main_ref.enemies:
+				if is_instance_valid(e) and not e.dying:
+					var to_e: Vector3 = e.global_position - global_position
+					var h_dist := Vector2(to_e.x, to_e.z).length()
+					if h_dist < 1.35 and absf(to_e.y) < 1.8:
+						var h_dir := Vector3(to_e.x, 0.0, to_e.z).normalized() if h_dist > 0.01 else shield_dash_dir
+						if h_dir.dot(shield_dash_dir) > 0.25:
+							e.velocity += shield_dash_dir * 14.0
+							e.stun_timer = maxf(e.stun_timer, 0.55)
+							hit_enemy_dash = true
+		if hit_enemy_dash:
+			shield_dash_timer = 0.0
+			velocity.x = 0.0
+			velocity.z = 0.0
+			shake = maxf(shake, 0.14)
+		else:
+			shield_dash_timer = maxf(0.0, shield_dash_timer - player_dt)
+			velocity.x = shield_dash_dir.x * 16.7
+			velocity.z = shield_dash_dir.z * 16.7
 
 	if sword_deflect_timer > 0.0:
 		sword_deflect_timer = maxf(0.0, sword_deflect_timer - raw_dt)

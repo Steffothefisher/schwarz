@@ -9,9 +9,9 @@ extends Control
 const CATEGORIES := [
 	{
 		"id": "melee",
-		"label": "MELEE &\nFORCE",
-		"short": "MELEE & FORCE",
-		"weapons": ["melee_fists", "dualswords", "riot_shield", "force_push", "gravity"]
+		"label": "MELEE",
+		"short": "MELEE",
+		"weapons": ["melee_fists", "dualswords", "riot_shield"]
 	},
 	{
 		"id": "sidearms",
@@ -49,8 +49,6 @@ const SHORT_LABELS := {
 	"melee_fists": "MARTIAL\nARTS",
 	"dualswords": "DUAL\nSWORDS",
 	"riot_shield": "RIOT\nSHIELD",
-	"force_push": "FORCE\nPUSH",
-	"gravity": "GRAVITY\nGUN",
 	"pistols": "DUAL\nPISTOLS",
 	"silenced_pistol": "SILENCED\nPISTOL",
 	"revolver": "REVOLVER\n.44",

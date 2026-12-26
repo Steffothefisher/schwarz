@@ -80,7 +80,7 @@ func _ready() -> void:
 	clips["heal"] = _make_synth(0.24, 480.0, 740.0, 0.2, "sine")
 	clips["footstep"] = _make_synth(0.055, 145.0, 72.0, 0.1, "noise_mix")
 	clips["ricochet"] = _make_metallic_ricochet()
-	clips["glass_break"] = _make_synth(0.26, 2200.0, 480.0, 0.22, "noise_mix")
+	clips["glass_break"] = _make_synth(0.22, 880.0, 240.0, 0.16, "noise_mix")
 	clips["molotov_hit"] = _make_molotov_hit()
 	var fd_w := _load_mp3_stream("res://assets/audio/fire_damage.wav")
 	clips["fire_sizzle"] = fd_w if fd_w != null else _make_fire_sizzle()
@@ -249,6 +249,8 @@ func set_bullet_time_filter(bt_blend: float) -> void:
 		music_player.volume_db = -12.5
 
 func play(clip_name: String, vol_db: float = -4.0, pitch_scale_override: float = -1.0) -> void:
+	if clip_name in ["radio", "callout_flank", "callout_danger"]:
+		return # Muted cheap high-pitched square/triangle synth callout beeps!
 	if not clips.has(clip_name) or players.is_empty():
 		return
 	var target_stream: AudioStream = clips[clip_name]
