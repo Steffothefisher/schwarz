@@ -12,8 +12,27 @@ static var _soldier_char_q: Quaternion = Quaternion.IDENTITY
 static var _soldier_hips_len: float = 106.0
 static var _soldier_grest_q: Dictionary = {}
 static var _soldier_prest_q: Dictionary = {}
+static var _soldier_bone_dir_w: Dictionary = {} # World-space rest direction to primary child (aligns A-pose -> T-pose!)
 static var _soldier_hips_init: bool = false
 static var _remapped_lib_cache: Dictionary = {}
+const KILLER_MODELS := [
+	"res://assets/models/killers/Character_Killer.fbx",
+	"res://assets/models/killers/Character_Killer_01.fbx",
+	"res://assets/models/killers/Character_Killer_02.fbx",
+	"res://assets/models/killers/Character_Killer_03.fbx",
+	"res://assets/models/killers/Character_Killer_04.fbx",
+	"res://assets/models/killers/Character_Killer_05.fbx",
+	"res://assets/models/killers/Character_Killer_06.fbx",
+	"res://assets/models/killers/Character_Killer_07.fbx",
+]
+const MONSTER_MODELS := [
+	"res://assets/models/killers/Character_Monster.fbx",
+	"res://assets/models/killers/Character_Monster_01.fbx",
+	"res://assets/models/killers/Character_Monster_02.fbx",
+	"res://assets/models/killers/Character_Monster_03.fbx",
+	"res://assets/models/killers/Character_Monster_04.fbx",
+	"res://assets/models/killers/Character_Monster_05.fbx",
+]
 const CUSTOM_MODEL_SCALES := {
 	"Character_Killer.fbx": 0.420,
 	"Character_Killer_01.fbx": 0.432,
@@ -156,9 +175,15 @@ func setup(p_type: String, p_wave: int, p_main: Node, p_player: CharacterBody3D)
 	enemy_type = p_type
 	main_ref = p_main
 	player_ref = p_player
-	ai_role = "rusher" if (enemy_type == "super_heavy" or (enemy_type == "trooper" and randf() < 0.60)) else "suppressor"
+	# Auto-assign Killer skin for standard humanoids & Monster skin for monster_rusher!
+	if custom_model_path == "" and enemy_type not in ["drone", "support_drone"]:
+		if enemy_type == "monster_rusher":
+			custom_model_path = MONSTER_MODELS[randi() % MONSTER_MODELS.size()]
+		else:
+			custom_model_path = KILLER_MODELS[randi() % KILLER_MODELS.size()]
+	ai_role = "rusher" if (enemy_type in ["super_heavy", "monster_rusher"] or (enemy_type == "trooper" and randf() < 0.60)) else "suppressor"
 	strafe_phase = randf() * TAU
-	if enemy_type in ["katana_ninja", "shotgun_flanker"]:
+	if enemy_type in ["katana_ninja", "shotgun_flanker", "monster_rusher"]:
 		move_role = MoveRole.FLANK_LEFT if randf() < 0.5 else MoveRole.FLANK_RIGHT
 		hold_timer = 0.0 # Immediate flank sprint around columns!
 	elif enemy_type in ["heavy", "super_heavy"]:
@@ -185,6 +210,8 @@ func setup(p_type: String, p_wave: int, p_main: Node, p_player: CharacterBody3D)
 		max_hp = 110.0 + p_wave * 6.0
 	elif enemy_type == "heavy":
 		max_hp = 120.0 + p_wave * 8.0
+	elif enemy_type == "monster_rusher":
+		max_hp = 80.0 + p_wave * 4.5
 	elif enemy_type == "katana_ninja":
 		max_hp = 75.0 + p_wave * 4.0
 	elif enemy_type == "kamikaze":
@@ -411,7 +438,7 @@ func _build_humanoid_rig(s: float) -> void:
 		add_child(bdec)
 
 func is_monster_skin() -> bool:
-	return custom_model_path.contains("Character_Monster")
+	return enemy_type == "monster_rusher" or custom_model_path.contains("Character_Monster")
 
 func _get_remapped_lib(src_lib: AnimationLibrary, root_n: Node, skel_n: Skeleton3D, cache_key: String) -> AnimationLibrary:
 	if src_lib == null or skel_n == null:
@@ -428,11 +455,27 @@ func _get_remapped_lib(src_lib: AnimationLibrary, root_n: Node, skel_n: Skeleton
 				_soldier_char_q = s_char.transform.basis.get_rotation_quaternion().normalized()
 			var s_skel := _find_skeleton(s_inst)
 			if s_skel != null:
+				const PRIMARY_CHILD := {
+					"mixamorig_LeftArm": "mixamorig_LeftForeArm",
+					"mixamorig_RightArm": "mixamorig_RightForeArm",
+					"mixamorig_LeftForeArm": "mixamorig_LeftHand",
+					"mixamorig_RightForeArm": "mixamorig_RightHand",
+					"mixamorig_LeftUpLeg": "mixamorig_LeftLeg",
+					"mixamorig_RightUpLeg": "mixamorig_RightLeg",
+					"mixamorig_LeftLeg": "mixamorig_LeftFoot",
+					"mixamorig_RightLeg": "mixamorig_RightFoot",
+				}
 				for bi in range(s_skel.get_bone_count()):
 					var bn := s_skel.get_bone_name(bi)
 					_soldier_grest_q[bn] = s_skel.get_bone_global_rest(bi).basis.get_rotation_quaternion().normalized()
 					var pi := s_skel.get_bone_parent(bi)
 					_soldier_prest_q[bn] = s_skel.get_bone_global_rest(pi).basis.get_rotation_quaternion().normalized() if pi >= 0 else Quaternion.IDENTITY
+					if PRIMARY_CHILD.has(bn):
+						var ci := s_skel.find_bone(PRIMARY_CHILD[bn])
+						if ci >= 0:
+							var dv := (s_skel.get_bone_global_rest(ci).origin - s_skel.get_bone_global_rest(bi).origin)
+							if dv.length_squared() > 0.0001:
+								_soldier_bone_dir_w[bn] = (_soldier_char_q * dv).normalized()
 				var shi := s_skel.find_bone("mixamorig_Hips")
 				if shi >= 0:
 					var sr := s_skel.get_bone_global_rest(shi)
@@ -453,6 +496,27 @@ func _get_remapped_lib(src_lib: AnimationLibrary, root_n: Node, skel_n: Skeleton
 	var q_align_inv := q_align.inverse()
 	var q_char_inv := _soldier_char_q.inverse()
 	var pos_scale := (t_hips_len / maxf(0.001, _soldier_hips_len)) if t_hips_len > 0.05 else 1.0
+	const LIMB_CHILD_MAP := {
+		"mixamorig_LeftArm": "mixamorig_LeftForeArm",
+		"mixamorig_RightArm": "mixamorig_RightForeArm",
+		"mixamorig_LeftForeArm": "mixamorig_LeftHand",
+		"mixamorig_RightForeArm": "mixamorig_RightHand",
+		"mixamorig_LeftUpLeg": "mixamorig_LeftLeg",
+		"mixamorig_RightUpLeg": "mixamorig_RightLeg",
+		"mixamorig_LeftLeg": "mixamorig_LeftFoot",
+		"mixamorig_RightLeg": "mixamorig_RightFoot",
+	}
+	# Precompute A-pose -> T-pose swing alignment per limb bone in target Skeleton3D space
+	var limb_align_q: Dictionary = {}
+	for bn_l in LIMB_CHILD_MAP.keys():
+		if _soldier_bone_dir_w.has(bn_l):
+			var bi_l := skel_n.find_bone(bn_l)
+			var ci_l := skel_n.find_bone(LIMB_CHILD_MAP[bn_l])
+			if bi_l >= 0 and ci_l >= 0:
+				var t_dir := (skel_n.get_bone_global_rest(ci_l).origin - skel_n.get_bone_global_rest(bi_l).origin).normalized()
+				var s_dir_in_t: Vector3 = (q_align_inv * (_soldier_bone_dir_w[bn_l] as Vector3)).normalized()
+				if t_dir.length_squared() > 0.5 and s_dir_in_t.length_squared() > 0.5:
+					limb_align_q[bn_l] = Quaternion(t_dir, s_dir_in_t).normalized()
 	var out := AnimationLibrary.new()
 	for aname in src_lib.get_animation_list():
 		var src_a := src_lib.get_animation(aname)
@@ -474,6 +538,12 @@ func _get_remapped_lib(src_lib: AnimationLibrary, root_n: Node, skel_n: Skeleton
 					var t_gq: Quaternion = skel_n.get_bone_global_rest(t_bi).basis.get_rotation_quaternion().normalized()
 					var t_pi := skel_n.get_bone_parent(t_bi)
 					var t_pq: Quaternion = skel_n.get_bone_global_rest(t_pi).basis.get_rotation_quaternion().normalized() if t_pi >= 0 else Quaternion.IDENTITY
+					# Compensate parent & self A-pose -> T-pose swing so arms aim straight forward!
+					var p_bname := skel_n.get_bone_name(t_pi) if t_pi >= 0 else ""
+					if limb_align_q.has(bname):
+						t_gq = ((limb_align_q[bname] as Quaternion) * t_gq).normalized()
+					if limb_align_q.has(p_bname):
+						t_pq = ((limb_align_q[p_bname] as Quaternion) * t_pq).normalized()
 					var s_gq_inv := s_gq.inverse()
 					var t_pq_inv := t_pq.inverse()
 					for ki in range(dup_a.track_get_key_count(ti)):
@@ -2235,7 +2305,7 @@ func _physics_process(delta: float) -> void:
 	else:
 		# Extra sluggishness in deep Bullet Time so enemies can never out-walk slow-mo bullets!
 		var bt_enemy_scale: float = lerpf(1.0, 0.44, main_ref.bt_blend) if (main_ref != null and "bt_blend" in main_ref) else 1.0 # +20% enemy BT movement penalty (0.55 -> 0.44)
-		var spd := (2.31 if enemy_type == "heavy" else 3.43) * (0.32 if stumble_timer > 0.0 else 1.0) * (0.42 if ai_state == "suppressed" else 1.0) * bt_enemy_scale # 70% speed, 0.42x crouched
+		var spd := (3.95 if enemy_type == "monster_rusher" else (2.31 if enemy_type == "heavy" else 3.43)) * (0.32 if stumble_timer > 0.0 else 1.0) * (0.42 if ai_state == "suppressed" else 1.0) * bt_enemy_scale # monster_rusher sprints faster!
 		var sq: Node = main_ref.squad if main_ref != null else null
 		var my_id := get_instance_id()
 

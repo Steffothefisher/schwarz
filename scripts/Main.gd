@@ -2123,13 +2123,8 @@ func spawn_wave(w: int) -> void:
 			var mpath: String = MONSTER_TEST_MODELS[i]
 			e.custom_model_path = mpath
 			add_child(e)
-			var etype := "katana_ninja" if mpath.contains("Monster") else "trooper"
+			var etype := "monster_rusher" if mpath.contains("Monster") else "trooper"
 			e.setup(etype, w, self, player)
-			if mpath.contains("Monster"):
-				e.ai_role = "rusher"
-				if e.ninja_katana_mesh != null:
-					e.ninja_katana_mesh.queue_free()
-					e.ninja_katana_mesh = null
 			e.global_position = Vector3(gx, 0.1, gz)
 			enemies.append(e)
 		show_banner("MONSTER-TEST: ALL 14 NEW SKINS", Color(0.28, 1.0, 0.72))
@@ -2221,6 +2216,9 @@ func spawn_wave(w: int) -> void:
 			"katana_ninja" if (w >= 4 and slot == 1) else (
 			"shotgun_flanker" if (w >= 8 and slot == 0) else (
 			"heavy" if (w >= 16 and slot == 3) else "trooper"))))
+		var monster_chance: float = 0.45 if current_level in ["cave", "cellar", "subway", "disco"] else 0.22
+		if etype == "trooper" and randf() < monster_chance:
+			etype = "monster_rusher"
 		var e := Enemy.new()
 		add_child(e)
 		e.setup(etype, w, self, player)
