@@ -4,7 +4,14 @@ class_name Enemy
 ## Articulated 3D Enemy (Trooper / Heavy / Quadcopter Drone) with full environment
 ## collision, line-of-sight raycast, enemy separation, walk animation & 2.5x headshots.
 
-var enemy_type: String = "trooper" # "trooper", "heavy", "super_heavy", "drone", "support_drone", "shield_breacher", "laser_sniper", "katana_ninja", "kamikaze", "shotgun_flanker"
+static var _monster_volume_cache: Dictionary = {}
+var monster_speed: float = 3.95
+var monster_dmg_mult: float = 1.0
+var monster_kb_resist: float = 1.0
+var monster_attack_cd: float = 1.05
+var monster_reach: float = 2.6
+var monster_volume: float = 0.90
+var enemy_type: String = "trooper" # "trooper", "heavy", "super_heavy", "drone", "support_drone", "shield_breacher", "laser_sniper", "katana_ninja", "kamikaze", "shotgun_flanker", "monster_rusher"
 var custom_model_path: String = "" # Optional Mixamo FBX override (e.g. Character_Killer.fbx / Character_Monster.fbx)
 static var _soldier_hips_q: Quaternion = Quaternion.IDENTITY
 static var _soldier_hips_pos: Vector3 = Vector3(-0.1602, 1.147488, 106.1308)
@@ -212,6 +219,7 @@ func setup(p_type: String, p_wave: int, p_main: Node, p_player: CharacterBody3D)
 		max_hp = 120.0 + p_wave * 8.0
 	elif enemy_type == "monster_rusher":
 		max_hp = 80.0 + p_wave * 4.5
+		_apply_monster_volume_scaling()
 	elif enemy_type == "katana_ninja":
 		max_hp = 75.0 + p_wave * 4.0
 	elif enemy_type == "kamikaze":
@@ -436,6 +444,51 @@ func _build_humanoid_rig(s: float) -> void:
 		bdec.modulate = Color(1, 1, 1, 0.68)
 		bdec.cull_mask = 1
 		add_child(bdec)
+
+func _measure_model_volume(path: String) -> float:
+	if _monster_volume_cache.has(path):
+		return float(_monster_volume_cache[path])
+	var vol := 0.90
+	if path != "" and ResourceLoader.exists(path):
+		var ps: PackedScene = load(path)
+		if ps != null:
+			var inst := ps.instantiate()
+			var aabb := _collect_mesh_aabb(inst)
+			var sc: float = float(CUSTOM_MODEL_SCALES.get(path.get_file(), 0.42))
+			if aabb.size != Vector3.ZERO:
+				var sz := aabb.size * sc
+				vol = maxf(0.2, sz.x * sz.y * sz.z)
+			inst.free()
+	_monster_volume_cache[path] = vol
+	return vol
+
+func _collect_mesh_aabb(n: Node) -> AABB:
+	var res := AABB()
+	var first := true
+	if n is MeshInstance3D and (n as MeshInstance3D).mesh != null:
+		res = (n as MeshInstance3D).mesh.get_aabb()
+		first = false
+	for c in n.get_children():
+		var sub := _collect_mesh_aabb(c)
+		if sub.size != Vector3.ZERO:
+			if first:
+				res = sub; first = false
+			else:
+				res = res.merge(sub)
+	return res
+
+func _apply_monster_volume_scaling() -> void:
+	monster_volume = _measure_model_volume(custom_model_path)
+	var vol_ratio := clampf(monster_volume / 0.90, 0.35, 3.5)
+	max_hp *= pow(vol_ratio, 0.75)
+	hp = max_hp
+	monster_speed = clampf(3.95 * pow(1.0 / vol_ratio, 0.32), 2.5, 5.4)
+	monster_dmg_mult = pow(vol_ratio, 0.35)
+	monster_kb_resist = clampf(1.0 / vol_ratio, 0.35, 1.35)
+	monster_attack_cd = clampf(1.05 * pow(vol_ratio, 0.25), 0.75, 1.38)
+	monster_reach = 3.1 if monster_volume >= 1.8 else 2.6
+	if monster_volume >= 1.8:
+		move_role = MoveRole.DIRECT # Heavy Brute marches straight at player!
 
 func is_monster_skin() -> bool:
 	return enemy_type == "monster_rusher" or custom_model_path.contains("Character_Monster")
@@ -1055,7 +1108,7 @@ func take_damage(amount: float, is_headshot: bool = false, hit_pos: Vector3 = Ve
 			_add_bullet_wound(hit_pos, hit_dir)
 	if enemy_type != "drone" and not is_fire:
 		var back := hit_dir.normalized() if hit_dir.length_squared() > 0.01 else ((global_position - player_ref.global_position).normalized() if player_ref != null else Vector3.ZERO)
-		var kb := 16.0 if last_hit_kind == "nail" else (5.5 if is_headshot else 3.2)
+		var kb := (16.0 if last_hit_kind == "nail" else (5.5 if is_headshot else 3.2)) * (monster_kb_resist if enemy_type == "monster_rusher" else 1.0)
 		velocity += Vector3(back.x, 0, back.z) * kb
 
 	# Limb dismemberment:
@@ -1402,7 +1455,14 @@ func _sever_limb(limb_key: String, bone_name: String, hit_pos: Vector3, hit_dir:
 		return
 
 	# Roadmap 1.5: On custom Killer/Monster skins, never spawn mismatched Soldier.glb helmet/limb meshes!
-	if custom_model_path != "":
+	# For Killer headshots, spawn their OWN extracted masked head mesh (assets/models/heads/<skin>_head.res)!
+	var custom_head_path := ""
+	if custom_model_path != "" and limb_key == "head":
+		var stem := custom_model_path.get_file().get_basename().to_lower()
+		var cand := "res://assets/models/heads/%s_head.res" % stem
+		if ResourceLoader.exists(cand):
+			custom_head_path = cand
+	if custom_model_path != "" and custom_head_path == "":
 		if main_ref != null:
 			var idir_c := hit_dir.normalized() if hit_dir.length_squared() > 0.01 else Vector3.UP
 			main_ref.spawn_blood_spray(hit_pos if hit_pos != Vector3.ZERO else global_position + Vector3(0, 1.3, 0), limb_key == "head", idir_c)
@@ -1428,11 +1488,14 @@ func _sever_limb(limb_key: String, bone_name: String, hit_pos: Vector3, hit_dir:
 	var mi := MeshInstance3D.new()
 	var cmat := StandardMaterial3D.new()
 	if limb_key == "head":
-		# Real extracted Soldier.glb head mesh (with original UVs & armor texture!)
-		var head_res: Mesh = load("res://assets/models/soldier_head.res")
+		# Real extracted head mesh (Killer's own masked head OR Soldier.glb head!)
+		var head_res: Mesh = load(custom_head_path if custom_head_path != "" else "res://assets/models/soldier_head.res")
 		if head_res != null:
 			mi.mesh = head_res
-			mi.scale = Vector3.ONE * (1.5 if enemy_type == "assault_giant" else (1.38 if enemy_type == "super_heavy" else (1.18 if enemy_type == "heavy" else 1.0)))
+			if custom_head_path != "":
+				mi.scale = Vector3.ONE * (1.5 if enemy_type == "assault_giant" else (1.38 if enemy_type == "super_heavy" else (1.18 if enemy_type == "heavy" else 1.0)))
+			else:
+				mi.scale = Vector3.ONE * (1.5 if enemy_type == "assault_giant" else (1.38 if enemy_type == "super_heavy" else (1.18 if enemy_type == "heavy" else 1.0)))
 	else:
 		# Real extracted Soldier.glb limb meshes (original UVs & armor textures — zero fake capsule sausages!)
 		var mapped_key := limb_key
@@ -2234,8 +2297,9 @@ func _physics_process(delta: float) -> void:
 	if not dying and stun_timer <= 0.0 and player_ref != null and ai_role == "rusher" and enemy_type not in ["drone", "support_drone", "kamikaze", "katana_ninja"]:
 		var r_dy := absf(global_position.y - player_ref.global_position.y)
 		var r_dist := global_position.distance_to(player_ref.global_position)
-		if r_dist < 2.6 and r_dy < 1.8 and fire_timer <= 0.0:
-			fire_timer = 1.05
+		var r_reach := monster_reach if enemy_type == "monster_rusher" else 2.6
+		if r_dist < r_reach and r_dy < 1.8 and fire_timer <= 0.0:
+			fire_timer = monster_attack_cd if enemy_type == "monster_rusher" else 1.05
 			shoot_anim_timer = 0.45
 			var melee_clips := ["schwarz/punch_jab", "schwarz/punch_cross", "schwarz/gunfu_kick"]
 			var mclip: String = melee_clips[randi() % melee_clips.size()]
@@ -2245,11 +2309,11 @@ func _physics_process(delta: float) -> void:
 			var push_dir := (player_ref.global_position - global_position)
 			push_dir.y = 0.0
 			push_dir = push_dir.normalized() if push_dir.length_squared() > 0.01 else -global_transform.basis.z
-			var melee_dmg := (16.0 if enemy_type == "super_heavy" else 10.0) * dmg_mult
+			var melee_dmg := (16.0 if enemy_type == "super_heavy" else (10.0 * monster_dmg_mult if enemy_type == "monster_rusher" else 10.0)) * dmg_mult
 			if player_ref.has_method("take_damage"):
 				player_ref.take_damage(melee_dmg, push_dir)
 			if "velocity" in player_ref:
-				player_ref.velocity += push_dir * (8.5 if enemy_type == "super_heavy" else 5.0)
+				player_ref.velocity += push_dir * (8.5 if (enemy_type == "super_heavy" or (enemy_type == "monster_rusher" and monster_volume >= 1.8)) else 5.0)
 			if main_ref != null:
 				main_ref.play_sfx_at("claw", global_position, -2.0, 22.0)
 
@@ -2305,7 +2369,7 @@ func _physics_process(delta: float) -> void:
 	else:
 		# Extra sluggishness in deep Bullet Time so enemies can never out-walk slow-mo bullets!
 		var bt_enemy_scale: float = lerpf(1.0, 0.44, main_ref.bt_blend) if (main_ref != null and "bt_blend" in main_ref) else 1.0 # +20% enemy BT movement penalty (0.55 -> 0.44)
-		var spd := (3.95 if enemy_type == "monster_rusher" else (2.31 if enemy_type == "heavy" else 3.43)) * (0.32 if stumble_timer > 0.0 else 1.0) * (0.42 if ai_state == "suppressed" else 1.0) * bt_enemy_scale # monster_rusher sprints faster!
+		var spd := (monster_speed if enemy_type == "monster_rusher" else (2.31 if enemy_type == "heavy" else 3.43)) * (0.32 if stumble_timer > 0.0 else 1.0) * (0.42 if ai_state == "suppressed" else 1.0) * bt_enemy_scale # Volume-scaled monster_rusher speed!
 		var sq: Node = main_ref.squad if main_ref != null else null
 		var my_id := get_instance_id()
 
