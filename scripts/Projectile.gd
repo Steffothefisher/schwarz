@@ -8,6 +8,7 @@ var bounces_left: int = 3
 var stuck_target: Node3D = null
 var stuck_offset: Vector3 = Vector3.ZERO
 var stuck_fuse: float = 0.75 # 40% shorter (1.25 -> 0.75)
+var knife_dist_traveled: float = 0.0
 var gravity_drop: float = 9.8
 var pierce_walls: bool = false
 var from_player: bool = true
@@ -33,11 +34,15 @@ func setup(p_kind: String, p_origin: Vector3, p_vel: Vector3, p_from_player: boo
 
 	# Attach hybrid Ribbon-Trail + subtle Sonic Shockwave Rings (skip player bullet trails when >= 20 live enemies!)
 	var skip_player_trail: bool = (from_player and kind == "bullet" and main_ref != null and main_ref.has_method("is_high_enemy_load") and main_ref.is_high_enemy_load())
-	if not skip_player_trail and kind in ["bullet", "rocket", "grenade", "nail", "arrow", "explosive_bolt", "fire_bolt", "molotov", "sticky"]:
+	if not skip_player_trail and kind in ["bullet", "rocket", "grenade", "nail", "arrow", "explosive_bolt", "fire_bolt", "molotov", "sticky", "shuriken"]:
 		var tr_script: GDScript = load("res://scripts/ProjectileTrail.gd")
 		var tr := tr_script.new() as Node3D
 		tr.name = "ProjectileTrail"
-		if kind in ["rocket", "grenade", "molotov", "explosive_bolt", "fire_bolt", "sticky"]:
+		if kind == "shuriken":
+			tr.set("trail_color", Color(0.75, 0.92, 1.0, 0.55)) # Sleek icy silver-cyan ninja trail!
+			tr.set("ring_interval_dist", 6.0)
+			tr.set("ring_alpha", 0.14)
+		elif kind in ["rocket", "grenade", "molotov", "explosive_bolt", "fire_bolt", "sticky"]:
 			tr.set("trail_color", Color(1.0, 0.55, 0.2, 0.70)) # Warm orange for explosives!
 			tr.set("ring_interval_dist", 2.5)
 			tr.set("ring_alpha", 0.34)
@@ -313,6 +318,7 @@ static func build_tactical_knife() -> Node3D:
 func _build_knife_visual() -> void:
 	visual_mesh = build_tactical_knife()
 	visual_mesh.scale = Vector3.ONE * 1.35
+	visual_mesh.rotation = Vector3(PI, 0.0, PI * 0.5) # Blade backward (PI) + vertical thin-edge slicing (Z = 90 deg)!
 	add_child(visual_mesh)
 
 static func build_tactical_shuriken() -> Node3D:
@@ -720,7 +726,14 @@ func _physics_process(delta: float) -> void:
 		velocity.y -= 0.7 * gscale * delta # +50% precision rocket arc
 	elif kind == "knife":
 		velocity.y -= 6.75 * gscale * delta # +50% precision knife arc
-		rotate_x(7.0 * delta) # Calm readable throwing-knife flip (was 18.0)
+		knife_dist_traveled += velocity.length() * delta
+		if velocity.length_squared() > 0.01:
+			var k_fwd := velocity.normalized()
+			if absf(k_fwd.dot(Vector3.UP)) < 0.98:
+				look_at(global_position + k_fwd, Vector3.UP)
+		if visual_mesh != null:
+			# Starts blade-backward (PI), thin-edge vertical (Z = 90 deg); half spin: 1 full 360° flip every 10.0 m!
+			visual_mesh.rotation = Vector3(-(PI + (knife_dist_traveled / 10.0) * TAU), 0.0, PI * 0.5)
 	elif kind == "boomerang":
 		rotate_y(24.0 * delta)
 		if not returning and life < 2.15:
@@ -934,7 +947,7 @@ func _physics_process(delta: float) -> void:
 				stuck_offset = Vector3.ZERO
 			global_position = hit_pos
 			velocity = Vector3.ZERO
-			main_ref.play_sfx("radio")
+			main_ref.play_sfx("sticky_attach", -24.0) # Deep muffled sticky thud at 10% volume!
 			return
 		elif kind == "shuriken":
 			if collider != null and collider.has_method("take_damage"):

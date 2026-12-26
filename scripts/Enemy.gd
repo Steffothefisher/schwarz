@@ -841,11 +841,14 @@ func _make_box(sz: Vector3, pos: Vector3, mat: Material, parent: Node) -> MeshIn
 	return mi
 
 func is_headshot_pos(hit_pos: Vector3) -> bool:
-	if enemy_type == "drone" or head_node == null:
+	if enemy_type == "drone" or enemy_type == "support_drone" or head_node == null:
 		return false
 	var head_rad: float = 0.24 if enemy_type == "assault_giant" else (0.22 if enemy_type == "super_heavy" else (0.19 if enemy_type == "heavy" else 0.16))
-	var head_center: Vector3 = head_node.global_position + Vector3(0, 0.08, 0)
-	return hit_pos.distance_to(head_center) < head_rad
+	var head_center: Vector3 = head_node.global_position + Vector3(0.0, 0.08, 0.0)
+	# Transform into enemy local space so capsule front-surface Z offset (0.26 m) & forward-leaning Monsters never reject dead-center forehead shots!
+	var l_hit: Vector3 = global_transform.basis.inverse() * (hit_pos - head_center)
+	var xy_dist: float = Vector2(l_hit.x, l_hit.y).length()
+	return xy_dist < head_rad and absf(l_hit.z) < 0.62
 
 func promote_to_level2() -> void:
 	# Veteran +1 level (replaces overflow beyond MAX_ENEMIES = 40 without inflating size!)
@@ -1099,21 +1102,22 @@ func take_damage(amount: float, is_headshot: bool = false, hit_pos: Vector3 = Ve
 			arm_clutch_side = -1.0 if rel_local.x < 0.0 else 1.0
 			fire_timer = maxf(fire_timer, 0.85) # Briefly stops shooting to clutch wounded arm!
 	hit_flash = 0.0 # Roadmap 1.2: disabled white emissive hit-flash!
-	hit_overlay_timer = 0.30 # 0.25–0.35s stagger reaction window
+	hit_overlay_timer = 0.24 # Crisp procedural directional upper-body flinch (no stiff full-body clip pop!)
 	hit_overlay_side = 1.0 if randf() > 0.5 else -1.0
-	if not dying and hp > 0.0 and anim_player != null and enemy_type != "drone" and enemy_type != "support_drone":
-		var flinch_clip := "schwarz/hit_head" if is_headshot else "schwarz/hit_chest"
-		if not is_headshot and hit_pos != Vector3.ZERO:
-			var r_loc: Vector3 = global_transform.basis.inverse() * (hit_pos - global_position)
-			var r_y: float = hit_pos.y - global_position.y
-			if r_y < 1.08:
-				flinch_clip = "schwarz/hit_stomach"
-			elif absf(r_loc.x) > 0.16:
-				flinch_clip = "schwarz/hit_shoulder_l" if r_loc.x < 0.0 else "schwarz/hit_shoulder_r"
-		if anim_player.has_animation(flinch_clip):
-			anim_player.play(flinch_clip, 0.05)
-			current_anim = flinch_clip
-	squash_y = 0.82 # Crisp impact compression!
+	if not dying and hp > 0.0 and cached_skel != null and enemy_type != "drone" and enemy_type != "support_drone":
+		# Directional procedural flinch driven by exact bullet direction (keeps legs/running/aiming natural!)
+		var loc_hit_dir: Vector3 = global_transform.basis.inverse() * (hit_dir.normalized() if hit_dir.length_squared() > 0.01 else Vector3.BACK)
+		var f_bone := "mixamorig_Head" if is_headshot else "mixamorig_Spine2"
+		var f_idx := cached_skel.find_bone(f_bone)
+		if f_idx >= 0:
+			hit_recoil_skel = cached_skel
+			hit_recoil_bone = f_bone
+			hit_recoil_base = cached_skel.get_bone_pose_rotation(f_idx)
+			var f_pitch := clampf(-loc_hit_dir.z * (0.48 if is_headshot else 0.34), -0.45, 0.45)
+			var f_roll := clampf(loc_hit_dir.x * 0.32, -0.32, 0.32)
+			hit_recoil_euler = Vector3(f_pitch, f_roll * 0.65, f_roll)
+			hit_recoil_timer = 0.22
+	squash_y = 0.90 # Subtle impact compression (was 0.82 which ballooned waist!)
 	fire_timer = maxf(fire_timer, 0.30) # Crisp 0.30s shooting pause on hit!
 	if not dying:
 		ai_fsm_state = "STAGGER"
@@ -1173,6 +1177,8 @@ func take_damage(amount: float, is_headshot: bool = false, hit_pos: Vector3 = Ve
 				var scored: Array = []
 				var force_any := (hp <= 0.0) # Guaranteed dismemberment on EVERY kill (no strict cutoff!)
 				for c in candidates:
+					if is_headshot and c[0] == "neck":
+						continue # Non-lethal headshot must never insta-kill via neck sever while leaving head attached!
 					if severed_limbs.has(c[0]):
 						continue
 					var bi := dskel.find_bone(c[1])
@@ -2119,9 +2125,9 @@ func _physics_process(delta: float) -> void:
 		hit_recoil_timer = maxf(0.0, hit_recoil_timer - delta)
 		var bidx := hit_recoil_skel.find_bone(hit_recoil_bone)
 		if bidx >= 0:
-			var w := hit_recoil_timer / 0.28
+			var w := pow(clampf(hit_recoil_timer / 0.22, 0.0, 1.0), 1.4)
 			var cur_q := hit_recoil_skel.get_bone_pose_rotation(bidx)
-			hit_recoil_skel.set_bone_pose_rotation(bidx, cur_q * Quaternion.from_euler(hit_recoil_euler * minf(1.2, w)))
+			hit_recoil_skel.set_bone_pose_rotation(bidx, cur_q * Quaternion.from_euler(hit_recoil_euler * w))
 
 	# Roadmap 1.8: Keep all humanoid enemy heads scaled down by -15% (0.85), unless severed! (uses cached_skel!)
 	if enemy_type != "drone" and enemy_type != "support_drone" and cached_skel != null and is_instance_valid(cached_skel):

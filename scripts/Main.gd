@@ -1796,9 +1796,9 @@ func _save_highscore() -> void:
 		cfg.set_value("stats", "best_score", best_score)
 		cfg.save("user://highscore.cfg")
 
-func play_sfx(clip_name: String) -> void:
+func play_sfx(clip_name: String, vol_db: float = -4.0) -> void:
 	if sfx != null:
-		sfx.play(clip_name)
+		sfx.play(clip_name, vol_db)
 
 func play_sfx_at(clip_name: String, world_pos: Vector3, base_vol_db: float = -4.0, max_dist: float = 48.0) -> void:
 	if sfx == null:
@@ -3658,7 +3658,13 @@ func _process(delta: float) -> void:
 			var pos_now := bullet_cam_start.lerp(bullet_cam_target, bullet_cam_t)
 			if is_instance_valid(bullet_cam_slug):
 				bullet_cam_slug.position = pos_now
-				if not bullet_cam_is_arrow and not bullet_cam_is_knife:
+				if bullet_cam_is_knife:
+					var dist_k := bullet_cam_start.distance_to(pos_now)
+					_safe_look_at(bullet_cam_slug, bullet_cam_target)
+					# Exact same R_x * R_z order as Projectile.gd normal throw!
+					bullet_cam_slug.rotate_object_local(Vector3.RIGHT, -(PI + (dist_k / 10.0) * TAU))
+					bullet_cam_slug.rotate_object_local(Vector3.BACK, PI * 0.5)
+				elif not bullet_cam_is_arrow:
 					bullet_cam_slug.rotate_object_local(Vector3.UP, real_dt * 24.0)
 			if is_instance_valid(bullet_cam_node):
 				var cam_off := -bullet_cam_dir * 1.15 + side * (0.24 * (1.0 - bullet_cam_t * 0.4)) + Vector3(0, 0.14, 0)
@@ -4005,7 +4011,7 @@ func _process(delta: float) -> void:
 						sp_p.stuck_target = tgt
 						sp_p.stuck_offset = Vector3(0.0, 1.15, 0.0)
 						sp_p.stuck_fuse = 0.75 # 40% shorter (1.25 -> 0.75)
-						play_sfx("radio")
+						play_sfx("sticky_attach", -24.0) # Deep muffled sticky thud at 10% volume!
 						show_banner("LANDSHARK STICKY ARMED!", Color(0.22, 0.98, 0.48))
 					else:
 						play_sfx("claw") # Snappy shark breach bite instead of explosion SFX

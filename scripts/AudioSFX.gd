@@ -88,6 +88,7 @@ func _ready() -> void:
 	if fch_w != null:
 		clips["fire_crossbow_hit"] = fch_w
 	clips["radio"] = _make_synth(0.09, 1320.0, 1760.0, 0.12, "square")
+	clips["sticky_attach"] = _make_synth(0.095, 190.0, 72.0, 0.22, "sine") # Deep muffled sticky thud!
 	clips["callout_danger"] = _make_callout_danger()
 	clips["callout_flank"] = _make_synth(0.14, 1480.0, 1020.0, 0.16, "triangle")
 	clips["whistle"] = _make_dog_whistle()

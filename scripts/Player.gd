@@ -223,6 +223,10 @@ var flashlight: SpotLight3D = null
 var flashlight_on: bool = true
 var knife_arc_mesh: MeshInstance3D = null
 var knife_arc_im: ImmediateMesh = null
+var knife_arc_marker: MeshInstance3D = null
+var knife_arc_marker_mat: StandardMaterial3D = null
+var knife_arc_mat: ShaderMaterial = null
+var knife_arc_alpha: float = 0.0
 var rig_root: Node3D = null
 var anim_player: AnimationPlayer = null
 var anim_tree: AnimationTree = null
@@ -1054,19 +1058,56 @@ func _build_camera_rig() -> void:
 	flashlight.visible = flashlight_on
 	camera.add_child(flashlight)
 
-	# Throwing-knife trajectory arc preview line (20% opacity, ONLY visible when weapon == "knife"!)
+	# Tactical Radar-Mint dashed shader trajectory ribbon (Aim/Bullet-Time only, 0.15s fade, 3.8m hint!)
 	knife_arc_im = ImmediateMesh.new()
 	knife_arc_mesh = MeshInstance3D.new()
 	knife_arc_mesh.mesh = knife_arc_im
 	knife_arc_mesh.top_level = true
 	knife_arc_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var ka_mat := StandardMaterial3D.new()
-	ka_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	ka_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	ka_mat.albedo_color = Color(0.92, 0.96, 1.0, 0.20)
-	knife_arc_mesh.material_override = ka_mat
+	var ka_shader := Shader.new()
+	ka_shader.code = """
+shader_type spatial;
+render_mode unshaded, blend_add, depth_draw_never, cull_disabled;
+
+uniform vec4 tint : source_color = vec4(0.45, 0.92, 0.80, 0.28);
+uniform float fade_end = 0.35;
+uniform float speed = 1.8;
+uniform float alpha_mult : hint_range(0.0, 1.0) = 1.0;
+
+void fragment() {
+	float start_fade = smoothstep(0.0, 0.08, UV.x);
+	float end_fade = 1.0 - smoothstep(0.12, fade_end, UV.x);
+	float pulse = 0.75 + 0.25 * sin(UV.x * 28.0 - TIME * speed * 6.28);
+	float width = pow(max(1.0 - abs(UV.y - 0.5) * 2.0, 0.0), 3.0);
+	ALBEDO = tint.rgb;
+	ALPHA = tint.a * start_fade * end_fade * pulse * width * alpha_mult;
+}
+"""
+	knife_arc_mat = ShaderMaterial.new()
+	knife_arc_mat.shader = ka_shader
+	knife_arc_mat.set_shader_parameter("tint", Color(0.45, 0.92, 0.80, 0.28))
+	knife_arc_mat.set_shader_parameter("alpha_mult", 0.0)
+	knife_arc_mesh.material_override = knife_arc_mat
 	knife_arc_mesh.visible = false
 	add_child(knife_arc_mesh)
+
+	knife_arc_marker = MeshInstance3D.new()
+	var m_torus := TorusMesh.new()
+	m_torus.inner_radius = 0.042 # Half size (was 0.085)
+	m_torus.outer_radius = 0.062 # Half size (was 0.125)
+	m_torus.rings = 18
+	m_torus.ring_segments = 8
+	knife_arc_marker.mesh = m_torus
+	knife_arc_marker.top_level = true
+	knife_arc_marker.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	knife_arc_marker_mat = StandardMaterial3D.new()
+	knife_arc_marker_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	knife_arc_marker_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	knife_arc_marker_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	knife_arc_marker_mat.albedo_color = Color(0.32, 0.94, 1.0, 0.65)
+	knife_arc_marker.material_override = knife_arc_marker_mat
+	knife_arc_marker.visible = false
+	add_child(knife_arc_marker)
 
 func _make_box(sz: Vector3, pos: Vector3, mat: Material, parent: Node) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
@@ -2171,14 +2212,11 @@ func _physics_process(delta: float) -> void:
 		fire_cooldown = 0.42 if infinite_fire else 0.56
 		recoil = 0.22
 		main_ref.play_sfx("claw")
-		shuriken_burst_dir = dir
-		_queue_throw(func():
-			if main_ref != null and is_instance_valid(main_ref):
-				var sho := _get_throw_origin()
-				var shd := (aim - sho).normalized()
-				main_ref.spawn_shuriken(sho + shd * 0.4, shd * 48.0 + Vector3(0, 0.55, 0)) # Tight 3-star forward line like throwing knife!
-		)
-		shuriken_burst_left = 2
+		var sh_orig := _get_weapon_muzzle_origin(0.45)
+		var sh_dir := (aim - sh_orig).normalized()
+		shuriken_burst_dir = sh_dir
+		main_ref.spawn_shuriken(sh_orig, sh_dir * 52.0 + Vector3(0.0, 0.45, 0.0)) # Shot #1 immediately with pistol_shoot!
+		shuriken_burst_left = 2 # Shots #2 & #3 follow cleanly at +0.065s & +0.130s!
 		shuriken_burst_timer = 0.065
 	elif weapon == "flamethrower":
 		fire_cooldown = 0.055
@@ -2346,7 +2384,7 @@ func _physics_process(delta: float) -> void:
 		main_ref.spawn_smoke_puff(origin - dir * 0.9, 0.85, Color(0.65, 0.65, 0.68, 0.14)) # Very transparent rear backblast wisp
 		main_ref.show_banner("ROCKET ∞!" if infinite_fire else ("ROCKET! (%d left)" % rockets), Color(0.98, 0.5, 0.12))
 	# Trigger upper-body pistol_shoot animation only when upright (avoids Spine/Spine1 twist on crouch/slide/roll!)
-	if current_anim_state not in ["crouch", "slide", "roll"] and shootdodge_timer <= 0.0 and weapon not in ["revolver", "silenced_pistol", "dualswords", "melee_fists", "riot_shield", "knife", "boomerang", "molotov", "shuriken", "sticky", "landshark_sticky", "dog", "force_push"]:
+	if current_anim_state not in ["crouch", "slide", "roll"] and shootdodge_timer <= 0.0 and weapon not in ["revolver", "silenced_pistol", "dualswords", "melee_fists", "riot_shield", "knife", "boomerang", "molotov", "sticky", "landshark_sticky", "dog", "force_push"]:
 		play_action_anim("pistol_shoot")
 
 func is_crouching_now() -> bool:
@@ -2491,9 +2529,9 @@ func _physics_process(delta: float) -> void:
 			shuriken_burst_left -= 1
 			shuriken_burst_timer = 0.065
 			var b_dir := shuriken_burst_dir.normalized()
-			var b_orig := _get_throw_origin() + b_dir * 0.4
+			var b_orig := _get_weapon_muzzle_origin(0.45)
 			main_ref.play_sfx("claw")
-			main_ref.spawn_shuriken(b_orig, b_dir * 48.0 + Vector3(0, 0.55, 0))
+			main_ref.spawn_shuriken(b_orig, b_dir * 52.0 + Vector3(0.0, 0.45, 0.0))
 
 	# Gamepad Right Stick camera look (axis 2 = X, axis 3 = Y)
 	var rx := Input.get_joy_axis(0, JOY_AXIS_RIGHT_X)
@@ -2561,10 +2599,13 @@ func _physics_process(delta: float) -> void:
 			var grav_val := 28.0 if velocity.y > 0.0 else 47.6
 			velocity.y -= grav_val * grav_mult * player_dt
 
-	# Update throwing-knife trajectory arc (ONLY visible while weapon == "knife", 20% opacity!)
+	# Update tactical throwing-knife trajectory ribbon:
+	# Aim-only / Bullet-Time smooth 0.15s fade + Hitman/Splinter-Cell short 3.8m directional hint!
 	if knife_arc_mesh != null and knife_arc_im != null:
+		var want_arc: bool = (weapon == "knife" and (main_ref == null or not main_ref.bullet_cam_active) and (bt_active or _is_alt_held()))
+		knife_arc_alpha = move_toward(knife_arc_alpha, 1.0 if want_arc else 0.0, raw_dt * 8.0) # Crisp 0.125s fade
 		knife_arc_im.clear_surfaces()
-		if weapon == "knife" and (main_ref == null or not main_ref.bullet_cam_active):
+		if knife_arc_alpha > 0.01:
 			var ko := _get_throw_origin()
 			var k_aim := _get_aim_point()
 			var k_dir := (k_aim - ko).normalized()
@@ -2575,25 +2616,58 @@ func _physics_process(delta: float) -> void:
 			var kg: float = 6.75 * (main_ref.gravity_scale if (main_ref != null and "gravity_scale" in main_ref) else 1.0)
 			var kp := ko
 			var sp_ka := get_world_3d().direct_space_state
-			knife_arc_mesh.visible = true
-			knife_arc_im.surface_begin(Mesh.PRIMITIVE_LINE_STRIP)
-			knife_arc_im.surface_add_vertex(kp)
-			for _si in range(28):
-				var next_p := kp + kv * 0.055
-				kv.y -= kg * 0.055
+			var pts: Array[Vector3] = [kp]
+			var arc_len := 0.0
+			var max_arc_len := 12.0 # fade_end=0.35 shows the first ~4.2m cleanly; impact_marker tracks real hit!
+			var hit_enemy := false
+			var hit_normal := Vector3.UP
+			var has_hit := false
+			for _si in range(32):
+				var next_v := kv + Vector3.DOWN * kg * 0.025
+				var next_p := kp + (kv + next_v) * 0.5 * 0.025 # Midpoint integration!
+				var seg_len := kp.distance_to(next_p)
 				if sp_ka != null:
 					var qka := PhysicsRayQueryParameters3D.create(kp, next_p)
 					qka.collision_mask = 1 | 4
 					qka.exclude = [get_rid()]
 					var hit_ka := sp_ka.intersect_ray(qka)
 					if not hit_ka.is_empty():
-						knife_arc_im.surface_add_vertex(hit_ka["position"] as Vector3)
+						pts.append(hit_ka["position"] as Vector3)
+						hit_normal = (hit_ka["normal"] as Vector3).normalized()
+						hit_enemy = (hit_ka["collider"] is Enemy)
+						has_hit = true
 						break
-				knife_arc_im.surface_add_vertex(next_p)
+				pts.append(next_p)
+				arc_len += seg_len
 				kp = next_p
-			knife_arc_im.surface_end()
+				kv = next_v
+				if arc_len >= max_arc_len:
+					break
+			var base_col := Color(1.0, 0.24, 0.20) if hit_enemy else Color(0.45, 0.92, 0.80)
+			if knife_arc_mat != null:
+				knife_arc_mat.set_shader_parameter("tint", Color(base_col.r, base_col.g, base_col.b, 0.28))
+				knife_arc_mat.set_shader_parameter("alpha_mult", knife_arc_alpha)
+			var cam_pos := camera.global_position if camera != null else ko
+			var anim_phase_k := Time.get_ticks_msec() * 0.008
+			var n_pts := pts.size()
+			if knife_arc_mesh != null:
+				knife_arc_mesh.visible = false # Trajectory ribbon removed — only half-size impact ring!
+			if knife_arc_marker != null:
+				knife_arc_marker.visible = has_hit
+				if has_hit:
+					var mpos := pts[n_pts - 1] + hit_normal * 0.02
+					var up_ref := Vector3.UP if absf(hit_normal.dot(Vector3.UP)) < 0.92 else Vector3.FORWARD
+					var x_ax := hit_normal.cross(up_ref).normalized()
+					var z_ax := x_ax.cross(hit_normal).normalized()
+					knife_arc_marker.global_transform = Transform3D(Basis(x_ax, hit_normal, z_ax), mpos)
+					var pulse := 1.0 + sin(anim_phase_k * 1.4) * 0.12
+					knife_arc_marker.scale = Vector3.ONE * (lerpf(0.6, 1.0, knife_arc_alpha) * pulse * (1.25 if hit_enemy else 0.9))
+					if knife_arc_marker_mat != null:
+						knife_arc_marker_mat.albedo_color = Color(base_col.r, base_col.g, base_col.b, (0.72 if hit_enemy else 0.48) * knife_arc_alpha)
 		else:
 			knife_arc_mesh.visible = false
+			if knife_arc_marker != null:
+				knife_arc_marker.visible = false
 
 	move_and_slide()
 	_update_spiral_unlocks()
