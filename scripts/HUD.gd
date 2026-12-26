@@ -70,6 +70,8 @@ const CROSSHAIR_NAMES := [
 var sniper_scope_ctrl: Control = null
 var radar_ctrl: RadarControl
 var radar_lbl: Label = null
+var fps_lbl: Label = null
+var _fps_update_cd: float = 0.0
 var pause_stats_lbl: Label
 var debug_panel: PanelContainer = null
 var debug_lbl: Label = null
@@ -189,6 +191,21 @@ void fragment() {
 	bc_mat.shader = bc_shader
 	bodycam_rect.material = bc_mat
 	add_child(bodycam_rect)
+
+	fps_lbl = Label.new()
+	fps_lbl.text = "FPS --"
+	fps_lbl.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	fps_lbl.offset_left = -108.0
+	fps_lbl.offset_right = -14.0
+	fps_lbl.offset_top = 56.0
+	fps_lbl.offset_bottom = 78.0
+	fps_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	fps_lbl.add_theme_font_size_override("font_size", 14)
+	fps_lbl.add_theme_color_override("font_color", Color(0.28, 0.96, 0.56))
+	fps_lbl.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.85))
+	fps_lbl.add_theme_constant_override("shadow_offset_x", 1)
+	fps_lbl.add_theme_constant_override("shadow_offset_y", 1)
+	add_child(fps_lbl)
 
 	bodycam_lbl = Label.new()
 	bodycam_lbl.text = "● REC  BODYCAM-04"
@@ -1594,6 +1611,14 @@ func hide_gameover() -> void:
 
 func _process(delta: float) -> void:
 	var raw_dt := delta / maxf(0.05, Engine.time_scale)
+	if fps_lbl != null:
+		_fps_update_cd -= raw_dt
+		if _fps_update_cd <= 0.0:
+			_fps_update_cd = 0.25
+			var f_now: int = int(Engine.get_frames_per_second())
+			fps_lbl.text = "%d FPS" % f_now
+			var fcol := Color(0.28, 0.96, 0.56) if f_now >= 60 else (Color(0.98, 0.80, 0.20) if f_now >= 30 else Color(1.0, 0.26, 0.22))
+			fps_lbl.add_theme_color_override("font_color", fcol)
 	if radar_lbl != null and main_ref != null and "current_level" in main_ref:
 		var rname := "MONSTER-TEST" if main_ref.current_level == "monster_test" else ("%s RADAR" % str(main_ref.current_level).to_upper().replace("_", " "))
 		if radar_lbl.text != rname:

@@ -15,7 +15,7 @@ Stand: **2026-12-26**
 ## 2. Combat, Treffer- & Ragdoll-Feinschliff
 - [x] **2.1** **Sniper-Sound überarbeiten** — `sniper` (`+5.5 dB`) & `sniper_headshot` (`+3.0 dB`) in `AudioSFX.gd` deutlich druckvoller abgemischt.
 - [x] **2.2** **Körperteile-Abtrennung & `Enemy.gd`-Timing** — 5/5 Headless-Tests PASS (`Soldier`, Knife-Headshot, Explosive-Crossbow-Gib, Killer-Headshot, Monster-Gib). Bugfix: `Main.gd:register_ragdoll()` / `ragdolls` auf `Array[Node3D]` umgestellt + `Gravity Gun`/Bowling-Loop abgesichert.
-- **2.3** **Gegner-Animation vs. Movespeed (Moonwalking)** — falls nach dem Rollback noch auffällig, clip-spezifische `speed_scale`-Referenzwerte gezielt und isoliert prüfen.
+- [x] **2.3** **Gegner-Animation vs. Movespeed (Moonwalking)** — clip-spezifische `ref_spd` in `Enemy.gd` (`sprint=5.6`, `jog/Run=3.8`, `strafe=3.1`, `crouch=1.6`), künstlichen `flank_boost` entfernt, `clampf(0.25, 1.85)` + weiches `lerpf`.
 - [x] **2.4** **Gegner-Verhalten im Ducken & Nachladen** — geduckte Gegner langsamer (`0.42×`), beim Nachladen stehen bleiben.
 - **2.5** **Explosions-/KI-Fairness (aus Rollback prüfen)** — Warnschuss beim Erstkontakt, Aim-Einpendelzeit (`aim_focus`), 130°-Sichtkegel-FOV (nur wenn gewünscht).
 

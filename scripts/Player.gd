@@ -296,21 +296,34 @@ func _build_articulated_rig() -> void:
 	accent_mat.emission = Color(0.22, 0.74, 0.97)
 	accent_mat.emission_energy_multiplier = 2.4
 
-	# Textured tactical character model (Soldier.glb â€” with zero-snap AnimationTree & in-place loops!)
-	var xbot_scene: PackedScene = load("res://assets/models/Soldier.glb")
+	# Custom Mixamo Player Skin (player_ch15.scn / Ch15 compressed with 1024x1024 textures + full A-pose->T-pose remapped schwarz_anim_lib!)
+	var xbot_scene: PackedScene = load("res://assets/models/player_ch15.scn")
+	var is_custom_player := (xbot_scene != null)
+	if xbot_scene == null:
+		xbot_scene = load("res://assets/models/Soldier.glb")
 	var skel: Skeleton3D = null
 	if xbot_scene != null:
 		var model: Node3D = xbot_scene.instantiate()
-		model.scale = Vector3.ONE * 1.18
-		model.rotation_degrees.y = 0.0 # Soldier.glb faces forward (-Z)
+		model.scale = Vector3.ONE * (1.15 if is_custom_player else 1.18)
+		model.rotation_degrees.y = 180.0 if is_custom_player else 0.0 # Ch18 faces +Z; Godot Player faces -Z!
 		rig_root.add_child(model)
-		_tint_player_meshes(model)
+		if not is_custom_player:
+			_tint_player_meshes(model)
 		skel = _find_skeleton(model)
 		player_skel = skel
-		if skel != null:
+		if skel != null and not is_custom_player:
 			_attach_trenchcoat_and_shades(skel)
 		anim_player = _find_anim_player(model)
 		if anim_player != null:
+			if is_custom_player and skel != null:
+				var raw_lib: AnimationLibrary = load("res://assets/animations/schwarz_anim_lib.tres") as AnimationLibrary
+				var tmp_e: Node = load("res://scripts/Enemy.gd").new()
+				var mapped_lib: AnimationLibrary = tmp_e.call("_get_remapped_lib", raw_lib, model, skel, "res://assets/models/player_ch15.scn")
+				tmp_e.free()
+				if mapped_lib != null:
+					if anim_player.has_animation_library(&"schwarz"):
+						anim_player.remove_animation_library(&"schwarz")
+					anim_player.add_animation_library(&"schwarz", mapped_lib)
 			for aname in ["Idle", "Walk", "Run", "idle", "run"]:
 				if anim_player.has_animation(aname):
 					var a := anim_player.get_animation(aname)
@@ -321,7 +334,7 @@ func _build_articulated_rig() -> void:
 								for ki in range(a.track_get_key_count(ti)):
 									var kv: Vector3 = a.track_get_key_value(ti, ki)
 									a.track_set_key_value(ti, ki, Vector3(0.0, kv.y, 0.0))
-			var start_a := "Idle" if anim_player.has_animation("Idle") else "idle"
+			var start_a := "Idle" if anim_player.has_animation("Idle") else ("schwarz/pistol_idle" if anim_player.has_animation(&"schwarz/pistol_idle") else "idle")
 			if anim_player.has_animation(start_a):
 				current_anim = start_a
 			_setup_animation_tree(model, anim_player)
@@ -783,7 +796,7 @@ func _setup_animation_tree(model: Node3D, ap: AnimationPlayer) -> void:
 		ap.add_animation_library(&"schwarz", schwarz_lib)
 
 	# Properly world-delta retargeted Quaternius UAL1/UAL2 clips (aligned to Character -90X & 180Y facing!)
-	var idle_clip: StringName = &"Idle"
+	var idle_clip: StringName = &"Idle" if ap.has_animation(&"Idle") else (&"schwarz/pistol_idle" if ap.has_animation(&"schwarz/pistol_idle") else &"schwarz/jog")
 	var walk_clip: StringName = &"Walk" if ap.has_animation(&"Walk") else idle_clip
 	var run_clip: StringName = &"schwarz/jog" if ap.has_animation(&"schwarz/jog") else (&"Run" if ap.has_animation(&"Run") else walk_clip)
 	var str_f: StringName = &"schwarz/jog" if ap.has_animation(&"schwarz/jog") else run_clip
@@ -1849,14 +1862,24 @@ func _throw_grenade() -> void:
 	)
 	main_ref.show_banner("GRENADE! (%d left)" % grenades, Color(0.29, 0.87, 0.5))
 
+func _get_weapon_muzzle_origin(forward_push: float = 0.58) -> Vector3:
+	# Unified barrel/hand muzzle origin for ALL weapons (standing, crouch, slide, shootdodge):
+	# always at the animated right hand and guaranteed >= 0.92m ahead of player center so bullets & flashes never clip inside the model!
+	var fwd := -global_transform.basis.z
+	var right := global_transform.basis.x
+	if right_hand_attach != null and is_instance_valid(right_hand_attach):
+		var hand_p := right_hand_attach.global_position
+		var rel_fwd := (hand_p - global_position).dot(fwd)
+		var extra_fwd := maxf(forward_push, 0.92 - rel_fwd)
+		return hand_p + fwd * extra_fwd
+	var is_sliding: bool = (slide_timer > 0.0) or (current_anim_state == "slide")
+	var h: float = 0.62 if is_sliding else (0.96 if current_anim_state == "crouch" else 1.42)
+	return global_position + Vector3(0.0, h, 0.0) + right * 0.28 + fwd * 0.95
+
 func _handle_attack() -> void:
 	if fire_cooldown > 0.0 or reload_timer > 0.0:
 		return
-	var crouch_k: Key = int(key_bindings.get("crouch", KEY_CTRL)) as Key
-	var crouch_b: int = int(joy_bindings.get("crouch", -1))
-	var crouching_now: bool = (current_anim_state in ["crouch", "slide"]) or Input.is_key_pressed(crouch_k) or (crouch_b >= 0 and Input.is_joy_button_pressed(0, crouch_b as JoyButton))
-	var gun_h: float = 0.96 if crouching_now else 1.48
-	var origin := global_position + Vector3(0, gun_h, 0)
+	var origin := _get_weapon_muzzle_origin(0.58)
 	var aim := _get_aim_point()
 	var dir := (aim - origin).normalized()
 
@@ -1875,7 +1898,7 @@ func _handle_attack() -> void:
 		var hand_off := global_transform.basis.x * (gun_hand * 0.048) # +50% precision
 		var gun_origin := origin + hand_off
 		var gun_dir := (aim - gun_origin).normalized()
-		muzzle_light.position = Vector3(gun_hand * 0.048, 1.48, -1.1)
+		muzzle_light.global_position = gun_origin
 		muzzle_light.light_energy = 5.2
 		muzzle_timer = 0.05
 		main_ref.play_sfx("shoot")
@@ -1898,11 +1921,11 @@ func _handle_attack() -> void:
 		shake = maxf(shake, 0.055)
 		var spread := Vector3(randf_range(-0.00625, 0.00625), randf_range(-0.005, 0.005), randf_range(-0.00625, 0.00625)) # +50% MG precision
 		var mg_dir := (dir + spread).normalized()
-		var mg_origin := origin + global_transform.basis.x * 0.175 - global_transform.basis.z * 0.95
-		muzzle_light.position = Vector3(0.175, 1.48, -1.1)
+		var mg_origin := _get_weapon_muzzle_origin(0.68)
+		muzzle_light.global_position = mg_origin
 		muzzle_light.light_energy = 4.6
 		muzzle_timer = 0.04
-		main_ref.play_sfx("rifle")
+		main_ref.play_sfx("assault_rifle")
 		main_ref.spawn_bullet(mg_origin, mg_dir, true, 20.0, 165.0, 1.55) # MG (+50% precision)
 		main_ref.spawn_shell_casing(mg_origin, global_transform.basis.x)
 		if not infinite_fire and ammo == 0:
@@ -1922,8 +1945,8 @@ func _handle_attack() -> void:
 		shake = maxf(shake, 0.11)
 		var hspread := Vector3(randf_range(-0.011, 0.011), randf_range(-0.008, 0.008), randf_range(-0.011, 0.011))
 		var hmg_dir := (dir + hspread).normalized()
-		var hmg_origin := origin + global_transform.basis.x * 0.22 - global_transform.basis.z * 1.15
-		muzzle_light.position = Vector3(0.22, 1.48, -1.25)
+		var hmg_origin := _get_weapon_muzzle_origin(0.82)
+		muzzle_light.global_position = hmg_origin
 		muzzle_light.light_energy = 7.5
 		muzzle_timer = 0.06
 		main_ref.play_sfx("rocket") # Booming heavyweight rifle roar!
@@ -2011,7 +2034,7 @@ func _handle_attack() -> void:
 			if hcol != null and hcol.has_method("is_headshot_pos") and hcol.is_headshot_pos(hpos) and hcol is Enemy:
 				main_ref.start_sniper_bullet_cam(origin + global_transform.basis.x * 0.3, hpos, dir, hcol as Enemy)
 				return
-		muzzle_light.position = Vector3(0.35, 1.48, -1.2)
+		muzzle_light.global_position = origin
 		muzzle_light.light_energy = 7.0
 		muzzle_timer = 0.06
 		main_ref.play_sfx("sniper")
@@ -2020,16 +2043,17 @@ func _handle_attack() -> void:
 		fire_cooldown = 0.16 if infinite_fire else 0.24
 		recoil = 0.22
 		shake = maxf(shake, 0.06)
-		muzzle_light.position = Vector3(0.18, 1.48, -1.1)
+		var ng_origin := _get_weapon_muzzle_origin(0.72)
+		muzzle_light.global_position = ng_origin
 		muzzle_light.light_energy = 4.2
 		muzzle_timer = 0.04
 		main_ref.play_sfx("ricochet")
-		main_ref.spawn_nail(origin, (aim - origin).normalized() * 118.0) # Laser-precise center trajectory!
+		main_ref.spawn_nail(ng_origin, (aim - ng_origin).normalized() * 118.0) # Laser-precise center trajectory!
 	elif weapon == "shotgun":
 		fire_cooldown = 0.36 if infinite_fire else 0.58
 		recoil = 0.65
 		shake = maxf(shake, 0.22)
-		muzzle_light.position = Vector3(0.22, 1.48, -1.1)
+		muzzle_light.global_position = origin
 		muzzle_light.light_energy = 6.5
 		muzzle_timer = 0.06
 		main_ref.play_sfx("rocket")

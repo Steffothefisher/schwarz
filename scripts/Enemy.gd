@@ -11,6 +11,10 @@ var monster_kb_resist: float = 1.0
 var monster_attack_cd: float = 1.05
 var monster_reach: float = 2.6
 var monster_volume: float = 0.90
+var cached_skel: Skeleton3D = null
+var cached_head_idx: int = -1
+var cached_spine2_idx: int = -1
+var _los_check_cd: float = 0.0
 var enemy_type: String = "trooper" # "trooper", "heavy", "super_heavy", "drone", "support_drone", "shield_breacher", "laser_sniper", "katana_ninja", "kamikaze", "shotgun_flanker", "monster_rusher"
 var custom_model_path: String = "" # Optional Mixamo FBX override (e.g. Character_Killer.fbx / Character_Monster.fbx)
 static var _soldier_hips_q: Quaternion = Quaternion.IDENTITY
@@ -308,9 +312,16 @@ func setup(p_type: String, p_wave: int, p_main: Node, p_player: CharacterBody3D)
 	muzzle_tell.position = Vector3(0.0, 0.0 if enemy_type == "drone" else 1.45, -0.55)
 	muzzle_tell.light_color = Color(1.0, 0.36, 0.10)
 	muzzle_tell.light_energy = 0.0
-	muzzle_tell.omni_range = 5.0
+	muzzle_tell.omni_range = 4.0
+	muzzle_tell.shadow_enabled = false
 	muzzle_tell.visible = false
 	add_child(muzzle_tell)
+	_los_check_cd = randf_range(0.0, 0.14)
+	if rig_root != null:
+		cached_skel = _find_skeleton(rig_root)
+		if cached_skel != null:
+			cached_head_idx = cached_skel.find_bone("mixamorig_Head")
+			cached_spine2_idx = cached_skel.find_bone("mixamorig_Spine2")
 
 	# Enemy HP bar removed per user request (cleaner look + fewer draw calls!)
 
@@ -591,10 +602,12 @@ func _get_remapped_lib(src_lib: AnimationLibrary, root_n: Node, skel_n: Skeleton
 					var t_gq: Quaternion = skel_n.get_bone_global_rest(t_bi).basis.get_rotation_quaternion().normalized()
 					var t_pi := skel_n.get_bone_parent(t_bi)
 					var t_pq: Quaternion = skel_n.get_bone_global_rest(t_pi).basis.get_rotation_quaternion().normalized() if t_pi >= 0 else Quaternion.IDENTITY
-					# Compensate parent & self A-pose -> T-pose swing so arms aim straight forward!
+					# Compensate parent & self A-pose -> T-pose swing so arms & hands stay straight!
 					var p_bname := skel_n.get_bone_name(t_pi) if t_pi >= 0 else ""
 					if limb_align_q.has(bname):
 						t_gq = ((limb_align_q[bname] as Quaternion) * t_gq).normalized()
+					elif (bname == "mixamorig_LeftHand" or bname == "mixamorig_RightHand") and limb_align_q.has(p_bname):
+						t_gq = ((limb_align_q[p_bname] as Quaternion) * t_gq).normalized()
 					if limb_align_q.has(p_bname):
 						t_pq = ((limb_align_q[p_bname] as Quaternion) * t_pq).normalized()
 					var s_gq_inv := s_gq.inverse()
@@ -910,6 +923,12 @@ func apply_floor_tier(tier: int) -> void:
 		var w_cur: int = int(main_ref.wave) if ("wave" in main_ref) else tier
 		dmg_mult = clampf(0.45 + (float(maxi(1, w_cur) - 1) / 29.0) * 1.15, 0.45, 2.0)
 
+func _disable_shadows_recursive(n: Node) -> void:
+	if n is GeometryInstance3D:
+		(n as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	for c in n.get_children():
+		_disable_shadows_recursive(c)
+
 func _attach_enemy_weapon(scn_name: String, sc: float, pos: Vector3, rot_deg: Vector3 = Vector3.ZERO) -> void:
 	var wscn: PackedScene = load("res://assets/weapons/fc/" + scn_name)
 	if wscn == null:
@@ -917,6 +936,7 @@ func _attach_enemy_weapon(scn_name: String, sc: float, pos: Vector3, rot_deg: Ve
 	var wnode := wscn.instantiate() as Node3D
 	if wnode == null:
 		return
+	_disable_shadows_recursive(wnode) # Huge FPS win: tiny enemy weapons don't need full shadow passes!
 	if custom_model_path != "" and rig_root != null:
 		var wskel := _find_skeleton(rig_root)
 		if wskel != null and wskel.find_bone("mixamorig_RightHand") >= 0:
@@ -1928,6 +1948,8 @@ func _find_skeleton(n: Node) -> Skeleton3D:
 	return null
 
 func apply_suppression(_bullet_pos: Vector3) -> void:
+	if ai_role == "rusher" or enemy_type == "monster_rusher":
+		return # Rushers never crouch or take cover!
 	suppression = minf(2.0, suppression + 0.55)
 	if suppression >= 1.0 and schedule != "SCHED_EVADE_DANGER" and schedule != "SCHED_RELOAD":
 		schedule = "SCHED_TAKE_COVER"
@@ -2101,16 +2123,12 @@ func _physics_process(delta: float) -> void:
 			var cur_q := hit_recoil_skel.get_bone_pose_rotation(bidx)
 			hit_recoil_skel.set_bone_pose_rotation(bidx, cur_q * Quaternion.from_euler(hit_recoil_euler * minf(1.2, w)))
 
-	# Roadmap 1.8: Keep all humanoid enemy heads scaled down by -15% (0.85), unless severed!
-	if enemy_type != "drone" and enemy_type != "support_drone" and rig_root != null:
-		var sskel := _find_skeleton(rig_root)
-		if sskel != null:
-			for lk in severed_limbs.keys():
-				sskel.set_bone_pose_scale(int(severed_limbs[lk]), Vector3.ONE * 0.001)
-			if not severed_limbs.has("head"):
-				var hidx_15 := sskel.find_bone("mixamorig_Head")
-				if hidx_15 >= 0:
-					sskel.set_bone_pose_scale(hidx_15, Vector3.ONE * 0.85)
+	# Roadmap 1.8: Keep all humanoid enemy heads scaled down by -15% (0.85), unless severed! (uses cached_skel!)
+	if enemy_type != "drone" and enemy_type != "support_drone" and cached_skel != null and is_instance_valid(cached_skel):
+		for lk in severed_limbs.keys():
+			cached_skel.set_bone_pose_scale(int(severed_limbs[lk]), Vector3.ONE * 0.001)
+		if not severed_limbs.has("head") and cached_head_idx >= 0:
+			cached_skel.set_bone_pose_scale(cached_head_idx, Vector3.ONE * 0.85)
 
 	# Subtle impact compression only (NO rig_root/Spine rotation so headshots stay crisp and steady!)
 	if hit_overlay_timer > 0.0 and enemy_type != "drone" and rig_root != null:
@@ -2222,15 +2240,12 @@ func _physics_process(delta: float) -> void:
 		var sc_xz: float = base_sc / sqrt(maxf(0.5, squash_y))
 		rig_root.scale = Vector3(sc_xz, base_sc * squash_y, sc_xz)
 
-		# Secondary motion on upper body / right weapon arm during anticipation & recoil!
-		var pskel := _find_skeleton(rig_root)
-		if pskel != null:
-			var sp_idx := pskel.find_bone("mixamorig_Spine2")
-			if sp_idx >= 0:
-				var sq := pskel.get_bone_pose_rotation(sp_idx)
-				var sp_twist := clampf(-turn_lag * 0.22, -0.28, 0.28)
-				var sp_pitch := -0.16 if telegraph_timer > 0.0 else (0.28 * (recoil_follow_timer / 0.28) if recoil_follow_timer > 0.0 else 0.0)
-				pskel.set_bone_pose_rotation(sp_idx, sq * Quaternion.from_euler(Vector3(sp_pitch, sp_twist, 0.0)))
+		# Secondary motion on upper body / right weapon arm during anticipation & recoil! (uses cached_skel!)
+		if cached_skel != null and is_instance_valid(cached_skel) and cached_spine2_idx >= 0:
+			var sq := cached_skel.get_bone_pose_rotation(cached_spine2_idx)
+			var sp_twist := clampf(-turn_lag * 0.22, -0.28, 0.28)
+			var sp_pitch := -0.16 if telegraph_timer > 0.0 else (0.28 * (recoil_follow_timer / 0.28) if recoil_follow_timer > 0.0 else 0.0)
+			cached_skel.set_bone_pose_rotation(cached_spine2_idx, sq * Quaternion.from_euler(Vector3(sp_pitch, sp_twist, 0.0)))
 
 	if stun_timer > 0.0:
 		stun_timer -= delta
@@ -2373,13 +2388,16 @@ func _physics_process(delta: float) -> void:
 		var sq: Node = main_ref.squad if main_ref != null else null
 		var my_id := get_instance_id()
 
-		# 1. Evaluate Half-Life / Source Engine CONDITIONS
-		var gun_o := global_position + Vector3(0, 1.45, 0)
-		var p_eye := player_ref.global_position + Vector3(0, 1.25, 0)
-		var los_sp := get_world_3d().direct_space_state
-		var los_q := PhysicsRayQueryParameters3D.create(gun_o, p_eye)
-		los_q.collision_mask = 1
-		cond_see_enemy = los_sp.intersect_ray(los_q).is_empty()
+		# 1. Evaluate Half-Life / Source Engine CONDITIONS (throttled LOS raycast every 0.14s per enemy!)
+		_los_check_cd -= delta
+		if _los_check_cd <= 0.0:
+			_los_check_cd = 0.14 + randf_range(0.0, 0.04)
+			var gun_o := global_position + Vector3(0, 1.45, 0)
+			var p_eye := player_ref.global_position + Vector3(0, 1.25, 0)
+			var los_sp := get_world_3d().direct_space_state
+			var los_q := PhysicsRayQueryParameters3D.create(gun_o, p_eye)
+			los_q.collision_mask = 1
+			cond_see_enemy = los_sp.intersect_ray(los_q).is_empty()
 		if cond_see_enemy and sq != null:
 			sq.report_player_seen(player_ref.global_position)
 
@@ -2705,7 +2723,7 @@ func _physics_process(delta: float) -> void:
 				target_a = "schwarz/reload_pistol"
 			elif schedule == "SCHED_EVADE_DANGER" and move_spd > 0.6 and anim_player.has_animation(&"schwarz/sprint"):
 				target_a = "schwarz/sprint"
-			elif ai_state == "suppressed":
+			elif ai_state == "suppressed" and ai_role != "rusher" and enemy_type != "monster_rusher":
 				if move_spd > 0.6:
 					if is_side_strafe:
 						target_a = "schwarz/crouch_left" if (loc_vel.x < 0.0 and anim_player.has_animation(&"schwarz/crouch_left")) else ("schwarz/crouch_right" if anim_player.has_animation(&"schwarz/crouch_right") else "schwarz/crouch_walk")
@@ -2727,10 +2745,19 @@ func _physics_process(delta: float) -> void:
 			if target_a != current_anim and anim_player.has_animation(target_a):
 				anim_player.play(target_a, 0.10)
 				current_anim = target_a
-			var flank_boost: float = 1.22 if schedule == "SCHED_FLANK" else 1.0
-			var spd_sc := clampf((move_spd / 4.2) * flank_boost, 0.72, 1.55)
 			var is_loco := target_a in ["Run", "schwarz/jog", "schwarz/sprint", "schwarz/strafe_left", "schwarz/strafe_right", "schwarz/strafe_back", "schwarz/crouch_walk", "schwarz/crouch_left", "schwarz/crouch_right", "schwarz/crouch_back"]
-			anim_player.speed_scale = spd_sc if is_loco else 1.0
+			if is_loco:
+				var ref_spd := 3.8
+				if target_a == "schwarz/sprint":
+					ref_spd = 5.6
+				elif target_a in ["schwarz/strafe_left", "schwarz/strafe_right", "schwarz/strafe_back"]:
+					ref_spd = 3.1
+				elif target_a.begins_with("schwarz/crouch_"):
+					ref_spd = 1.6
+				var target_sc := clampf(move_spd / ref_spd, 0.25, 1.85)
+				anim_player.speed_scale = lerpf(anim_player.speed_scale, target_sc, clampf(delta * 12.0, 0.0, 1.0))
+			else:
+				anim_player.speed_scale = 1.0
 
 		# Audible marble footstep cue when a moving enemy is nearby (< 16m)
 		if move_spd > 1.8 and is_on_floor() and main_ref != null and player_ref != null:

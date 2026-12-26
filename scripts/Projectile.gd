@@ -1034,13 +1034,19 @@ func _physics_process(delta: float) -> void:
 					passed_rids.append(r_rid)
 					rbb.freeze = false
 					rbb.sleeping = false
-					rbb.gravity_scale = maxf(rbb.gravity_scale, 2.0)
-					rbb.apply_impulse(velocity.normalized() * 8.5, (hit_pos - rbb.global_position).limit_length(1.0))
-					main_ref.spawn_blood_spray(hit_pos, false, velocity.normalized())
+					var bdir := velocity.normalized()
+					var rag_imp_mag := clampf(damage * 0.95, 16.0, 58.0) # Crisp weapon-scaled kick on heavy 5-18kg Jolt ragdoll bones!
+					var rag_imp := (bdir + Vector3(0.0, 0.16, 0.0)).normalized() * rag_imp_mag
+					var hit_off := (hit_pos - rbb.global_position).limit_length(0.45)
+					rbb.apply_impulse(rag_imp, hit_off)
+					main_ref.spawn_blood_spray(hit_pos, false, bdir)
+					main_ref.play_sfx_at("hit", hit_pos, -5.0, 22.0)
 					if rbb.has_meta("dismember_owner"):
 						var downer = rbb.get_meta("dismember_owner")
 						if is_instance_valid(downer) and downer.has_method("sever_post_mortem"):
-							downer.sever_post_mortem(hit_pos, velocity.normalized(), damage)
+							downer.sever_post_mortem(hit_pos, bdir, damage)
+					else:
+						rbb.gravity_scale = maxf(rbb.gravity_scale, 2.0)
 				# 100% bullet pass-through: continue past dead body parts to hit live enemies behind!
 				global_position = hit_pos + velocity.normalized() * 0.14
 				return

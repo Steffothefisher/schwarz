@@ -102,6 +102,7 @@ func _ready() -> void:
 	var rf := load("res://assets/audio/Rifle_fire.wav")
 	if rf != null:
 		clips["rocket"] = rf
+		clips["assault_rifle"] = rf # Same base sound as Heavy MG, modified below!
 	var pr := load("res://assets/audio/Pistol_reload.wav")
 	if pr != null:
 		clips["reload"] = pr
@@ -260,7 +261,7 @@ func play(clip_name: String, vol_db: float = -4.0, pitch_scale_override: float =
 	if clip_name == "ricochet":
 		eff_vol -= 18.0 # 50% quieter subtle background zip (-12 dB -> -18 dB)!
 	if clip_name in ["jump", "double_jump", "wall_kick"]:
-		eff_vol -= 4.5 # Tactile real WAV jump/wall-kick level!
+		eff_vol -= 20.0 # 10% linear volume!
 	if clip_name == "sniper":
 		eff_vol += 5.5 # Heavy booming sniper report!
 	if clip_name == "sniper_headshot":
@@ -270,7 +271,7 @@ func play(clip_name: String, vol_db: float = -4.0, pitch_scale_override: float =
 	if clip_name == "bullet_impact":
 		eff_vol -= 2.0 # Balanced crisp concrete crack without overpowering gunshots!
 	# Prevent heavy_mg / rapid rifle overlap clipping & hard-stop clicks during full-auto!
-	if clip_name == "rocket" or clip_name == "rifle":
+	if clip_name == "rocket" or clip_name == "rifle" or clip_name == "assault_rifle":
 		var now_ms: int = Time.get_ticks_msec()
 		if now_ms - _last_rocket_ms < 85:
 			return # Rate-limit heavy_mg / rifle roar to ~11.7 Hz so voices never stack & distort!
@@ -278,7 +279,7 @@ func play(clip_name: String, vol_db: float = -4.0, pitch_scale_override: float =
 		for pl in players:
 			if pl.playing and pl.stream == target_stream:
 				pl.stop()
-		eff_vol = minf(eff_vol, -11.5)
+		eff_vol = minf(eff_vol, -13.5 if clip_name == "assault_rifle" else -11.5) # Assault Rifle = 20% quieter (-1.94 dB) than Heavy MG!
 	var p: AudioStreamPlayer = players[next_idx]
 	next_idx = (next_idx + 1) % players.size()
 	p.stream = target_stream
@@ -287,6 +288,9 @@ func play(clip_name: String, vol_db: float = -4.0, pitch_scale_override: float =
 		p.pitch_scale = pitch_scale_override
 	elif clip_name == "sniper_headshot":
 		p.pitch_scale = 1.0 # Exception: always play sniper headshot at normal speed even in Bullet Time!
+	elif clip_name == "assault_rifle":
+		# Slight pitch tweak (snappier +12% with subtle organic jitter) vs Heavy MG!
+		p.pitch_scale = clampf(0.58 + Engine.time_scale * 0.45, 0.52, 1.08) * randf_range(1.09, 1.15)
 	else:
 		# Subtle Schwarz pitch drop when Bullet Time slows the engine!
 		p.pitch_scale = clampf(0.58 + Engine.time_scale * 0.45, 0.52, 1.08)
