@@ -5,6 +5,31 @@ class_name Enemy
 ## collision, line-of-sight raycast, enemy separation, walk animation & 2.5x headshots.
 
 var enemy_type: String = "trooper" # "trooper", "heavy", "super_heavy", "drone", "support_drone", "shield_breacher", "laser_sniper", "katana_ninja", "kamikaze", "shotgun_flanker"
+var custom_model_path: String = "" # Optional Mixamo FBX override (e.g. Character_Killer.fbx / Character_Monster.fbx)
+static var _soldier_hips_q: Quaternion = Quaternion.IDENTITY
+static var _soldier_hips_pos: Vector3 = Vector3(-0.1602, 1.147488, 106.1308)
+static var _soldier_char_q: Quaternion = Quaternion.IDENTITY
+static var _soldier_hips_len: float = 106.0
+static var _soldier_grest_q: Dictionary = {}
+static var _soldier_prest_q: Dictionary = {}
+static var _soldier_hips_init: bool = false
+static var _remapped_lib_cache: Dictionary = {}
+const CUSTOM_MODEL_SCALES := {
+	"Character_Killer.fbx": 0.420,
+	"Character_Killer_01.fbx": 0.432,
+	"Character_Killer_02.fbx": 0.423,
+	"Character_Killer_03.fbx": 0.414,
+	"Character_Killer_04.fbx": 0.427,
+	"Character_Killer_05.fbx": 0.430,
+	"Character_Killer_06.fbx": 0.432,
+	"Character_Killer_07.fbx": 0.425,
+	"Character_Monster.fbx": 0.379,
+	"Character_Monster_01.fbx": 0.394,
+	"Character_Monster_02.fbx": 0.475,
+	"Character_Monster_03.fbx": 0.401,
+	"Character_Monster_04.fbx": 0.380,
+	"Character_Monster_05.fbx": 0.375,
+}
 var floor_tier: int = 1 # 1..10 vertical scaling tier (Spiral Tower Onion-Layer spec)
 var dmg_mult: float = 1.0
 var hp: float = 80.0
@@ -186,21 +211,21 @@ func setup(p_type: String, p_wave: int, p_main: Node, p_player: CharacterBody3D)
 		shape.radius = 0.56
 		shape.height = 1.12
 	elif enemy_type == "assault_giant":
-		shape.radius = 0.54
-		shape.height = 2.96
-		col.position.y = 1.48
-	elif enemy_type == "super_heavy":
-		shape.radius = 0.50
-		shape.height = 2.72
-		col.position.y = 1.36
-	elif enemy_type == "heavy":
 		shape.radius = 0.42
-		shape.height = 2.32
-		col.position.y = 1.16
+		shape.height = 2.92
+		col.position.y = 1.46
+	elif enemy_type == "super_heavy":
+		shape.radius = 0.38
+		shape.height = 2.68
+		col.position.y = 1.34
+	elif enemy_type == "heavy":
+		shape.radius = 0.32
+		shape.height = 2.28
+		col.position.y = 1.14
 	else:
-		shape.radius = 0.34
-		shape.height = 1.98
-		col.position.y = 0.99
+		shape.radius = 0.26
+		shape.height = 1.94
+		col.position.y = 0.97
 	col.shape = shape
 	add_child(col)
 
@@ -285,6 +310,46 @@ func _build_humanoid_rig(s: float) -> void:
 	body_mat.rim = 0.55
 	body_mat.rim_tint = 0.65
 
+	# Optional custom Mixamo FBX model (all 14 Killer & Monster skins with auto-remapped schwarz_anim_lib!)
+	if custom_model_path != "" and ResourceLoader.exists(custom_model_path):
+		var c_scene: PackedScene = load(custom_model_path)
+		if c_scene != null:
+			var cmodel: Node3D = c_scene.instantiate()
+			var c_fname := custom_model_path.get_file()
+			var c_sc: float = float(CUSTOM_MODEL_SCALES.get(c_fname, 0.42))
+			cmodel.scale = Vector3.ONE * c_sc
+			cmodel.rotation_degrees.y = 180.0 # All 14 FBX skins face +Z; Godot Enemy faces -Z!
+			rig_root.add_child(cmodel)
+			var cskel := _find_skeleton(cmodel)
+			if cskel != null and cskel.find_bone("mixamorig_Head") >= 0:
+				var h_idx_c := cskel.find_bone("mixamorig_Head")
+				cskel.set_bone_pose_scale(h_idx_c, Vector3.ONE * 0.85) # Roadmap 1.8: heads -15%
+				var h_att_c := BoneAttachment3D.new()
+				h_att_c.bone_name = "mixamorig_Head"
+				cskel.add_child(h_att_c)
+				head_node = h_att_c
+			anim_player = _find_anim_player(cmodel)
+			if anim_player != null and cskel != null:
+				if shared_schwarz_lib == null:
+					shared_schwarz_lib = load("res://assets/animations/schwarz_anim_lib.tres") as AnimationLibrary
+				var mapped := _get_remapped_lib(shared_schwarz_lib, cmodel, cskel, custom_model_path)
+				if mapped != null:
+					if anim_player.has_animation_library(&"schwarz"):
+						anim_player.remove_animation_library(&"schwarz")
+					anim_player.add_animation_library(&"schwarz", mapped)
+					var start_anim := &"schwarz/jog" if is_monster_skin() else &"schwarz/pistol_idle"
+					if anim_player.has_animation(start_anim):
+						anim_player.play(start_anim)
+						current_anim = str(start_anim)
+					elif anim_player.has_animation(&"schwarz/jog"):
+						anim_player.play(&"schwarz/jog")
+						current_anim = "schwarz/jog"
+			if head_node == null:
+				head_node = Node3D.new()
+				head_node.position = Vector3(0, 1.72, 0)
+				rig_root.add_child(head_node)
+			return
+
 	# Real rigged & animated tactical soldier (Soldier.glb: Idle / Walk / Run!)
 	var sol_scene: PackedScene = load("res://assets/models/Soldier.glb")
 	if sol_scene != null:
@@ -344,6 +409,86 @@ func _build_humanoid_rig(s: float) -> void:
 		bdec.modulate = Color(1, 1, 1, 0.68)
 		bdec.cull_mask = 1
 		add_child(bdec)
+
+func is_monster_skin() -> bool:
+	return custom_model_path.contains("Character_Monster")
+
+func _get_remapped_lib(src_lib: AnimationLibrary, root_n: Node, skel_n: Skeleton3D, cache_key: String) -> AnimationLibrary:
+	if src_lib == null or skel_n == null:
+		return null
+	if _remapped_lib_cache.has(cache_key):
+		return _remapped_lib_cache[cache_key] as AnimationLibrary
+	if not _soldier_hips_init:
+		_soldier_hips_init = true
+		var s_scn: PackedScene = load("res://assets/models/Soldier.glb")
+		if s_scn != null:
+			var s_inst := s_scn.instantiate()
+			var s_char := s_inst.get_node_or_null("Character") as Node3D
+			if s_char != null:
+				_soldier_char_q = s_char.transform.basis.get_rotation_quaternion().normalized()
+			var s_skel := _find_skeleton(s_inst)
+			if s_skel != null:
+				for bi in range(s_skel.get_bone_count()):
+					var bn := s_skel.get_bone_name(bi)
+					_soldier_grest_q[bn] = s_skel.get_bone_global_rest(bi).basis.get_rotation_quaternion().normalized()
+					var pi := s_skel.get_bone_parent(bi)
+					_soldier_prest_q[bn] = s_skel.get_bone_global_rest(pi).basis.get_rotation_quaternion().normalized() if pi >= 0 else Quaternion.IDENTITY
+				var shi := s_skel.find_bone("mixamorig_Hips")
+				if shi >= 0:
+					var sr := s_skel.get_bone_global_rest(shi)
+					_soldier_hips_q = sr.basis.get_rotation_quaternion().normalized()
+					_soldier_hips_pos = sr.origin
+					_soldier_hips_len = sr.origin.length()
+			s_inst.free()
+	var skel_path := str(root_n.get_path_to(skel_n))
+	var t_hips_idx := skel_n.find_bone("mixamorig_Hips")
+	var t_hips_pos := Vector3.ZERO
+	var t_hips_len := 1.0
+	if t_hips_idx >= 0:
+		var tr := skel_n.get_bone_global_rest(t_hips_idx)
+		t_hips_pos = tr.origin
+		t_hips_len = tr.origin.length()
+	# Exact full-skeleton world-space retargeting (fixes 1.1 belly twist AND 1.7 facing on ALL 14 skins!):
+	var q_align := Quaternion.from_euler(Vector3(0.0, PI, 0.0))
+	var q_align_inv := q_align.inverse()
+	var q_char_inv := _soldier_char_q.inverse()
+	var pos_scale := (t_hips_len / maxf(0.001, _soldier_hips_len)) if t_hips_len > 0.05 else 1.0
+	var out := AnimationLibrary.new()
+	for aname in src_lib.get_animation_list():
+		var src_a := src_lib.get_animation(aname)
+		if src_a == null:
+			continue
+		var dup_a := src_a.duplicate(true) as Animation
+		for ti in range(dup_a.get_track_count()):
+			var tp := str(dup_a.track_get_path(ti))
+			var colon_idx := tp.find(":")
+			var bname := tp.substr(colon_idx + 1) if colon_idx >= 0 else ""
+			var is_hips := (bname == "mixamorig_Hips")
+			if tp.begins_with("Character/Skeleton3D:"):
+				dup_a.track_set_path(ti, NodePath(tp.replace("Character/Skeleton3D:", skel_path + ":")))
+			if dup_a.track_get_type(ti) == Animation.TYPE_ROTATION_3D and _soldier_grest_q.has(bname):
+				var t_bi := skel_n.find_bone(bname)
+				if t_bi >= 0:
+					var s_gq: Quaternion = _soldier_grest_q[bname]
+					var s_pq: Quaternion = _soldier_prest_q[bname]
+					var t_gq: Quaternion = skel_n.get_bone_global_rest(t_bi).basis.get_rotation_quaternion().normalized()
+					var t_pi := skel_n.get_bone_parent(t_bi)
+					var t_pq: Quaternion = skel_n.get_bone_global_rest(t_pi).basis.get_rotation_quaternion().normalized() if t_pi >= 0 else Quaternion.IDENTITY
+					var s_gq_inv := s_gq.inverse()
+					var t_pq_inv := t_pq.inverse()
+					for ki in range(dup_a.track_get_key_count(ti)):
+						var rv: Quaternion = dup_a.track_get_key_value(ti, ki)
+						var d_world := (_soldier_char_q * (s_pq * rv * s_gq_inv) * q_char_inv).normalized()
+						var new_q := (t_pq_inv * (q_align_inv * d_world * q_align * t_gq)).normalized()
+						dup_a.track_set_key_value(ti, ki, new_q)
+			elif is_hips and dup_a.track_get_type(ti) == Animation.TYPE_POSITION_3D:
+				for ki in range(dup_a.track_get_key_count(ti)):
+					var pv: Vector3 = dup_a.track_get_key_value(ti, ki)
+					var p_delta := _soldier_char_q * (pv - _soldier_hips_pos)
+					dup_a.track_set_key_value(ti, ki, t_hips_pos + (q_align_inv * p_delta) * pos_scale)
+		out.add_animation(aname, dup_a)
+	_remapped_lib_cache[cache_key] = out
+	return out
 
 func _apply_enemy_mat(n: Node) -> void:
 	if skin_variant < 0:
@@ -562,7 +707,7 @@ func _make_box(sz: Vector3, pos: Vector3, mat: Material, parent: Node) -> MeshIn
 func is_headshot_pos(hit_pos: Vector3) -> bool:
 	if enemy_type == "drone" or head_node == null:
 		return false
-	var head_rad: float = 0.39 if enemy_type == "assault_giant" else (0.36 if enemy_type == "super_heavy" else (0.32 if enemy_type == "heavy" else 0.27))
+	var head_rad: float = 0.24 if enemy_type == "assault_giant" else (0.22 if enemy_type == "super_heavy" else (0.19 if enemy_type == "heavy" else 0.16))
 	var head_center: Vector3 = head_node.global_position + Vector3(0, 0.08, 0)
 	return hit_pos.distance_to(head_center) < head_rad
 
@@ -649,6 +794,20 @@ func _attach_enemy_weapon(scn_name: String, sc: float, pos: Vector3, rot_deg: Ve
 	var wnode := wscn.instantiate() as Node3D
 	if wnode == null:
 		return
+	if custom_model_path != "" and rig_root != null:
+		var wskel := _find_skeleton(rig_root)
+		if wskel != null and wskel.find_bone("mixamorig_RightHand") >= 0:
+			var rh := BoneAttachment3D.new()
+			rh.bone_name = "mixamorig_RightHand"
+			wskel.add_child(rh)
+			# Compensate for cmodel scale (~0.42) so weapon is real-world size in hand!
+			var inv_sc := 1.0 / maxf(0.2, float(CUSTOM_MODEL_SCALES.get(custom_model_path.get_file(), 0.42)))
+			wnode.scale = Vector3.ONE * (sc * inv_sc)
+			wnode.position = Vector3(0.0, 0.14, 0.08) * inv_sc
+			wnode.rotation_degrees = Vector3(-90.0, 0.0, 0.0)
+			rh.add_child(wnode)
+			enemy_weapon_node = wnode
+			return
 	wnode.scale = Vector3.ONE * sc
 	wnode.rotation_degrees = rot_deg
 	wnode.position = pos
@@ -656,6 +815,11 @@ func _attach_enemy_weapon(scn_name: String, sc: float, pos: Vector3, rot_deg: Ve
 	enemy_weapon_node = wnode
 
 func _build_archetype_gear() -> void:
+	if is_monster_skin() and enemy_type == "trooper":
+		ai_role = "rusher"
+	# Roadmap 1.3: Monsters are pure melee rushers (no guns!); Killers get visible weapons in hand!
+	if is_monster_skin():
+		return
 	match enemy_type:
 		"trooper":
 			_attach_enemy_weapon("pistol_ph.scn", 0.72, Vector3(0.28, 1.24, -0.44))
@@ -791,10 +955,10 @@ func take_damage(amount: float, is_headshot: bool = false, hit_pos: Vector3 = Ve
 			arm_clutch_timer = maxf(arm_clutch_timer, 1.8)
 			arm_clutch_side = -1.0 if rel_local.x < 0.0 else 1.0
 			fire_timer = maxf(fire_timer, 0.85) # Briefly stops shooting to clutch wounded arm!
-	hit_flash = 0.08 # Crisp 0.08s bright hit-flash on every hit
+	hit_flash = 0.0 # Roadmap 1.2: disabled white emissive hit-flash!
 	hit_overlay_timer = 0.30 # 0.25–0.35s stagger reaction window
 	hit_overlay_side = 1.0 if randf() > 0.5 else -1.0
-	if not dying and anim_player != null and enemy_type != "drone" and enemy_type != "support_drone":
+	if not dying and hp > 0.0 and anim_player != null and enemy_type != "drone" and enemy_type != "support_drone":
 		var flinch_clip := "schwarz/hit_head" if is_headshot else "schwarz/hit_chest"
 		if not is_headshot and hit_pos != Vector3.ZERO:
 			var r_loc: Vector3 = global_transform.basis.inverse() * (hit_pos - global_position)
@@ -1167,6 +1331,14 @@ func _sever_limb(limb_key: String, bone_name: String, hit_pos: Vector3, hit_dir:
 			main_ref.show_banner("HEAD EXPLODED!", Color(1.0, 0.16, 0.16))
 		return
 
+	# Roadmap 1.5: On custom Killer/Monster skins, never spawn mismatched Soldier.glb helmet/limb meshes!
+	if custom_model_path != "":
+		if main_ref != null:
+			var idir_c := hit_dir.normalized() if hit_dir.length_squared() > 0.01 else Vector3.UP
+			main_ref.spawn_blood_spray(hit_pos if hit_pos != Vector3.ZERO else global_position + Vector3(0, 1.3, 0), limb_key == "head", idir_c)
+			main_ref.show_banner(label, Color(0.98, 0.28, 0.22))
+		return
+
 	# Spawn flying physics severed limb chunk (Jolt Physics!)
 	var rb := RigidBody3D.new()
 	rb.collision_layer = 8 # Shootable severed limb chunk!
@@ -1191,31 +1363,34 @@ func _sever_limb(limb_key: String, bone_name: String, hit_pos: Vector3, hit_dir:
 		if head_res != null:
 			mi.mesh = head_res
 			mi.scale = Vector3.ONE * (1.5 if enemy_type == "assault_giant" else (1.38 if enemy_type == "super_heavy" else (1.18 if enemy_type == "heavy" else 1.0)))
-		else:
-			var hsph := SphereMesh.new()
-			hsph.radius = maxf(0.14, chunk_size.x * 0.52)
-			hsph.height = hsph.radius * 2.15
-			mi.mesh = hsph
-			cmat.albedo_color = Color(0.22, 0.24, 0.26)
-			mi.material_override = cmat
 	else:
-		# Rounded limb chunk (CapsuleMesh) instead of a sharp block
-		var caps := CapsuleMesh.new()
-		caps.radius = maxf(0.055, minf(chunk_size.x, chunk_size.z) * 0.5)
-		caps.height = maxf(caps.radius * 2.1, maxf(chunk_size.y, chunk_size.z))
-		caps.radial_segments = 10
-		caps.rings = 4
-		mi.mesh = caps
-		cmat.albedo_color = Color(0.24, 0.18, 0.16)
-		cmat.roughness = 0.52
-		mi.material_override = cmat
+		# Real extracted Soldier.glb limb meshes (original UVs & armor textures — zero fake capsule sausages!)
+		var mapped_key := limb_key
+		if mapped_key == "left_shoulder": mapped_key = "left_arm"
+		elif mapped_key == "right_shoulder": mapped_key = "right_arm"
+		elif mapped_key == "left_toes": mapped_key = "left_foot"
+		elif mapped_key == "right_toes": mapped_key = "right_foot"
+		var limb_path := "res://assets/models/limbs/soldier_%s.res" % mapped_key
+		var limb_res: Mesh = load(limb_path) if ResourceLoader.exists(limb_path) else null
+		if limb_res == null:
+			rb.queue_free()
+			return
+		mi.mesh = limb_res
+		mi.scale = Vector3.ONE * (1.5 if enemy_type == "assault_giant" else (1.38 if enemy_type == "super_heavy" else (1.18 if enemy_type == "heavy" else 1.0)))
 	rb.add_child(mi)
+	if last_hit_kind == "knife":
+		# Real 3D tactical throwing knife stays embedded in the severed head or limb and flies with it!
+		var stuck_k := Projectile.build_tactical_knife()
+		stuck_k.scale = Vector3.ONE * 1.35
+		var kdir := hit_dir.normalized() if hit_dir.length_squared() > 0.01 else Vector3.FORWARD
+		stuck_k.transform = Transform3D(Basis.looking_at(kdir, Vector3.UP), -kdir * 0.14)
+		rb.add_child(stuck_k)
 	get_parent().add_child(rb)
 	var idir := hit_dir.normalized() if hit_dir.length_squared() > 0.01 else Vector3(randf_range(-1, 1), 0.5, randf_range(-1, 1)).normalized()
 	if limb_key == "head" and in_hs_cam:
 		# Cinematic Headshot-Cam launch: real extracted head rockets straight along shot direction!
 		rb.apply_central_impulse(idir * 19.0 + Vector3(0.0, 2.2, 0.0))
-		rb.angular_velocity = idir.cross(Vector3.UP) * 9.5 + Vector3(randf_range(-2, 2), randf_range(-3, 3), randf_range(-2, 2))
+		rb.angular_velocity = idir.cross(Vector3.UP) * 3.2 + Vector3(randf_range(-0.8, 0.8), randf_range(-1.0, 1.0), randf_range(-0.8, 0.8))
 	elif last_hit_kind == "nail":
 		# Nailgun: severed limb flies cleanly straight along exact projectile direction (no explosion scatter!)
 		rb.apply_central_impulse(idir * 18.0)
@@ -1273,6 +1448,89 @@ func sever_post_mortem(hit_pos: Vector3, hit_dir: Vector3, amount: float = 40.0)
 					_sever_limb(c2[0], c2[1], hit_pos, hit_dir, c2[2], c2[3])
 					break
 
+func gib_into_pieces(blast_pos: Vector3) -> void:
+	if dying or enemy_type == "drone" or enemy_type == "support_drone":
+		return
+	if custom_model_path != "":
+		# Roadmap 1.5: Custom Killer/Monster skins use their own articulated ragdoll instead of Soldier.glb limbs!
+		last_hit_kind = "explosion"
+		take_damage(9999.0, false, global_position + Vector3(0, 1.0, 0), (global_position - blast_pos).normalized())
+		return
+	dying = true
+	hp = 0.0
+	ai_fsm_state = "DEAD"
+	collision_layer = 0
+	collision_mask = 0
+	if anim_player != null:
+		anim_player.stop()
+	if enemy_weapon_node != null and is_instance_valid(enemy_weapon_node):
+		enemy_weapon_node.queue_free()
+		enemy_weapon_node = null
+	if enemy_shield_mesh != null and is_instance_valid(enemy_shield_mesh):
+		enemy_shield_mesh.queue_free()
+		enemy_shield_mesh = null
+	if hp_bar_root != null:
+		hp_bar_root.visible = false
+	if main_ref != null and main_ref.squad != null:
+		main_ref.squad.release_all(get_instance_id())
+	if rig_root != null:
+		rig_root.visible = false
+
+	var origin := global_position + Vector3(0.0, 1.0, 0.0)
+	var sc_mult := 1.5 if enemy_type == "assault_giant" else (1.38 if enemy_type == "super_heavy" else (1.18 if enemy_type == "heavy" else 1.0))
+	var piece_paths := [
+		["res://assets/models/soldier_head.res", 1.65, 0.35],
+		["res://assets/models/limbs/soldier_left_arm.res", 1.35, 0.45],
+		["res://assets/models/limbs/soldier_right_arm.res", 1.35, 0.45],
+		["res://assets/models/limbs/soldier_left_forearm.res", 1.15, 0.55],
+		["res://assets/models/limbs/soldier_right_forearm.res", 1.15, 0.55],
+		["res://assets/models/limbs/soldier_left_leg.res", 0.78, 0.50],
+		["res://assets/models/limbs/soldier_right_leg.res", 0.78, 0.50],
+		["res://assets/models/limbs/soldier_left_shin.res", 0.42, 0.48],
+		["res://assets/models/limbs/soldier_right_shin.res", 0.42, 0.48],
+		["res://assets/models/limbs/soldier_left_foot.res", 0.14, 0.45],
+		["res://assets/models/limbs/soldier_right_foot.res", 0.14, 0.45],
+	]
+	for pp in piece_paths:
+		var path: String = str(pp[0])
+		if not ResourceLoader.exists(path):
+			continue
+		var m: Mesh = load(path)
+		if m == null:
+			continue
+		var rb := RigidBody3D.new()
+		rb.collision_layer = 8
+		rb.collision_mask = 1
+		rb.mass = float(pp[2])
+		rb.gravity_scale = 1.4 # Heavy, readable collapse (was 2.0)
+		rb.linear_damp = 0.95
+		rb.angular_damp = 1.85
+		rb.position = global_position + Vector3(randf_range(-0.22, 0.22), float(pp[1]) * sc_mult, randf_range(-0.22, 0.22))
+		var cs := CollisionShape3D.new()
+		var sph := SphereShape3D.new()
+		sph.radius = 0.12 * sc_mult
+		cs.shape = sph
+		rb.add_child(cs)
+		var mi := MeshInstance3D.new()
+		mi.mesh = m
+		mi.scale = Vector3.ONE * sc_mult
+		rb.add_child(mi)
+		get_parent().add_child(rb)
+		var burst_dir := (rb.position - blast_pos).normalized()
+		if burst_dir.length_squared() < 0.01:
+			burst_dir = Vector3(randf_range(-1.0, 1.0), 0.6, randf_range(-1.0, 1.0)).normalized()
+		burst_dir = (burst_dir + Vector3(randf_range(-0.35, 0.35), randf_range(0.18, 0.48), randf_range(-0.35, 0.35))).normalized()
+		rb.apply_central_impulse(burst_dir * randf_range(1.6, 3.2)) # Slow, heavy break-apart (was 8.5..16.5)
+		rb.angular_velocity = Vector3(randf_range(-2.2, 2.2), randf_range(-2.2, 2.2), randf_range(-2.2, 2.2))
+		if main_ref != null:
+			main_ref.register_ragdoll(rb)
+
+	if main_ref != null:
+		main_ref.spawn_blood_spray(origin, true, Vector3.UP)
+		main_ref.spawn_blood_splatter(global_position, true, Vector3.ZERO)
+		main_ref.on_enemy_killed(self, true)
+	queue_free()
+
 func _spawn_ragdoll(hit_pos: Vector3, hit_dir: Vector3 = Vector3.ZERO, is_headshot: bool = false) -> void:
 	if anim_player != null:
 		anim_player.stop()
@@ -1289,6 +1547,89 @@ func _spawn_ragdoll(hit_pos: Vector3, hit_dir: Vector3 = Vector3.ZERO, is_headsh
 		body_mat.emission_energy_multiplier = 0.0
 	for em in enemy_mats:
 		em.emission_energy_multiplier = 0.0
+
+	var is_nail := (last_hit_kind == "nail")
+	var is_fire := (last_hit_kind == "fire")
+	var is_explosion := (last_hit_kind == "explosion")
+	var impulse_dir := hit_dir.normalized() if hit_dir.length_squared() > 0.01 else Vector3.ZERO
+	if impulse_dir == Vector3.ZERO:
+		if player_ref != null:
+			impulse_dir = (global_position - player_ref.global_position).normalized()
+		else:
+			impulse_dir = Vector3(randf_range(-1, 1), 0.25, randf_range(-1, 1)).normalized()
+
+	# Use the 1:1 world-scale Jolt articulated ragdoll for all humanoid deaths (except Nailgun wall-pinning)!
+	var skel_art := _find_skeleton(rig_root)
+	if skel_art != null and not is_nail and enemy_type != "drone" and enemy_type != "support_drone":
+		if not is_fire and hit_pos != Vector3.ZERO:
+			_add_bullet_wound(hit_pos, hit_dir)
+		last_hit_kind = "bullet"
+		for lk in severed_limbs.keys():
+			skel_art.set_bone_pose_scale(int(severed_limbs[lk]), Vector3.ONE * 0.001)
+		if is_headshot:
+			var hidx_a := skel_art.find_bone("mixamorig_Head")
+			if hidx_a >= 0:
+				skel_art.set_bone_pose_scale(hidx_a, Vector3.ONE * 0.001)
+			if head_node != null:
+				head_node.visible = false
+
+		var world_p := get_parent()
+		var saved_rig_xform := rig_root.global_transform
+		var old_p := rig_root.get_parent()
+		if old_p != null:
+			old_p.remove_child(rig_root)
+
+		var RagdollRigScript: GDScript = load("res://scripts/SoldierRagdollBuilder.gd")
+		var rrig: Node3D = RagdollRigScript.new()
+		world_p.add_child(rrig)
+		rrig.add_child(rig_root)
+		rig_root.global_transform = saved_rig_xform
+		rrig.setup(skel_art, world_p, 8, 1) # Layer 8 = shootable dead ragdoll, Mask 1 = world floor & walls
+		for lk in severed_limbs.keys():
+			rrig.hidden_bones[int(severed_limbs[lk])] = true
+		if is_headshot:
+			var hidx_hid := skel_art.find_bone("mixamorig_Head")
+			if hidx_hid >= 0:
+				rrig.hidden_bones[hidx_hid] = true
+		rrig.start_simulation()
+
+		# Inherit live enemy velocity so running/moving foes collapse naturally from momentum!
+		var carry_vel := Vector3(velocity.x, 0.0, velocity.z) * 0.55
+		if carry_vel.length_squared() > 0.01:
+			for bn in rrig.bodies.keys():
+				var rb_v: RigidBody3D = rrig.bodies[bn]
+				rb_v.linear_velocity = carry_vel
+
+		# Pick exact hit bone & apply directional bullet/explosion impulse!
+		if is_explosion:
+			# Full radial blast wave across all 12 bones (scaled by distance from blast epicenter)!
+			var blast_dir := (impulse_dir + Vector3(0.0, 0.52, 0.0)).normalized()
+			var blast_scale := clampf(last_hit_amount / 180.0, 0.55, 1.35)
+			for bn in rrig.bodies.keys():
+				var rb_b: RigidBody3D = rrig.bodies[bn]
+				var mass_scale := clampf(rb_b.mass / 7.5, 0.45, 1.65)
+				rrig.apply_bone_impulse(str(bn), blast_dir * (24.0 * blast_scale * mass_scale))
+		else:
+			var target_bone := "mixamorig_Head" if is_headshot else "mixamorig_Spine2"
+			if not is_headshot and hit_pos != Vector3.ZERO:
+				var best_d := 999.0
+				for bn in rrig.bodies.keys():
+					var rb_c: RigidBody3D = rrig.bodies[bn]
+					var dc := hit_pos.distance_to(rb_c.global_position)
+					if dc < best_d:
+						best_d = dc
+						target_bone = str(bn)
+			var imp_mag: float = 0.0 if is_fire else (26.0 if is_headshot else 30.0)
+			if imp_mag > 0.0:
+				rrig.apply_bone_impulse(target_bone, impulse_dir * imp_mag)
+		if rrig.bodies.has("mixamorig_Hips"):
+			ragdoll_rb = rrig.bodies["mixamorig_Hips"]
+			for bn in rrig.bodies.keys():
+				(rrig.bodies[bn] as RigidBody3D).set_meta("dismember_owner", self)
+		if main_ref != null:
+			main_ref.register_ragdoll(rrig)
+		return
+
 	# Transfer enemy mesh into a real physics RigidBody3D driven by the EXACT bullet impact point & direction!
 	var rb := RigidBody3D.new()
 	rb.collision_layer = 8 # Shootable ragdoll layer so bullets push & dismember dead bodies!
@@ -1312,22 +1653,13 @@ func _spawn_ragdoll(hit_pos: Vector3, hit_dir: Vector3 = Vector3.ZERO, is_headsh
 	rb.add_child(cs)
 	get_parent().add_child(rb)
 
-	# Reparent visual rig onto the physics ragdoll body
+	# Fallback impulse direction / flags (already computed above for articulated ragdoll path)
 	var old_parent := rig_root.get_parent()
 	if old_parent != null:
 		old_parent.remove_child(rig_root)
 	rig_root.position = Vector3(0, -0.95, 0)
 	rb.add_child(rig_root)
 
-	# Exact shot direction & lever-arm offset from center of mass!
-	var impulse_dir := hit_dir.normalized() if hit_dir.length_squared() > 0.01 else Vector3.ZERO
-	if impulse_dir == Vector3.ZERO:
-		if player_ref != null:
-			impulse_dir = (global_position - player_ref.global_position).normalized()
-		else:
-			impulse_dir = Vector3(randf_range(-1, 1), 0.25, randf_range(-1, 1)).normalized()
-	var is_nail := (last_hit_kind == "nail")
-	var is_fire := (last_hit_kind == "fire")
 	if not is_fire and hit_pos != Vector3.ZERO and enemy_type != "drone" and enemy_type != "support_drone":
 		if last_hit_kind == "nail":
 			_attach_bolt_on(hit_pos, hit_dir) # Ghoul-II stuck nail/knife bolt-on!
@@ -1622,14 +1954,10 @@ func _physics_process(delta: float) -> void:
 	suppression = maxf(0.0, suppression - delta * 0.42)
 
 	if hit_flash > 0.0:
-		hit_flash -= delta
-		body_mat.emission_energy_multiplier = 2.6
-		for em in enemy_mats:
-			em.emission_energy_multiplier = 3.2
-	else:
-		body_mat.emission_energy_multiplier = 0.16 if enemy_type != "drone" else 1.25
-		for em in enemy_mats:
-			em.emission_energy_multiplier = 0.16
+		hit_flash = 0.0
+	body_mat.emission_energy_multiplier = 0.16 if enemy_type != "drone" else 1.25
+	for em in enemy_mats:
+		em.emission_energy_multiplier = 0.16
 
 	# Smooth spring-back active-ragdoll bone flinch while enemy is still alive
 	if hit_recoil_timer > 0.0 and hit_recoil_skel != null and is_instance_valid(hit_recoil_skel):
@@ -1640,12 +1968,16 @@ func _physics_process(delta: float) -> void:
 			var cur_q := hit_recoil_skel.get_bone_pose_rotation(bidx)
 			hit_recoil_skel.set_bone_pose_rotation(bidx, cur_q * Quaternion.from_euler(hit_recoil_euler * minf(1.2, w)))
 
-	# Keep any severed limbs hidden (scale 0.001) even while AnimationPlayer plays Idle/Run
-	if not severed_limbs.is_empty() and rig_root != null:
+	# Roadmap 1.8: Keep all humanoid enemy heads scaled down by -15% (0.85), unless severed!
+	if enemy_type != "drone" and enemy_type != "support_drone" and rig_root != null:
 		var sskel := _find_skeleton(rig_root)
 		if sskel != null:
 			for lk in severed_limbs.keys():
 				sskel.set_bone_pose_scale(int(severed_limbs[lk]), Vector3.ONE * 0.001)
+			if not severed_limbs.has("head"):
+				var hidx_15 := sskel.find_bone("mixamorig_Head")
+				if hidx_15 >= 0:
+					sskel.set_bone_pose_scale(hidx_15, Vector3.ONE * 0.85)
 
 	# Subtle impact compression only (NO rig_root/Spine rotation so headshots stay crisp and steady!)
 	if hit_overlay_timer > 0.0 and enemy_type != "drone" and rig_root != null:
@@ -1903,7 +2235,7 @@ func _physics_process(delta: float) -> void:
 	else:
 		# Extra sluggishness in deep Bullet Time so enemies can never out-walk slow-mo bullets!
 		var bt_enemy_scale: float = lerpf(1.0, 0.44, main_ref.bt_blend) if (main_ref != null and "bt_blend" in main_ref) else 1.0 # +20% enemy BT movement penalty (0.55 -> 0.44)
-		var spd := (2.31 if enemy_type == "heavy" else 3.43) * (0.32 if stumble_timer > 0.0 else 1.0) * bt_enemy_scale # 70% speed
+		var spd := (2.31 if enemy_type == "heavy" else 3.43) * (0.32 if stumble_timer > 0.0 else 1.0) * (0.42 if ai_state == "suppressed" else 1.0) * bt_enemy_scale # 70% speed, 0.42x crouched
 		var sq: Node = main_ref.squad if main_ref != null else null
 		var my_id := get_instance_id()
 
@@ -2022,9 +2354,7 @@ func _physics_process(delta: float) -> void:
 				spd *= 1.65
 			"SCHED_RELOAD":
 				reload_timer -= delta
-				if cover_pillar != null:
-					target_pt = _compute_cover_spot(cover_pillar, false)
-					wants_move = global_position.distance_to(Vector3(target_pt.x, global_position.y, target_pt.z)) > 1.2
+				wants_move = false # Roadmap 2.4: enemies stand still while reloading!
 				if reload_timer <= 0.0:
 					mag_ammo = max_mag_ammo
 					schedule = "SCHED_TAKE_COVER"
@@ -2397,7 +2727,7 @@ func _physics_process(delta: float) -> void:
 		if laser_mesh != null:
 			laser_mesh.visible = false
 		fire_timer -= delta
-		if fire_timer <= 0.0 and (enemy_type == "drone" or (mag_ammo > 0 and schedule != "SCHED_RELOAD" and schedule != "SCHED_EVADE_DANGER" and suppression < 1.0)):
+		if fire_timer <= 0.0 and not is_monster_skin() and (enemy_type == "drone" or (mag_ammo > 0 and schedule != "SCHED_RELOAD" and schedule != "SCHED_EVADE_DANGER" and suppression < 1.0)):
 			var aim_pos := player_ref.global_position + Vector3(0, 1.25, 0)
 			if main_ref != null and main_ref.squad != null and not cond_see_enemy and enemy_type != "drone":
 				aim_pos = main_ref.squad.last_known_pos + Vector3(0, 1.25, 0)

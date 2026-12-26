@@ -279,13 +279,13 @@ static func _build_city(main: Node) -> void:
 	neon_c.albedo_color = Color(0.18, 0.88, 1.0)
 	neon_c.emission_enabled = true
 	neon_c.emission = Color(0.18, 0.88, 1.0)
-	neon_c.emission_energy_multiplier = 2.4
+	neon_c.emission_energy_multiplier = 1.1
 	var neon_m := StandardMaterial3D.new()
 	neon_m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	neon_m.albedo_color = Color(1.0, 0.24, 0.62)
 	neon_m.emission_enabled = true
 	neon_m.emission = Color(1.0, 0.24, 0.62)
-	neon_m.emission_energy_multiplier = 2.4
+	neon_m.emission_energy_multiplier = 1.1
 
 	var w := 104.0; var l := 136.0
 	main._add_static_box(Vector3(0, -1, 0), Vector3(w, 2, l), asphalt_mat)
@@ -1277,7 +1277,7 @@ static func _build_disco(main: Node) -> void:
 		nmat.albedo_color = neon_col
 		nmat.emission_enabled = true
 		nmat.emission = neon_col
-		nmat.emission_energy_multiplier = 3.0
+		nmat.emission_energy_multiplier = 1.35
 		var nm := BoxMesh.new(); nm.size = Vector3(0.22, 0.22, 84.0)
 		_add_mesh(main, nm, Vector3(sgn * 13.0, balc_h - 0.35, -10.0), Vector3.ZERO, nmat)
 		# Hook / Zipline anchors on VIP balconies

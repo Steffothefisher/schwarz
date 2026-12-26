@@ -10,6 +10,7 @@ var clips: Dictionary = {}
 var players: Array[AudioStreamPlayer] = []
 var next_idx: int = 0
 var _last_rocket_ms: int = 0
+var _last_fire_sizzle_ms: int = 0
 var lowpass_fx: AudioEffectLowPassFilter = null
 var reverb_fx: AudioEffectReverb = null
 var music_player: AudioStreamPlayer = null
@@ -209,12 +210,38 @@ func toggle_music_mute() -> bool:
 			music_player.play()
 	return music_muted
 
+var _bt_blend_cache: float = 0.0
+var _map_reverb_room: float = 0.72
+var _map_reverb_damp: float = 0.42
+var _map_reverb_wet: float = 0.22
+
+func set_map_reverb(lvl: String) -> void:
+	# Roadmap 3.3: distinct room acoustics per map!
+	match lvl:
+		"cave", "cellar", "subway":
+			_map_reverb_room = 0.90; _map_reverb_damp = 0.28; _map_reverb_wet = 0.34
+		"warehouse", "castle", "lobby", "spiral":
+			_map_reverb_room = 0.76; _map_reverb_damp = 0.38; _map_reverb_wet = 0.24
+		"disco":
+			_map_reverb_room = 0.62; _map_reverb_damp = 0.48; _map_reverb_wet = 0.20
+		"forest", "city", "dust2", "ai_arena":
+			_map_reverb_room = 0.32; _map_reverb_damp = 0.75; _map_reverb_wet = 0.09
+		"monster_test":
+			_map_reverb_room = 0.48; _map_reverb_damp = 0.58; _map_reverb_wet = 0.14
+		_:
+			_map_reverb_room = 0.72; _map_reverb_damp = 0.42; _map_reverb_wet = 0.22
+	if reverb_fx != null:
+		reverb_fx.room_size = _map_reverb_room
+		reverb_fx.damping = _map_reverb_damp
+		reverb_fx.wet = lerpf(_map_reverb_wet, minf(0.60, _map_reverb_wet + 0.26), _bt_blend_cache)
+
 func set_bullet_time_filter(bt_blend: float) -> void:
 	# bt_blend: 0.0 = normal, 1.0 = full Schwarz Bullet Time!
+	_bt_blend_cache = bt_blend
 	if lowpass_fx != null:
 		lowpass_fx.cutoff_hz = lerpf(20000.0, 950.0, bt_blend)
 	if reverb_fx != null:
-		reverb_fx.wet = lerpf(0.22, 0.52, bt_blend)
+		reverb_fx.wet = lerpf(_map_reverb_wet, minf(0.60, _map_reverb_wet + 0.26), bt_blend)
 	if music_player != null:
 		music_player.pitch_scale = 1.0 # Keep music at normal speed even during Bullet Time!
 		music_player.volume_db = -12.5
@@ -225,11 +252,19 @@ func play(clip_name: String, vol_db: float = -4.0, pitch_scale_override: float =
 	var target_stream: AudioStream = clips[clip_name]
 	var eff_vol: float = vol_db
 	if clip_name == "fire_sizzle":
-		return # Muted until real recorded fire damage loop is added
+		var now_f: int = Time.get_ticks_msec()
+		if now_f - _last_fire_sizzle_ms < 180:
+			return # Rate-limit fire sizzle so continuous burns sound crisp without clipping!
+		_last_fire_sizzle_ms = now_f
+		eff_vol -= 8.0
 	if clip_name == "ricochet":
-		eff_vol -= 12.0 # Subtle background zip (-12 dB = quarter volume)!
+		eff_vol -= 18.0 # 50% quieter subtle background zip (-12 dB -> -18 dB)!
 	if clip_name in ["jump", "double_jump", "wall_kick"]:
-		eff_vol -= 14.0 # 20% volume placeholder until upgraded!
+		eff_vol -= 4.5 # Tactile real WAV jump/wall-kick level!
+	if clip_name == "sniper":
+		eff_vol += 5.5 # Heavy booming sniper report!
+	if clip_name == "sniper_headshot":
+		eff_vol += 3.0 # Crisp punchy sniper headshot crack!
 	if clip_name == "explosion":
 		eff_vol -= 6.0 # 50% volume for cinematic grenade boom!
 	if clip_name == "bullet_impact":

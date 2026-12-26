@@ -7,7 +7,7 @@ var kind: String = "bullet" # bullet, rocket, grenade, knife, boomerang, molotov
 var bounces_left: int = 3
 var stuck_target: Node3D = null
 var stuck_offset: Vector3 = Vector3.ZERO
-var stuck_fuse: float = 1.25
+var stuck_fuse: float = 0.75 # 40% shorter (1.25 -> 0.75)
 var gravity_drop: float = 9.8
 var pierce_walls: bool = false
 var from_player: bool = true
@@ -80,7 +80,7 @@ func setup(p_kind: String, p_origin: Vector3, p_vel: Vector3, p_from_player: boo
 		_build_saw_visual()
 	elif kind == "sticky":
 		life = 5.0
-		stuck_fuse = 1.25
+		stuck_fuse = 0.75 # 40% shorter (1.25 -> 0.75)
 		_build_sticky_visual()
 	elif kind == "shuriken":
 		life = 2.4
@@ -93,7 +93,7 @@ func setup(p_kind: String, p_origin: Vector3, p_vel: Vector3, p_from_player: boo
 		_build_arrow_visual()
 	elif kind == "explosive_bolt":
 		life = 4.0
-		stuck_fuse = 0.35
+		stuck_fuse = 0.21 # 40% shorter (0.35 -> 0.21)
 		_build_explosive_bolt_visual()
 	elif kind == "fire_bolt":
 		life = 3.6
@@ -450,19 +450,47 @@ func _build_saw_visual() -> void:
 	visual_mesh.material_override = mat
 	add_child(visual_mesh)
 
-func _build_sticky_visual() -> void:
-	visual_mesh = MeshInstance3D.new()
+static func build_sticky_grenade() -> Node3D:
+	var root := Node3D.new()
+	var g_scn: PackedScene = load("res://assets/weapons/fc/frag_grenade.scn")
+	if g_scn != null:
+		var inst := g_scn.instantiate() as Node3D
+		inst.scale = Vector3.ONE * 2.2
+		_apply_green_glow_recursive(inst, 0.30)
+		root.add_child(inst)
+		return root
+	var mi := MeshInstance3D.new()
 	var sph := SphereMesh.new()
-	sph.radius = 0.08 # 50% sticky grenade size (0.16 -> 0.08)
+	sph.radius = 0.08
 	sph.height = 0.16
-	visual_mesh.mesh = sph
+	mi.mesh = sph
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = Color(0.15, 0.18, 0.22)
 	mat.metallic = 0.8
 	mat.emission_enabled = true
-	mat.emission = Color(0.22, 0.95, 0.45)
-	mat.emission_energy_multiplier = 2.6
-	visual_mesh.material_override = mat
+	mat.emission = Color(0.18, 1.0, 0.42)
+	mat.emission_energy_multiplier = 0.30
+	mi.material_override = mat
+	root.add_child(mi)
+	return root
+
+static func _apply_green_glow_recursive(n: Node, strength: float) -> void:
+	if n is MeshInstance3D:
+		var mi := n as MeshInstance3D
+		if mi.mesh != null:
+			for si in range(mi.mesh.get_surface_count()):
+				var base_m := mi.get_active_material(si)
+				if base_m is StandardMaterial3D:
+					var dup := (base_m as StandardMaterial3D).duplicate() as StandardMaterial3D
+					dup.emission_enabled = true
+					dup.emission = Color(0.18, 1.0, 0.42)
+					dup.emission_energy_multiplier = strength
+					mi.set_surface_override_material(si, dup)
+	for c in n.get_children():
+		_apply_green_glow_recursive(c, strength)
+
+func _build_sticky_visual() -> void:
+	visual_mesh = build_sticky_grenade()
 	add_child(visual_mesh)
 
 func _build_shuriken_visual() -> void:
@@ -671,6 +699,8 @@ func _physics_process(delta: float) -> void:
 			if is_instance_valid(stuck_target):
 				global_position = stuck_target.global_position + stuck_offset
 			if stuck_fuse <= 0.0:
+				if is_instance_valid(stuck_target) and stuck_target.has_method("gib_into_pieces"):
+					stuck_target.gib_into_pieces(global_position)
 				_explode(7.6, 230.0, "EXPLOSIONSPFEIL!") # -20% crossbow explosion radius (9.5 -> 7.6)
 			return
 		velocity.y -= 1.6 * gscale * delta
@@ -690,7 +720,7 @@ func _physics_process(delta: float) -> void:
 		velocity.y -= 0.7 * gscale * delta # +50% precision rocket arc
 	elif kind == "knife":
 		velocity.y -= 6.75 * gscale * delta # +50% precision knife arc
-		rotate_x(18.0 * delta)
+		rotate_x(7.0 * delta) # Calm readable throwing-knife flip (was 18.0)
 	elif kind == "boomerang":
 		rotate_y(24.0 * delta)
 		if not returning and life < 2.15:
@@ -846,7 +876,7 @@ func _physics_process(delta: float) -> void:
 				if collider.has_method("is_headshot_pos"):
 					is_hs = collider.is_headshot_pos(hit_pos)
 				if "last_hit_kind" in collider:
-					collider.last_hit_kind = "nail" # Clean directional launch & wall-pin like nailgun!
+					collider.last_hit_kind = "knife" # Sticks knife into severed head/limb, uses 1:1 Jolt ragdoll (no wall-pin!)
 				collider.take_damage(damage * (3.0 if is_hs else 1.0), is_hs, hit_pos, velocity.normalized())
 				main_ref.play_sfx_at("knife_hit", hit_pos)
 			else:

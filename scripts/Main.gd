@@ -28,7 +28,7 @@ const OPEN_MAPS := ["castle", "forest", "city", "dust2", "spiral"]
 const WEATHER_MODES := ["sun", "rain", "fog", "night", "sunrise"]
 var current_level: String = "lobby" # "lobby", "warehouse", "castle", "cave", "forest", "city", "cellar", "subway", "spiral"
 var game_mode: String = "all_guns" # "all_guns" (all 33 weapons) or "spiral_levels" (progressive spiral unlock)
-var unlimited_bt_mode: bool = false
+var unlimited_bt_mode: bool = true
 var spiral_phase: int = 0 # 0 = Hochhaus-Dach Intro (40 Level-1 Gegner), 1 = Spirale Level 1-10
 var selected_weather: String = "auto" # "auto", "sun", "rain", "fog", "night", "sunrise"
 var active_weather: String = "sun"
@@ -89,6 +89,7 @@ var bullet_cam_enemy: Enemy = null
 var bullet_cam_node: Camera3D = null
 var bullet_cam_slug: Node3D = null
 var bullet_cam_is_arrow: bool = false
+var bullet_cam_is_knife: bool = false
 var gravity_scale: float = 1.0
 var base_time_scale: float = 0.6
 var reload_speed_mult: float = 2.0
@@ -102,7 +103,7 @@ var lobby_lights: Array[OmniLight3D] = []
 var pillars: Array[DestructiblePillar] = []
 var destructible_lights: Array[DestructibleLight] = []
 var rigid_debris: Array[RigidBody3D] = []
-var ragdolls: Array[RigidBody3D] = []
+var ragdolls: Array[Node3D] = []
 var fire_pools: Array[Dictionary] = []
 var crater_tex: ImageTexture = null
 var marble_floor_phys: PhysicsMaterial = null
@@ -419,9 +420,9 @@ func _build_textures() -> void:
 			if half_w > 0.001 and u < half_w:
 				var edge: float = 1.0 - smoothstep(half_w * 0.55, half_w, u)
 				var alpha: float = clampf(edge * smoothstep(0.0, 0.22, v), 0.0, 1.0)
-				# Darker rim, slightly brighter core for liquid depth
+				# Deep crimson core so droplets can never render white under flashlight!
 				var core: float = 0.72 + 0.28 * (1.0 - u / half_w)
-				dimg.set_pixel(px, py, Color(core, core * 0.85, core * 0.85, alpha))
+				dimg.set_pixel(px, py, Color(core * 0.68, core * 0.03, core * 0.04, alpha))
 			else:
 				dimg.set_pixel(px, py, Color(1.0, 1.0, 1.0, 0.0))
 	blood_drop_tex = ImageTexture.create_from_image(dimg)
@@ -613,6 +614,8 @@ func _add_static_box(pos: Vector3, sz: Vector3, mat: Material, collide: bool = t
 		level_root.add_child(sb)
 
 func _get_player_spawn_pos(lvl: String) -> Vector3:
+	if lvl == "monster_test":
+		return Vector3(0.0, 0.2, 16.0)
 	if lvl == "spiral":
 		return Vector3(15.5, 0.9, -2.2)
 	if lvl == "disco":
@@ -645,9 +648,13 @@ func _load_level_geometry(lvl: String) -> void:
 	disco_ball = null
 	flicker_light = null
 	if level_root != null:
-		level_root.scale = Vector3.ONE if lvl in ["spiral", "disco", "dust2", "ai_arena"] else Vector3(MAP_SCALE_X, 1.0, MAP_SCALE_Z)
+		level_root.scale = Vector3.ONE if lvl in ["spiral", "disco", "dust2", "ai_arena", "monster_test"] else Vector3(MAP_SCALE_X, 1.0, MAP_SCALE_Z)
+	if sfx != null and sfx.has_method("set_map_reverb"):
+		sfx.set_map_reverb(lvl)
 	if lvl == "warehouse":
 		_build_warehouse_level()
+	elif lvl == "monster_test":
+		_build_monster_test_level()
 	elif lvl == "castle":
 		_build_castle_level()
 	elif lvl in ["cave", "forest", "city", "cellar", "subway", "spiral", "disco", "dust2", "ai_arena"]:
@@ -657,9 +664,9 @@ func _load_level_geometry(lvl: String) -> void:
 		_build_schwarz_lobby()
 	var lb_det: GDScript = load("res://scripts/LevelBuilder.gd")
 	lb_det.call("add_map_details", self, lvl)
-	if not (lvl in ["spiral", "disco", "dust2", "ai_arena"]):
+	if not (lvl in ["spiral", "disco", "dust2", "ai_arena", "monster_test"]):
 		_scale_hook_anchors()
-	if lvl != "spiral" and lvl != "ai_arena":
+	if lvl != "spiral" and lvl != "ai_arena" and lvl != "monster_test":
 		_add_north_enemy_balcony(lvl)
 	if lvl != "ai_arena":
 		_add_corner_spiral_ramps(lvl)
@@ -787,6 +794,8 @@ func _spawn_physics_props(lvl: String) -> void:
 	var old_p := get_node_or_null("PhysicsProps_Active")
 	if old_p != null:
 		old_p.queue_free()
+	if lvl == "monster_test":
+		return
 	if lvl == "spiral":
 		return
 	var holder := Node3D.new()
@@ -1444,13 +1453,13 @@ func _build_schwarz_lobby() -> void:
 	neon_mat.albedo_color = Color(0.88, 1.0, 0.94)
 	neon_mat.emission_enabled = true
 	neon_mat.emission = Color(0.62, 0.98, 0.8)
-	neon_mat.emission_energy_multiplier = 2.2
+	neon_mat.emission_energy_multiplier = 0.95 # Balanced glow without blinding bloom (was 2.2)
 
 	var rail_mat := StandardMaterial3D.new()
 	rail_mat.albedo_color = Color(0.2, 0.82, 0.6)
 	rail_mat.emission_enabled = true
 	rail_mat.emission = Color(0.12, 0.72, 0.48)
-	rail_mat.emission_energy_multiplier = 0.8
+	rail_mat.emission_energy_multiplier = 0.45 # Softer rail glow (was 0.8)
 
 	# Floor & Ceiling
 	_add_static_box(Vector3(0, -1, 0), Vector3(HALL_W, 2, HALL_L), floor_mat)
@@ -1983,6 +1992,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if event is InputEventJoypadButton and event.pressed:
 		if event.button_index == JOY_BUTTON_START:
+			if hud != null and hud.weapon_wheel != null and hud.weapon_wheel.is_open:
+				hud.weapon_wheel.close_wheel(false)
+				return
 			if is_running and not is_game_over:
 				set_paused(not is_paused)
 			return
@@ -2010,6 +2022,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			arena_ui.call("toggle_open")
 			return
 		if event.keycode == KEY_ESCAPE:
+			if hud != null and hud.weapon_wheel != null and hud.weapon_wheel.is_open:
+				hud.weapon_wheel.close_wheel(false)
+				return
 			if is_running and not is_game_over and flow_phase == 0:
 				set_paused(not is_paused)
 		elif event.keycode == KEY_F3:
@@ -2034,7 +2049,91 @@ func is_high_enemy_load() -> bool:
 				return true
 	return false
 
+const MONSTER_TEST_MODELS := [
+	"res://assets/models/killers/Character_Killer.fbx",
+	"res://assets/models/killers/Character_Killer_01.fbx",
+	"res://assets/models/killers/Character_Killer_02.fbx",
+	"res://assets/models/killers/Character_Killer_03.fbx",
+	"res://assets/models/killers/Character_Killer_04.fbx",
+	"res://assets/models/killers/Character_Killer_05.fbx",
+	"res://assets/models/killers/Character_Killer_06.fbx",
+	"res://assets/models/killers/Character_Killer_07.fbx",
+	"res://assets/models/killers/Character_Monster.fbx",
+	"res://assets/models/killers/Character_Monster_01.fbx",
+	"res://assets/models/killers/Character_Monster_02.fbx",
+	"res://assets/models/killers/Character_Monster_03.fbx",
+	"res://assets/models/killers/Character_Monster_04.fbx",
+	"res://assets/models/killers/Character_Monster_05.fbx",
+]
+
+func _build_monster_test_level() -> void:
+	# Roadmap 1.6: Polished Monster-Test showcase arena (darker floor contrast, cover blocks, ceiling + radar label)
+	var floor_m := StandardMaterial3D.new()
+	floor_m.albedo_color = Color(0.11, 0.12, 0.14)
+	floor_m.roughness = 0.72
+	var wall_m := StandardMaterial3D.new()
+	wall_m.albedo_color = Color(0.18, 0.20, 0.24)
+	wall_m.roughness = 0.78
+	var cover_m := StandardMaterial3D.new()
+	cover_m.albedo_color = Color(0.24, 0.27, 0.31)
+	cover_m.roughness = 0.65
+	var strip_m := StandardMaterial3D.new()
+	strip_m.albedo_color = Color(0.16, 0.78, 0.62)
+	strip_m.emission_enabled = true
+	strip_m.emission = Color(0.16, 0.78, 0.62)
+	strip_m.emission_energy_multiplier = 0.85
+
+	_add_static_box(Vector3(0.0, -1.0, 0.0), Vector3(52.0, 2.0, 52.0), floor_m)
+	_add_static_box(Vector3(0.0, 10.5, 0.0), Vector3(52.0, 1.0, 52.0), wall_m) # Ceiling
+	_add_static_box(Vector3(-26.0, 5.0, 0.0), Vector3(1.5, 10.0, 52.0), wall_m)
+	_add_static_box(Vector3(26.0, 5.0, 0.0), Vector3(1.5, 10.0, 52.0), wall_m)
+	_add_static_box(Vector3(0.0, 5.0, -26.0), Vector3(52.0, 10.0, 1.5), wall_m)
+	_add_static_box(Vector3(0.0, 5.0, 26.0), Vector3(52.0, 10.0, 1.5), wall_m)
+	# Subtle lane strip markers & 3 tactical cover blocks for testing shooting/melee
+	for lx in [-10.0, 0.0, 10.0]:
+		_add_static_box(Vector3(lx, 0.01, -4.0), Vector3(0.18, 0.02, 24.0), strip_m)
+	for cpos in [Vector3(-9.5, 0.75, 5.5), Vector3(0.0, 0.75, 4.0), Vector3(9.5, 0.75, 5.5)]:
+		_add_static_box(cpos, Vector3(3.2, 1.5, 1.4), cover_m)
+
+	# Balanced studio lights so every skin texture & silhouette reads clearly against dark floor
+	for lx in [-12.0, 0.0, 12.0]:
+		for lz in [-10.0, 8.0]:
+			var ol := OmniLight3D.new()
+			ol.position = Vector3(lx, 8.8, lz)
+			ol.light_color = Color(0.95, 0.97, 1.0)
+			ol.light_energy = 7.5
+			ol.omni_range = 34.0
+			level_root.add_child(ol)
+	if world_env != null:
+		world_env.ambient_light_color = Color(0.68, 0.72, 0.78)
+		world_env.ambient_light_energy = 0.78
+		world_env.fog_enabled = false
+		world_env.volumetric_fog_enabled = false
+
 func spawn_wave(w: int) -> void:
+	if current_level == "monster_test":
+		# Showcase: spawn 1 of each of the 14 Killer & Monster skins!
+		# Killers = armed shooters; Monsters = melee rushers (Roadmap 1.3)
+		for i in range(MONSTER_TEST_MODELS.size()):
+			var col := i % 7
+			var row := int(i / 7)
+			var gx := (float(col) - 3.0) * 4.2
+			var gz := -6.0 - float(row) * 5.2
+			var e := Enemy.new()
+			var mpath: String = MONSTER_TEST_MODELS[i]
+			e.custom_model_path = mpath
+			add_child(e)
+			var etype := "katana_ninja" if mpath.contains("Monster") else "trooper"
+			e.setup(etype, w, self, player)
+			if mpath.contains("Monster"):
+				e.ai_role = "rusher"
+				if e.ninja_katana_mesh != null:
+					e.ninja_katana_mesh.queue_free()
+					e.ninja_katana_mesh = null
+			e.global_position = Vector3(gx, 0.1, gz)
+			enemies.append(e)
+		show_banner("MONSTER-TEST: ALL 14 NEW SKINS", Color(0.28, 1.0, 0.72))
+		return
 	if current_level == "ai_arena":
 		reload_ai_arena_brains(true) # Open Bot Settings menu first; battle begins on START!
 		return
@@ -2519,10 +2618,16 @@ func fire_gravity_gun(origin: Vector3, dir: Vector3) -> void:
 	var launched := 0
 	for arr in [rigid_debris, ragdolls]:
 		for rb in arr:
-			if is_instance_valid(rb) and rb.global_position.distance_to(origin) < 16.0:
-				rb.freeze = false
-				rb.apply_central_impulse((dir + Vector3(0, 0.16, 0)).normalized() * 32.0)
-				launched += 1
+			if is_instance_valid(rb):
+				if rb is RigidBody3D and rb.global_position.distance_to(origin) < 16.0:
+					rb.freeze = false
+					rb.apply_central_impulse((dir + Vector3(0, 0.16, 0)).normalized() * 32.0)
+					launched += 1
+				elif rb.has_method("apply_bone_impulse") and "bodies" in rb and rb.bodies.has("mixamorig_Hips"):
+					var hb: RigidBody3D = rb.bodies["mixamorig_Hips"]
+					if is_instance_valid(hb) and hb.global_position.distance_to(origin) < 16.0:
+						rb.apply_bone_impulse("mixamorig_Hips", (dir + Vector3(0, 0.22, 0)).normalized() * 38.0)
+						launched += 1
 	for e in enemies:
 		if is_instance_valid(e) and not e.dying and e.global_position.distance_to(origin) < 14.0:
 			var to_e := (e.global_position - origin).normalized()
@@ -2547,6 +2652,7 @@ func start_sniper_bullet_cam(start_pos: Vector3, head_pos: Vector3, dir: Vector3
 	bullet_cam_dir = dir.normalized()
 	bullet_cam_enemy = enemy
 	bullet_cam_is_arrow = is_arrow
+	bullet_cam_is_knife = is_knife
 
 	# Create bullet-POV camera + brass slug / 3D throwing knife / 3D arrow
 	bullet_cam_node = Camera3D.new()
@@ -2568,7 +2674,7 @@ func start_sniper_bullet_cam(start_pos: Vector3, head_pos: Vector3, dir: Vector3
 			show_banner("ARROW HEADSHOT CAM!", Color(0.98, 0.72, 0.22))
 	elif is_knife:
 		bullet_cam_slug = Projectile.build_tactical_knife()
-		bullet_cam_slug.scale = Vector3.ONE * 1.45
+		bullet_cam_slug.scale = Vector3.ONE * 1.35
 		bullet_cam_slug.position = start_pos
 		add_child(bullet_cam_slug)
 		_safe_look_at(bullet_cam_slug, start_pos + bullet_cam_dir)
@@ -2739,14 +2845,17 @@ func trigger_explosion(pos: Vector3, radius: float, max_dmg: float, label: Strin
 		add_child(blast_decal)
 		bullet_decals.append(blast_decal)
 
+	var is_sticky_fx: bool = (label == "STICKY BOOM!" or label == "EXPLOSIONSPFEIL!" or label.find("STICKY") >= 0)
+	var flash_mult: float = 0.75 # 75% flash intensity for all explosions (stickys, grenades, rockets, kamikaze)
+
 	# 3. Blinding dynamic flash light illuminating the SSR marble floor & columns
 	var light_node := OmniLight3D.new()
 	light_node.position = pos + Vector3(0, 1.4, 0)
 	light_node.light_color = Color(1.0, 0.72, 0.32)
-	light_node.light_energy = 28.0
+	light_node.light_energy = 28.0 * flash_mult
 	light_node.omni_range = radius * 3.0
 	add_child(light_node)
-	active_fx.append({"node": light_node, "light": light_node, "life": 0.31, "max_life": 0.31, "type": "light"})
+	active_fx.append({"node": light_node, "light": light_node, "life": 0.16, "max_life": 0.16, "type": "light"})
 
 	# 3b. Instant white-hot ignition core sphere
 	var flash_sph := MeshInstance3D.new()
@@ -2758,11 +2867,11 @@ func trigger_explosion(pos: Vector3, radius: float, max_dmg: float, label: Strin
 	fcore_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	fcore_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	fcore_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	fcore_mat.albedo_color = Color(1.0, 0.96, 0.78, 0.48) # 2x more transparent!
+	fcore_mat.albedo_color = Color(1.0, 0.96, 0.78, 0.48 * flash_mult) # 75% intensity for stickys!
 	flash_sph.material_override = fcore_mat
 	flash_sph.position = pos + Vector3(0, 0.75, 0)
 	add_child(flash_sph)
-	active_fx.append({"node": flash_sph, "mat": fcore_mat, "life": 0.08, "max_life": 0.08, "max_scale": 1.68, "type": "ripple"})
+	active_fx.append({"node": flash_sph, "mat": fcore_mat, "life": 0.04, "max_life": 0.04, "max_scale": 1.68, "type": "ripple"})
 
 	# 4. Multi-stage rising fireball plume (white-hot -> yellow -> orange -> soot) with growth curve & turbulence
 	var fire_p := GPUParticles3D.new()
@@ -2770,7 +2879,7 @@ func trigger_explosion(pos: Vector3, radius: float, max_dmg: float, label: Strin
 	fire_p.one_shot = true
 	fire_p.explosiveness = 0.94
 	fire_p.amount = 64
-	fire_p.lifetime = 0.48
+	fire_p.lifetime = 0.24
 	var fproc := ParticleProcessMaterial.new()
 	fproc.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
 	fproc.emission_sphere_radius = 0.74
@@ -2818,92 +2927,93 @@ func trigger_explosion(pos: Vector3, radius: float, max_dmg: float, label: Strin
 	fire_p.draw_pass_1 = fquad
 	add_child(fire_p)
 	fire_p.emitting = true
-	active_fx.append({"node": fire_p, "life": 0.90, "max_life": 0.90, "type": "particle"})
+	active_fx.append({"node": fire_p, "life": 0.45, "max_life": 0.45, "type": "particle"})
 
-	# 4b. Ground-hugging radial dust skirt blast wave
-	var skirt_p := GPUParticles3D.new()
-	skirt_p.position = Vector3(pos.x, 0.35, pos.z)
-	skirt_p.one_shot = true
-	skirt_p.explosiveness = 0.95
-	skirt_p.amount = 36
-	skirt_p.lifetime = 0.35 # Smoke fades 2x faster!
-	var skproc := ParticleProcessMaterial.new()
-	skproc.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_RING
-	skproc.emission_ring_radius = 1.2
-	skproc.emission_ring_inner_radius = 0.4
-	skproc.emission_ring_height = 0.25
-	skproc.spread = 15.0
-	skproc.direction = Vector3(0, 0.15, 0)
-	skproc.initial_velocity_min = 8.0
-	skproc.initial_velocity_max = 16.0
-	skproc.damping_min = 4.0
-	skproc.damping_max = 6.5
-	skproc.scale_min = 2.0
-	skproc.scale_max = 3.8
-	var skgrad := Gradient.new()
-	skgrad.colors = PackedColorArray([Color(0.68, 0.64, 0.58, 0.31), Color(0.28, 0.27, 0.25, 0.0)])
-	var skgrad_tex := GradientTexture1D.new()
-	skgrad_tex.gradient = skgrad
-	skproc.color_ramp = skgrad_tex
-	skirt_p.process_material = skproc
-	var skquad := QuadMesh.new()
-	skquad.size = Vector2(2.2, 2.2)
-	var skmat := StandardMaterial3D.new()
-	skmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	skmat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-	skmat.vertex_color_use_as_albedo = true
-	skmat.albedo_texture = soft_puff_tex
-	skquad.material = skmat
-	skirt_p.draw_pass_1 = skquad
-	add_child(skirt_p)
-	skirt_p.emitting = true
-	active_fx.append({"node": skirt_p, "life": 1.0, "max_life": 1.0, "type": "particle"})
+	# 4b. Ground-hugging radial dust skirt & 5. Smoke column (skipped completely for ALL sticky explosives!)
+	if not is_sticky_fx:
+		var skirt_p := GPUParticles3D.new()
+		skirt_p.position = Vector3(pos.x, 0.35, pos.z)
+		skirt_p.one_shot = true
+		skirt_p.explosiveness = 0.95
+		skirt_p.amount = 36
+		skirt_p.lifetime = 0.18 # Smoke fades 2x faster!
+		var skproc := ParticleProcessMaterial.new()
+		skproc.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_RING
+		skproc.emission_ring_radius = 1.2
+		skproc.emission_ring_inner_radius = 0.4
+		skproc.emission_ring_height = 0.25
+		skproc.spread = 15.0
+		skproc.direction = Vector3(0, 0.15, 0)
+		skproc.initial_velocity_min = 8.0
+		skproc.initial_velocity_max = 16.0
+		skproc.damping_min = 4.0
+		skproc.damping_max = 6.5
+		skproc.scale_min = 2.0
+		skproc.scale_max = 3.8
+		var skgrad := Gradient.new()
+		skgrad.colors = PackedColorArray([Color(0.68, 0.64, 0.58, 0.31), Color(0.28, 0.27, 0.25, 0.0)])
+		var skgrad_tex := GradientTexture1D.new()
+		skgrad_tex.gradient = skgrad
+		skproc.color_ramp = skgrad_tex
+		skirt_p.process_material = skproc
+		var skquad := QuadMesh.new()
+		skquad.size = Vector2(2.2, 2.2)
+		var skmat := StandardMaterial3D.new()
+		skmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		skmat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+		skmat.vertex_color_use_as_albedo = true
+		skmat.albedo_texture = soft_puff_tex
+		skquad.material = skmat
+		skirt_p.draw_pass_1 = skquad
+		add_child(skirt_p)
+		skirt_p.emitting = true
+		active_fx.append({"node": skirt_p, "life": 0.50, "max_life": 0.50, "type": "particle"})
 
-	# 5. Lingering dark billowing smoke column with turbulence
-	var smoke_p := GPUParticles3D.new()
-	smoke_p.position = pos + Vector3(0, 0.9, 0)
-	smoke_p.one_shot = true
-	smoke_p.explosiveness = 0.78
-	smoke_p.amount = 48
-	smoke_p.lifetime = 3.2
-	var sproc := ParticleProcessMaterial.new()
-	sproc.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
-	sproc.emission_sphere_radius = 1.6
-	sproc.direction = Vector3(0, 1, 0)
-	sproc.spread = 56.0
-	sproc.initial_velocity_min = 2.4
-	sproc.initial_velocity_max = 8.4
-	sproc.gravity = Vector3(0, 1.8, 0)
-	sproc.damping_min = 1.9
-	sproc.damping_max = 3.4
-	sproc.turbulence_enabled = true
-	sproc.turbulence_noise_strength = 1.6
-	sproc.scale_min = 2.6
-	sproc.scale_max = 5.2
-	var sgrad := Gradient.new()
-	sgrad.offsets = PackedFloat32Array([0.0, 0.22, 0.7, 1.0])
-	sgrad.colors = PackedColorArray([
-		Color(0.26, 0.21, 0.18, 0.78),
-		Color(0.12, 0.12, 0.12, 0.65),
-		Color(0.08, 0.08, 0.08, 0.35),
-		Color(0.05, 0.05, 0.05, 0.0)
-	])
-	var sgrad_tex := GradientTexture1D.new()
-	sgrad_tex.gradient = sgrad
-	sproc.color_ramp = sgrad_tex
-	smoke_p.process_material = sproc
-	var squad := QuadMesh.new()
-	squad.size = Vector2(2.8, 2.8)
-	var smat := StandardMaterial3D.new()
-	smat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	smat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-	smat.vertex_color_use_as_albedo = true
-	smat.albedo_texture = soft_puff_tex
-	squad.material = smat
-	smoke_p.draw_pass_1 = squad
-	add_child(smoke_p)
-	smoke_p.emitting = true
-	active_fx.append({"node": smoke_p, "life": 3.8, "max_life": 3.8, "type": "particle"})
+		# 5. Lingering dark billowing smoke column with turbulence
+		var smoke_p := GPUParticles3D.new()
+		smoke_p.position = pos + Vector3(0, 0.9, 0)
+		smoke_p.one_shot = true
+		smoke_p.explosiveness = 0.78
+		smoke_p.amount = 48
+		smoke_p.lifetime = 0.5
+		var sproc := ParticleProcessMaterial.new()
+		sproc.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+		sproc.emission_sphere_radius = 1.6
+		sproc.direction = Vector3(0, 1, 0)
+		sproc.spread = 56.0
+		sproc.initial_velocity_min = 2.4
+		sproc.initial_velocity_max = 8.4
+		sproc.gravity = Vector3(0, 1.8, 0)
+		sproc.damping_min = 1.9
+		sproc.damping_max = 3.4
+		sproc.turbulence_enabled = true
+		sproc.turbulence_noise_strength = 1.6
+		sproc.scale_min = 2.6
+		sproc.scale_max = 5.2
+		var sgrad := Gradient.new()
+		sgrad.offsets = PackedFloat32Array([0.0, 0.22, 0.7, 1.0])
+		sgrad.colors = PackedColorArray([
+			Color(0.26, 0.21, 0.18, 0.78),
+			Color(0.12, 0.12, 0.12, 0.65),
+			Color(0.08, 0.08, 0.08, 0.35),
+			Color(0.05, 0.05, 0.05, 0.0)
+		])
+		var sgrad_tex := GradientTexture1D.new()
+		sgrad_tex.gradient = sgrad
+		sproc.color_ramp = sgrad_tex
+		smoke_p.process_material = sproc
+		var squad := QuadMesh.new()
+		squad.size = Vector2(2.8, 2.8)
+		var smat := StandardMaterial3D.new()
+		smat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		smat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+		smat.vertex_color_use_as_albedo = true
+		smat.albedo_texture = soft_puff_tex
+		squad.material = smat
+		smoke_p.draw_pass_1 = squad
+		add_child(smoke_p)
+		smoke_p.emitting = true
+		active_fx.append({"node": smoke_p, "life": 0.60, "max_life": 0.60, "type": "particle"})
 
 	# 6. High-velocity glowing hot sparks & embers
 	var spark_p := GPUParticles3D.new()
@@ -2911,7 +3021,7 @@ func trigger_explosion(pos: Vector3, radius: float, max_dmg: float, label: Strin
 	spark_p.one_shot = true
 	spark_p.explosiveness = 0.97
 	spark_p.amount = 95
-	spark_p.lifetime = 1.15
+	spark_p.lifetime = 0.58
 	var kproc := ParticleProcessMaterial.new()
 	kproc.direction = Vector3(0, 1, 0)
 	kproc.spread = 88.0
@@ -2937,7 +3047,7 @@ func trigger_explosion(pos: Vector3, radius: float, max_dmg: float, label: Strin
 	spark_p.draw_pass_1 = kmesh
 	add_child(spark_p)
 	spark_p.emitting = true
-	active_fx.append({"node": spark_p, "life": 1.6, "max_life": 1.6, "type": "particle"})
+	active_fx.append({"node": spark_p, "life": 0.80, "max_life": 0.80, "type": "particle"})
 
 	var kills_this_blast := 0
 	for e in enemies:
@@ -2948,6 +3058,7 @@ func trigger_explosion(pos: Vector3, radius: float, max_dmg: float, label: Strin
 				# Blast impulse knockback away from explosion epicenter!
 				var push := (e.global_position - pos).normalized()
 				e.velocity += push * (12.0 * (1.0 - d / radius)) + Vector3(0, 6.5, 0)
+				e.last_hit_kind = "explosion"
 				e.take_damage(max_dmg * (1.0 - (d / radius) * 0.45), false, e.global_position + Vector3(0, 1.2, 0), push)
 				if not is_instance_valid(e) or e.dying or e.hp <= 0.0:
 					kills_this_blast += 1
@@ -2972,10 +3083,21 @@ func trigger_explosion(pos: Vector3, radius: float, max_dmg: float, label: Strin
 				rb.apply_central_impulse((pdir + Vector3(0, 0.55, 0)).normalized() * (14.0 * (1.0 - dist / (radius * 1.4))))
 	for rg in ragdolls:
 		if is_instance_valid(rg):
-			var dist := rg.global_position.distance_to(pos)
-			if dist < radius * 1.3:
-				var pdir := (rg.global_position - pos).normalized()
-				rg.apply_central_impulse((pdir + Vector3(0, 0.45, 0)).normalized() * (18.0 * (1.0 - dist / (radius * 1.3))))
+			if rg.has_method("apply_bone_impulse") and "bodies" in rg and rg.bodies.has("mixamorig_Hips"):
+				var hips_b: RigidBody3D = rg.bodies["mixamorig_Hips"]
+				if is_instance_valid(hips_b):
+					var dist_a := hips_b.global_position.distance_to(pos)
+					if dist_a < radius * 1.3:
+						var falloff_a := 1.0 - dist_a / (radius * 1.3)
+						var pdir_a := (hips_b.global_position - pos).normalized()
+						var blast_imp_a := (pdir_a + Vector3(0.0, 0.55, 0.0)).normalized() * (22.0 * falloff_a)
+						for bn in rg.bodies.keys():
+							rg.apply_bone_impulse(str(bn), blast_imp_a)
+			elif rg is RigidBody3D:
+				var dist := rg.global_position.distance_to(pos)
+				if dist < radius * 1.3:
+					var pdir := (rg.global_position - pos).normalized()
+					rg.apply_central_impulse((pdir + Vector3(0, 0.45, 0)).normalized() * (18.0 * (1.0 - dist / (radius * 1.3))))
 
 	# Blast damage to nearby DestructiblePillars & DestructibleLights!
 	for p in pillars:
@@ -3079,12 +3201,17 @@ func spawn_blood_splatter(pos: Vector3, is_headshot: bool = false, hit_dir: Vect
 		if is_instance_valid(old):
 			old.queue_free()
 
-func register_ragdoll(rb: RigidBody3D) -> void:
+func register_ragdoll(rb: Node3D) -> void:
 	ragdolls.append(rb)
 	if ragdolls.size() > 5:
-		var old: RigidBody3D = ragdolls.pop_front()
+		var old: Node3D = ragdolls.pop_front()
 		if is_instance_valid(old):
-			spawn_smoke_puff(old.global_position + Vector3(0, 0.35, 0), 0.75, Color(0.55, 0.62, 0.60, 0.32))
+			var puff_pos: Vector3 = old.global_position
+			if old.has_method("apply_bone_impulse") and "bodies" in old and old.bodies.has("mixamorig_Hips"):
+				var hb_p: RigidBody3D = old.bodies["mixamorig_Hips"]
+				if is_instance_valid(hb_p):
+					puff_pos = hb_p.global_position
+			spawn_smoke_puff(puff_pos + Vector3(0, 0.35, 0), 0.75, Color(0.55, 0.62, 0.60, 0.32))
 			old.queue_free()
 
 func spawn_blood_spray(pos: Vector3, is_headshot: bool = false, hit_dir: Vector3 = Vector3.ZERO) -> void:
@@ -3100,7 +3227,7 @@ func spawn_blood_spray(pos: Vector3, is_headshot: bool = false, hit_dir: Vector3
 	drops.position = pos
 	drops.one_shot = true
 	drops.explosiveness = 0.96
-	drops.amount = 40 if is_headshot else 22
+	drops.amount = 20 if is_headshot else 11
 	drops.lifetime = 0.68 if is_headshot else 0.56
 	drops.transform_align = GPUParticles3D.TRANSFORM_ALIGN_Z_BILLBOARD_Y_TO_VELOCITY
 	var dproc := ParticleProcessMaterial.new()
@@ -3129,9 +3256,11 @@ func spawn_blood_spray(pos: Vector3, is_headshot: bool = false, hit_dir: Vector3
 	var dmat := StandardMaterial3D.new()
 	dmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	dmat.vertex_color_use_as_albedo = true
+	dmat.albedo_color = Color(0.65, 0.03, 0.04, 0.96)
 	dmat.albedo_texture = blood_drop_tex if blood_drop_tex != null else soft_puff_tex
-	dmat.roughness = 0.14
+	dmat.roughness = 0.78
 	dmat.metallic = 0.0
+	dmat.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
 	dmat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	dquad.material = dmat
 	drops.draw_pass_1 = dquad
@@ -3144,7 +3273,7 @@ func spawn_blood_spray(pos: Vector3, is_headshot: bool = false, hit_dir: Vector3
 	scatter.position = pos
 	scatter.one_shot = true
 	scatter.explosiveness = 0.92
-	scatter.amount = 24 if is_headshot else 12
+	scatter.amount = 12 if is_headshot else 6
 	scatter.lifetime = 0.58
 	var sproc := ParticleProcessMaterial.new()
 	sproc.direction = spray_dir
@@ -3166,8 +3295,10 @@ func spawn_blood_spray(pos: Vector3, is_headshot: bool = false, hit_dir: Vector3
 	smat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	smat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
 	smat.vertex_color_use_as_albedo = true
+	smat.albedo_color = Color(0.45, 0.02, 0.025, 0.92)
 	smat.albedo_texture = soft_puff_tex
-	smat.roughness = 0.16
+	smat.roughness = 0.80
+	smat.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
 	squad.material = smat
 	scatter.draw_pass_1 = squad
 	add_child(scatter)
@@ -3179,7 +3310,7 @@ func spawn_blood_spray(pos: Vector3, is_headshot: bool = false, hit_dir: Vector3
 	mist.position = pos
 	mist.one_shot = true
 	mist.explosiveness = 0.90
-	mist.amount = 12 if is_headshot else 6
+	mist.amount = 6 if is_headshot else 3
 	mist.lifetime = 0.36
 	var mproc := ParticleProcessMaterial.new()
 	mproc.direction = spray_dir
@@ -3529,7 +3660,7 @@ func _process(delta: float) -> void:
 			var pos_now := bullet_cam_start.lerp(bullet_cam_target, bullet_cam_t)
 			if is_instance_valid(bullet_cam_slug):
 				bullet_cam_slug.position = pos_now
-				if not bullet_cam_is_arrow:
+				if not bullet_cam_is_arrow and not bullet_cam_is_knife:
 					bullet_cam_slug.rotate_object_local(Vector3.UP, real_dt * 24.0)
 			if is_instance_valid(bullet_cam_node):
 				var cam_off := -bullet_cam_dir * 1.15 + side * (0.24 * (1.0 - bullet_cam_t * 0.4)) + Vector3(0, 0.14, 0)
@@ -3541,6 +3672,8 @@ func _process(delta: float) -> void:
 				if is_instance_valid(bullet_cam_slug):
 					bullet_cam_slug.visible = false
 				if is_instance_valid(bullet_cam_enemy) and not bullet_cam_enemy.dying:
+					if bullet_cam_is_knife:
+						bullet_cam_enemy.last_hit_kind = "knife"
 					bullet_cam_enemy.take_damage(999.0, true, bullet_cam_target, bullet_cam_dir)
 		else:
 			bullet_cam_hold -= real_dt
@@ -3613,19 +3746,21 @@ func _process(delta: float) -> void:
 
 	# Bowling Chain-Reaction: fast-moving ragdolls knock down & damage living enemies!
 	for rg in ragdolls:
-		if is_instance_valid(rg) and not rg.freeze and rg.linear_velocity.length() > 9.0:
-			var rpos := rg.global_position
-			var r_id := rg.get_instance_id()
-			for e in enemies:
-				if is_instance_valid(e) and not e.dying and e.global_position.distance_to(rpos) < 1.65:
-					var pair_key := "%d_%d" % [r_id, e.get_instance_id()]
-					if not bowling_hits.has(pair_key):
-						bowling_hits[pair_key] = true
-						var bdir := rg.linear_velocity.normalized()
-						e.velocity += Vector3(bdir.x, 0.25, bdir.z) * 12.0
-						e.stumble_timer = 1.0
-						e.take_damage(38.0, false, e.global_position + Vector3(0, 1.0, 0), bdir)
-						show_banner("BOWLING STRIKE!", Color(0.98, 0.84, 0.16))
+		if is_instance_valid(rg) and rg is RigidBody3D:
+			var r_rb := rg as RigidBody3D
+			if not r_rb.freeze and r_rb.linear_velocity.length() > 9.0:
+				var rpos := r_rb.global_position
+				var r_id := r_rb.get_instance_id()
+				for e in enemies:
+					if is_instance_valid(e) and not e.dying and e.global_position.distance_to(rpos) < 1.65:
+						var pair_key := "%d_%d" % [r_id, e.get_instance_id()]
+						if not bowling_hits.has(pair_key):
+							bowling_hits[pair_key] = true
+							var bdir := r_rb.linear_velocity.normalized()
+							e.velocity += Vector3(bdir.x, 0.25, bdir.z) * 12.0
+							e.stumble_timer = 1.0
+							e.take_damage(38.0, false, e.global_position + Vector3(0, 1.0, 0), bdir)
+							show_banner("BOWLING STRIKE!", Color(0.98, 0.84, 0.16))
 
 	# Clean up dead enemy refs & run Schwarz Flow:
 	# 0.4s Slow-Mo + "CLEAR!" -> 2.0s breather -> 0.3s black fade -> next map -> 0.8s orientation -> spawn wave!
@@ -3871,7 +4006,7 @@ func _process(delta: float) -> void:
 						sp_p.setup("sticky", tgt.global_position + Vector3(0.0, 1.15, 0.0), Vector3.ZERO, true, 210.0, self)
 						sp_p.stuck_target = tgt
 						sp_p.stuck_offset = Vector3(0.0, 1.15, 0.0)
-						sp_p.stuck_fuse = 1.25
+						sp_p.stuck_fuse = 0.75 # 40% shorter (1.25 -> 0.75)
 						play_sfx("radio")
 						show_banner("LANDSHARK STICKY ARMED!", Color(0.22, 0.98, 0.48))
 					else:

@@ -175,6 +175,9 @@ var sword_deflect_side: float = 1.0
 var sword_combo_idx: int = 0
 var melee_combo_idx: int = 0
 var used_ninja_jump: bool = false
+var pending_throw_timer: float = 0.0
+var pending_throw_cb: Callable = Callable()
+var throw_anim_boost_timer: float = 0.0
 var throw_cooldown: float = 0.0
 var fire_cooldown: float = 0.0
 var recoil: float = 0.0
@@ -244,6 +247,7 @@ var left_sword_mesh: MeshInstance3D = null
 var right_sword_mesh: MeshInstance3D = null
 var riot_shield_mesh: MeshInstance3D = null
 var bow_mesh: Node3D = null
+var sticky_mesh: Node3D = null
 var fc_weapon_models: Dictionary = {} # weapon_id -> Node3D (CC0 PBR weapon scenes)
 var fc_weapon_scales: Dictionary = {} # weapon_id -> constant scale (never read back from rotated transform!)
 var shield_raised: bool = false
@@ -563,6 +567,10 @@ func _build_articulated_rig() -> void:
 	nocked.position = Vector3(0.0, 0.0, -0.10)
 	bow_mesh.add_child(nocked)
 	add_child(bow_mesh)
+
+	sticky_mesh = Projectile.build_sticky_grenade()
+	sticky_mesh.visible = false
+	add_child(sticky_mesh)
 
 	# Half-Life 2 Zero-Point Gravity Gun Rig (3 articulated metal claws + glowing orange OmniLight3D core!)
 	gravity_gun_rig = Node3D.new()
@@ -943,6 +951,13 @@ func play_action_anim(clip_name: String) -> void:
 			anode.animation = full_name
 			anim_tree.set("parameters/action_oneshot/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE)
 
+func _queue_throw(cb: Callable, delay: float = 0.14) -> void:
+	# Snappy Option 3: overhand_throw plays at 1.6x speed and releases projectile at 0.14s!
+	play_action_anim("overhand_throw")
+	throw_anim_boost_timer = 0.52
+	pending_throw_timer = delay
+	pending_throw_cb = cb
+
 func cancel_action_anim() -> void:
 	# Instant animation cancel on Dodge / Jump / Wall-Kick so the player never feels stuck in melee recovery!
 	if anim_tree == null:
@@ -1172,16 +1187,17 @@ func select_weapon(w: String) -> void:
 	accent_mat.albedo_color = col
 	accent_mat.emission = col
 	var w_is_swords := (w == "dualswords")
-	var w_is_heavy := (w in ["rocket", "mg", "heavy_mg", "sniper", "nailgun", "shotgun", "harpoon", "gravity", "saw", "emp", "sticky", "railgun", "flamethrower", "crossbow", "firecrossbow", "balloon_crossbow", "landshark", "landshark_sticky"])
+	var w_is_sticky := (w == "sticky")
+	var w_is_heavy := (w in ["rocket", "mg", "heavy_mg", "sniper", "nailgun", "shotgun", "harpoon", "gravity", "saw", "emp", "railgun", "flamethrower", "crossbow", "firecrossbow", "balloon_crossbow", "landshark", "landshark_sticky"])
 	var has_fc_model: bool = fc_weapon_models.has(w)
 	for wid in fc_weapon_models.keys():
 		var wn: Node3D = fc_weapon_models[wid]
 		if is_instance_valid(wn):
 			wn.visible = (wid == w)
 	if left_pistol_model != null:
-		left_pistol_model.visible = (not w_is_heavy and not w_is_swords and not has_fc_model)
+		left_pistol_model.visible = (not w_is_heavy and not w_is_swords and not w_is_sticky and not has_fc_model)
 	if right_pistol_model != null:
-		right_pistol_model.visible = (not w_is_heavy and not w_is_swords and not has_fc_model)
+		right_pistol_model.visible = (not w_is_heavy and not w_is_swords and not w_is_sticky and not has_fc_model)
 	if rocket_model != null:
 		rocket_model.visible = (w_is_heavy and not has_fc_model)
 	if left_sword_mesh != null:
@@ -1192,6 +1208,8 @@ func select_weapon(w: String) -> void:
 		riot_shield_mesh.visible = (w == "riot_shield")
 	if bow_mesh != null:
 		bow_mesh.visible = (w == "bow")
+	if sticky_mesh != null:
+		sticky_mesh.visible = w_is_sticky
 	if gravity_gun_rig != null:
 		gravity_gun_rig.visible = (w == "gravity")
 	left_weapon.scale = sc
@@ -1213,6 +1231,7 @@ const JOY_ACTIONS := [
 	["zipline", "Zipline Hook"],
 	["shoulder", "Swap Shoulder"],
 	["gunfu", "Gun-Fu"],
+	["weapon_wheel", "Weapon Wheel"],
 ]
 const JOY_BUTTON_OPTIONS := [
 	[JOY_BUTTON_A, "A"],
@@ -1243,6 +1262,7 @@ const DEFAULT_JOY_BINDINGS := {
 	"zipline": JOY_BUTTON_DPAD_DOWN,
 	"shoulder": JOY_BUTTON_DPAD_LEFT,
 	"gunfu": JOY_BUTTON_DPAD_RIGHT,
+	"weapon_wheel": JOY_BUTTON_BACK,
 }
 var joy_bindings: Dictionary = DEFAULT_JOY_BINDINGS.duplicate()
 
@@ -1280,6 +1300,7 @@ const KEY_ACTIONS := [
 	["shoulder", "Switch Shoulder"],
 	["throw_weapon", "Throw Weapon"],
 	["heal", "Painkiller / Heal"],
+	["weapon_wheel", "Weapon Wheel"],
 	["consume", "Consume Orb"],
 	["devastator", "Devastator"],
 	["inf_bt", "Infinite Bullet Time"],
@@ -1310,7 +1331,8 @@ const DEFAULT_KEY_BINDINGS := {
 	"shoulder": KEY_Q,
 	"throw_weapon": KEY_T,
 	"heal": KEY_H,
-	"consume": KEY_C,
+	"weapon_wheel": KEY_C,
+	"consume": KEY_U,
 	"devastator": KEY_X,
 	"inf_bt": KEY_P,
 }
@@ -1450,6 +1472,9 @@ func _unhandled_input(event: InputEvent) -> void:
 				main_ref.show_banner("RIGHT SHOULDER" if shoulder_side > 0.0 else "LEFT SHOULDER", Color(0.75, 0.88, 0.96))
 		elif b == int(joy_bindings.get("gunfu", -1)):
 			_trigger_gunfu()
+		elif b == int(joy_bindings.get("weapon_wheel", -1)):
+			if main_ref != null and main_ref.hud != null and main_ref.hud.weapon_wheel != null:
+				main_ref.hud.weapon_wheel.open_wheel()
 		return
 
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
@@ -1476,7 +1501,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			_start_reload()
 		elif kc == int(key_bindings.get("grenade", KEY_E)):
 			_throw_grenade()
-		elif kc == int(key_bindings.get("consume", KEY_C)):
+		elif kc == int(key_bindings.get("weapon_wheel", KEY_C)):
+			if main_ref != null and main_ref.hud != null and main_ref.hud.weapon_wheel != null:
+				main_ref.hud.weapon_wheel.open_wheel()
+		elif kc == int(key_bindings.get("consume", KEY_U)):
 			main_ref.try_consume_orb(global_position)
 		elif kc == int(key_bindings.get("devastator", KEY_X)):
 			_trigger_devastator()
@@ -1801,21 +1829,34 @@ func _get_aim_point() -> Vector3:
 		return hit["position"]
 	return ray_to
 
+func _get_throw_origin() -> Vector3:
+	# Shared right-hand overhand release point for ALL throwing weapons & trajectory previews!
+	if right_hand_attach != null and is_instance_valid(right_hand_attach):
+		return right_hand_attach.global_position + Vector3(0.0, 0.14, 0.0) - global_transform.basis.z * 0.16
+	return global_position + Vector3(0.0, 1.72, 0.0) + global_transform.basis.x * 0.42 - global_transform.basis.z * 0.28
+
 func _throw_grenade() -> void:
 	if grenades <= 0:
 		main_ref.show_banner("NO GRENADES!", Color(0.65, 0.72, 0.8))
 		return
 	grenades -= 1
-	var origin := global_position + Vector3(0, 1.7, 0)
 	var aim := _get_aim_point()
-	var dir := (aim - origin).normalized()
-	main_ref.spawn_grenade(origin, dir * 22.0 + Vector3(0, 5.5, 0))
+	_queue_throw(func():
+		if main_ref != null and is_instance_valid(main_ref):
+			var th_o := _get_throw_origin()
+			var th_d := (aim - th_o).normalized()
+			main_ref.spawn_grenade(th_o, th_d * 22.0 + Vector3(0, 5.5, 0))
+	)
 	main_ref.show_banner("GRENADE! (%d left)" % grenades, Color(0.29, 0.87, 0.5))
 
 func _handle_attack() -> void:
 	if fire_cooldown > 0.0 or reload_timer > 0.0:
 		return
-	var origin := global_position + Vector3(0, 1.48, 0)
+	var crouch_k: Key = int(key_bindings.get("crouch", KEY_CTRL)) as Key
+	var crouch_b: int = int(joy_bindings.get("crouch", -1))
+	var crouching_now: bool = (current_anim_state in ["crouch", "slide"]) or Input.is_key_pressed(crouch_k) or (crouch_b >= 0 and Input.is_joy_button_pressed(0, crouch_b as JoyButton))
+	var gun_h: float = 0.96 if crouching_now else 1.48
+	var origin := global_position + Vector3(0, gun_h, 0)
 	var aim := _get_aim_point()
 	var dir := (aim - origin).normalized()
 
@@ -1857,7 +1898,7 @@ func _handle_attack() -> void:
 		shake = maxf(shake, 0.055)
 		var spread := Vector3(randf_range(-0.00625, 0.00625), randf_range(-0.005, 0.005), randf_range(-0.00625, 0.00625)) # +50% MG precision
 		var mg_dir := (dir + spread).normalized()
-		var mg_origin := origin + global_transform.basis.x * 0.175
+		var mg_origin := origin + global_transform.basis.x * 0.175 - global_transform.basis.z * 0.95
 		muzzle_light.position = Vector3(0.175, 1.48, -1.1)
 		muzzle_light.light_energy = 4.6
 		muzzle_timer = 0.04
@@ -1881,7 +1922,7 @@ func _handle_attack() -> void:
 		shake = maxf(shake, 0.11)
 		var hspread := Vector3(randf_range(-0.011, 0.011), randf_range(-0.008, 0.008), randf_range(-0.011, 0.011))
 		var hmg_dir := (dir + hspread).normalized()
-		var hmg_origin := origin + global_transform.basis.x * 0.22
+		var hmg_origin := origin + global_transform.basis.x * 0.22 - global_transform.basis.z * 1.15
 		muzzle_light.position = Vector3(0.22, 1.48, -1.25)
 		muzzle_light.light_energy = 7.5
 		muzzle_timer = 0.06
@@ -1895,13 +1936,18 @@ func _handle_attack() -> void:
 		recoil = 0.38
 		shake = maxf(shake, 0.06)
 		main_ref.play_sfx("claw")
-		var k_vel := dir * 42.0 + Vector3(0, 0.9, 0)
+		var k_orig := _get_throw_origin()
+		var k_dir := (aim - k_orig).normalized()
+		var k_right := k_dir.cross(Vector3.UP).normalized()
+		if k_right.length_squared() < 0.001:
+			k_right = global_transform.basis.x
+		var k_vel := k_dir.rotated(k_right, deg_to_rad(4.0)).normalized() * 42.0 + Vector3(0, 0.9, 0)
 		var k_g: float = 6.75 * (main_ref.gravity_scale if (main_ref != null and "gravity_scale" in main_ref) else 1.0)
 		# Trigger cinematic bullet cam on knife headshot!
 		var b_triggered := false
 		var sp_k := get_world_3d().direct_space_state
 		if sp_k != null and main_ref != null and main_ref.has_method("start_sniper_bullet_cam") and not main_ref.bullet_cam_active:
-			var kp := origin
+			var kp := k_orig
 			var kv := k_vel
 			for _si in range(36):
 				var next_kp := kp + kv * 0.045
@@ -1914,26 +1960,43 @@ func _handle_attack() -> void:
 					var kc = kh["collider"]
 					var khp: Vector3 = kh["position"]
 					if kc is Enemy and not kc.dying and kc.has_method("is_headshot_pos") and kc.is_headshot_pos(khp):
-						main_ref.start_sniper_bullet_cam(origin + global_transform.basis.x * 0.25, khp, (khp - origin).normalized(), kc as Enemy, true)
+						main_ref.start_sniper_bullet_cam(k_orig, khp, (khp - k_orig).normalized(), kc as Enemy, true)
 						b_triggered = true
 					break
 				kp = next_kp
 		if not b_triggered:
-			main_ref.spawn_knife(origin, k_vel) # +50% knife precision
+			_queue_throw(func():
+				if main_ref != null and is_instance_valid(main_ref):
+					var rel_o := _get_throw_origin()
+					var rel_d := (aim - rel_o).normalized()
+					var rel_r := rel_d.cross(Vector3.UP).normalized()
+					if rel_r.length_squared() < 0.001:
+						rel_r = global_transform.basis.x
+					var rel_v := rel_d.rotated(rel_r, deg_to_rad(4.0)).normalized() * 42.0 + Vector3(0, 0.9, 0)
+					main_ref.spawn_knife(rel_o, rel_v)
+			)
 		main_ref.show_banner("THROWING KNIFE!", Color(0.82, 0.92, 1.0))
 	elif weapon == "boomerang":
 		fire_cooldown = 0.55 if infinite_fire else 0.85
 		recoil = 0.42
 		shake = maxf(shake, 0.07)
 		main_ref.play_sfx("double_jump")
-		main_ref.spawn_boomerang(origin, dir * 51.0)
+		_queue_throw(func():
+			if main_ref != null and is_instance_valid(main_ref):
+				var bo := _get_throw_origin()
+				main_ref.spawn_boomerang(bo, (aim - bo).normalized() * 51.0)
+		)
 		main_ref.show_banner("BOOMERANG!", Color(0.98, 0.84, 0.14))
 	elif weapon == "molotov":
 		fire_cooldown = 0.65 if infinite_fire else 1.05
 		recoil = 0.36
 		shake = maxf(shake, 0.09)
 		main_ref.play_sfx("jump")
-		main_ref.spawn_molotov(origin, dir * 36.0 + Vector3(0, 3.1, 0)) # +50% molotov precision
+		_queue_throw(func():
+			if main_ref != null and is_instance_valid(main_ref):
+				var mo := _get_throw_origin()
+				main_ref.spawn_molotov(mo, (aim - mo).normalized() * 36.0 + Vector3(0, 3.1, 0))
+		)
 		main_ref.show_banner("MOLOTOV COCKTAIL!", Color(1.0, 0.45, 0.1))
 	elif weapon == "sniper":
 		fire_cooldown = 0.55 if infinite_fire else 0.95
@@ -2070,7 +2133,11 @@ func _physics_process(delta: float) -> void:
 		fire_cooldown = 0.38 if infinite_fire else 0.62
 		recoil = 0.36
 		main_ref.play_sfx("jump")
-		main_ref.spawn_sticky(origin, dir * 34.0 + Vector3(0, 2.8, 0))
+		_queue_throw(func():
+			if main_ref != null and is_instance_valid(main_ref):
+				var so := _get_throw_origin()
+				main_ref.spawn_sticky(so, (aim - so).normalized() * 34.0 + Vector3(0, 2.8, 0))
+		)
 	elif weapon == "railgun":
 		fire_cooldown = 0.65 if infinite_fire else 1.15
 		recoil = 0.85
@@ -2081,7 +2148,12 @@ func _physics_process(delta: float) -> void:
 		recoil = 0.22
 		main_ref.play_sfx("claw")
 		shuriken_burst_dir = dir
-		main_ref.spawn_shuriken(origin + dir * 0.9, dir * 48.0 + Vector3(0, 0.55, 0)) # Tight 3-star forward line like throwing knife!
+		_queue_throw(func():
+			if main_ref != null and is_instance_valid(main_ref):
+				var sho := _get_throw_origin()
+				var shd := (aim - sho).normalized()
+				main_ref.spawn_shuriken(sho + shd * 0.4, shd * 48.0 + Vector3(0, 0.55, 0)) # Tight 3-star forward line like throwing knife!
+		)
 		shuriken_burst_left = 2
 		shuriken_burst_timer = 0.065
 	elif weapon == "flamethrower":
@@ -2380,13 +2452,22 @@ func _physics_process(delta: float) -> void:
 	wall_kick_lock = maxf(0.0, wall_kick_lock - raw_dt)
 	gunfu_cooldown = maxf(0.0, gunfu_cooldown - raw_dt)
 	throw_cooldown = maxf(0.0, throw_cooldown - raw_dt)
+	if throw_anim_boost_timer > 0.0:
+		throw_anim_boost_timer = maxf(0.0, throw_anim_boost_timer - raw_dt)
+	if pending_throw_timer > 0.0:
+		pending_throw_timer -= raw_dt
+		if pending_throw_timer <= 0.0:
+			var cb := pending_throw_cb
+			pending_throw_cb = Callable()
+			if cb.is_valid():
+				cb.call()
 	if shuriken_burst_left > 0:
 		shuriken_burst_timer -= player_dt
 		if shuriken_burst_timer <= 0.0:
 			shuriken_burst_left -= 1
 			shuriken_burst_timer = 0.065
 			var b_dir := shuriken_burst_dir.normalized()
-			var b_orig := global_position + Vector3(0, 1.48, 0) + b_dir * 0.9
+			var b_orig := _get_throw_origin() + b_dir * 0.4
 			main_ref.play_sfx("claw")
 			main_ref.spawn_shuriken(b_orig, b_dir * 48.0 + Vector3(0, 0.55, 0))
 
@@ -2460,10 +2541,13 @@ func _physics_process(delta: float) -> void:
 	if knife_arc_mesh != null and knife_arc_im != null:
 		knife_arc_im.clear_surfaces()
 		if weapon == "knife" and (main_ref == null or not main_ref.bullet_cam_active):
-			var ko := global_position + Vector3(0, 1.48, 0) + global_transform.basis.x * 0.24
+			var ko := _get_throw_origin()
 			var k_aim := _get_aim_point()
 			var k_dir := (k_aim - ko).normalized()
-			var kv := k_dir * 42.0 + Vector3(0, 0.9, 0)
+			var k_right_arc := k_dir.cross(Vector3.UP).normalized()
+			if k_right_arc.length_squared() < 0.001:
+				k_right_arc = global_transform.basis.x
+			var kv := k_dir.rotated(k_right_arc, deg_to_rad(4.0)).normalized() * 42.0 + Vector3(0, 0.9, 0)
 			var kg: float = 6.75 * (main_ref.gravity_scale if (main_ref != null and "gravity_scale" in main_ref) else 1.0)
 			var kp := ko
 			var sp_ka := get_world_3d().direct_space_state
@@ -2508,7 +2592,7 @@ func _physics_process(delta: float) -> void:
 
 	# Rotate player & camera rig
 	rotation.y = cam_yaw
-	cam_pivot.rotation.x = cam_pitch
+	cam_pivot.rotation.x = cam_pitch + recoil * 0.032 # Roadmap 3.4: subtle muzzle-climb kick that springs back cleanly!
 
 	# Sniper Scope Zoom (Right Mouse Button while Sniper [7] is equipped!)
 	sniper_scoped = (weapon == "sniper" and _is_alt_held() and not main_ref.bullet_cam_active)
@@ -2581,7 +2665,9 @@ func _physics_process(delta: float) -> void:
 
 	var target_roll := (wall_normal.dot(Vector3(cos(cam_yaw), 0, -sin(cam_yaw))) * 0.16) if wall_running else 0.0
 	if main_ref != null and main_ref.hud != null and main_ref.hud.bodycam_enabled:
-		target_roll += sin(Time.get_ticks_msec() * 0.0042) * 0.022 # Subtle handheld bodycam sway
+		var bc_spd := Vector2(velocity.x, velocity.z).length()
+		if bc_spd > 0.25:
+			target_roll += sin(Time.get_ticks_msec() * 0.0042) * 0.022 # Subtle handheld bodycam sway only while moving!
 	cam_roll = lerpf(cam_roll, target_roll, 0.14)
 	if shake > 0.0:
 		# Smooth FastNoiseLite camera shake with quadratic trauma decay (from godotengine/tps-demo)
@@ -2664,7 +2750,8 @@ func _physics_process(delta: float) -> void:
 		var cur_ets: float = maxf(Engine.time_scale, 0.22)
 		var ts_comp: float = clampf((1.0 / cur_ets) * 0.85, 0.85, 2.8)
 		var speed_factor: float = lerpf(1.0, clampf(mspd / 6.2, 0.78, 1.65), clampf(mspd / 2.5, 0.0, 1.0))
-		current_anim_ts = lerpf(current_anim_ts, ts_comp * speed_factor, minf(1.0, raw_dt * 12.0))
+		var boost_t: float = 1.6 if throw_anim_boost_timer > 0.0 else 1.0
+		current_anim_ts = lerpf(current_anim_ts, ts_comp * speed_factor * boost_t, minf(1.0, raw_dt * 12.0))
 		anim_tree.set("parameters/TimeScale/scale", current_anim_ts)
 	elif anim_player != null:
 		var run_name := "Run" if anim_player.has_animation("Run") else "run"
@@ -2721,6 +2808,11 @@ func _physics_process(delta: float) -> void:
 			# Clean forward/outward Ghostrunner dual-katana guard stance (scale = 1.0, blade points forward -Z!)
 			var rs_basis := (global_transform.basis.orthonormalized() * Basis(Vector3.UP, deg_to_rad(-24.0)) * Basis(Vector3.RIGHT, deg_to_rad(14.0))).orthonormalized()
 			right_sword_mesh.global_transform = Transform3D(rs_basis, rh_pos + global_transform.basis.x * 0.06 - global_transform.basis.z * 0.08)
+		if sticky_mesh != null:
+			sticky_mesh.visible = (weapon == "sticky")
+			if sticky_mesh.visible:
+				var st_basis := (global_transform.basis.orthonormalized() * Basis(Vector3.RIGHT, deg_to_rad(20.0))).orthonormalized()
+				sticky_mesh.global_transform = Transform3D(st_basis, rh_pos - global_transform.basis.z * 0.06 + global_transform.basis.y * 0.02)
 	if left_hand_attach != null and is_instance_valid(left_hand_attach):
 		if left_sword_mesh != null and left_sword_mesh.visible:
 			var ls_basis := (global_transform.basis.orthonormalized() * Basis(Vector3.UP, deg_to_rad(24.0)) * Basis(Vector3.RIGHT, deg_to_rad(14.0))).orthonormalized()

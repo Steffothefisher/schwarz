@@ -42,6 +42,8 @@ var controller_panel: PanelContainer = null
 var controller_dropdowns: Dictionary = {}
 var keyboard_panel: PanelContainer = null
 var keyboard_dropdowns: Dictionary = {}
+var weapon_wheel: Control = null
+const WeaponWheelScript := preload("res://scripts/WeaponWheel.gd")
 var info_panel: PanelContainer = null
 var unlock_overlay: VBoxContainer = null
 var unlock_tag_lbl: Label = null
@@ -67,6 +69,7 @@ const CROSSHAIR_NAMES := [
 ]
 var sniper_scope_ctrl: Control = null
 var radar_ctrl: RadarControl
+var radar_lbl: Label = null
 var pause_stats_lbl: Label
 var debug_panel: PanelContainer = null
 var debug_lbl: Label = null
@@ -84,7 +87,7 @@ var mode_buttons: Dictionary = {}
 var bt_mode_buttons: Dictionary = {}
 var selected_start_level: String = "lobby"
 var selected_game_mode: String = "all_guns"
-var selected_unlimited_bt: bool = false
+var selected_unlimited_bt: bool = true
 
 func setup(p_main: Node) -> void:
 	main_ref = p_main
@@ -196,7 +199,7 @@ void fragment() {
 	bodycam_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	bodycam_lbl.add_theme_color_override("font_color", Color(1.0, 0.22, 0.22, 0.92))
 	bodycam_lbl.add_theme_font_size_override("font_size", 14)
-	bodycam_lbl.visible = bodycam_enabled
+	bodycam_lbl.visible = false # Hidden per user request
 	add_child(bodycam_lbl)
 
 	# Fullscreen Sniper Scope Overlay (visible when Sniper [7] + Right Mouse Button!)
@@ -294,6 +297,7 @@ func _draw() -> void:
 	add_child(radar_ctrl)
 	var rl := Label.new()
 	rl.text = "LOBBY RADAR"
+	radar_lbl = rl
 	rl.position = Vector2(14, 212)
 	rl.custom_minimum_size = Vector2(132, 18)
 	rl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -430,6 +434,7 @@ func _draw() -> void:
 	combo_lbl.add_theme_color_override("font_color", Color(0.98, 0.82, 0.12))
 	combo_lbl.add_theme_font_size_override("font_size", 28)
 	combo_lbl.text = ""
+	combo_lbl.visible = false # Hidden per user request
 	add_child(combo_lbl)
 
 	# Bottom Weapon Dock (subtle semi-transparent dark gray)
@@ -538,6 +543,10 @@ func _draw() -> void:
 	)
 	gameover_overlay.visible = false
 	add_child(gameover_overlay)
+
+	weapon_wheel = WeaponWheelScript.new()
+	weapon_wheel.setup(main_ref)
+	add_child(weapon_wheel)
 
 func _make_bar(parent: Control, col: Color, label_text: String) -> ProgressBar:
 	var vb := VBoxContainer.new()
@@ -770,38 +779,36 @@ func _make_overlay(title: String, desc: String, btn_text: String, cb: Callable, 
 			mode_buttons[m_id] = m_btn
 		_highlight_mode_buttons(selected_game_mode)
 
-		var bt_row := HBoxContainer.new()
-		bt_row.alignment = BoxContainer.ALIGNMENT_CENTER
-		bt_row.add_theme_constant_override("separation", 12)
-		vb.add_child(bt_row)
-		for bpair in [
-			[false, "NORMAL BT", "Limited focus meter"],
-			[true, "UNLIMITED BT", "Infinite bullet time"]
-		]:
-			var bt_flag: bool = bpair[0]
-			var bt_btn := Button.new()
-			bt_btn.text = "%s — %s" % [bpair[1], bpair[2]]
-			bt_btn.custom_minimum_size = Vector2(276, 36)
-			bt_btn.add_theme_font_size_override("font_size", 11)
-			bt_btn.pressed.connect(func():
-				set_bt_mode(bt_flag)
-			)
-			bt_row.add_child(bt_btn)
-			bt_mode_buttons[bt_flag] = bt_btn
-		_highlight_bt_mode_buttons(selected_unlimited_bt)
+		var map_subpanel := PanelContainer.new()
+		map_subpanel.visible = false
+		var msp_style := StyleBoxFlat.new()
+		msp_style.bg_color = Color(0.04, 0.06, 0.08, 0.96)
+		msp_style.border_width_left = 1; msp_style.border_width_right = 1
+		msp_style.border_width_top = 1; msp_style.border_width_bottom = 1
+		msp_style.border_color = Color(0.28, 1.0, 0.72, 0.45)
+		msp_style.corner_radius_top_left = 6; msp_style.corner_radius_top_right = 6
+		msp_style.corner_radius_bottom_left = 6; msp_style.corner_radius_bottom_right = 6
+		msp_style.content_margin_left = 12; msp_style.content_margin_right = 12
+		msp_style.content_margin_top = 10; msp_style.content_margin_bottom = 10
+		map_subpanel.add_theme_stylebox_override("panel", msp_style)
 
-		var grid_lbl := Label.new()
-		grid_lbl.text = "SELECT LEVEL (11 MAPS + RANDOM · HOOK [Z] FOR FLOORS 1–3)"
-		grid_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		grid_lbl.add_theme_font_size_override("font_size", 11)
-		grid_lbl.add_theme_color_override("font_color", Color(0.55, 0.92, 0.75))
-		vb.add_child(grid_lbl)
+		var map_toggle_btn := Button.new()
+		map_toggle_btn.text = "MAP: %s  ▾" % selected_start_level.to_upper()
+		map_toggle_btn.custom_minimum_size = Vector2(280, 38)
+		map_toggle_btn.add_theme_font_size_override("font_size", 12)
+		map_toggle_btn.add_theme_color_override("font_color", Color(0.55, 0.96, 0.78))
+		map_toggle_btn.pressed.connect(func():
+			map_subpanel.visible = not map_subpanel.visible
+			map_toggle_btn.text = "MAP: %s  %s" % [selected_start_level.to_upper(), "▴" if map_subpanel.visible else "▾"]
+		)
+		vb.add_child(map_toggle_btn)
+		vb.add_child(map_subpanel)
 
 		var map_grid := GridContainer.new()
-		map_grid.columns = 6
+		map_grid.columns = 5
 		map_grid.add_theme_constant_override("h_separation", 8)
 		map_grid.add_theme_constant_override("v_separation", 8)
-		vb.add_child(map_grid)
+		map_subpanel.add_child(map_grid)
 
 		var maps := [
 			["lobby", "LOBBY", "2 Levels · Marble"],
@@ -817,16 +824,19 @@ func _make_overlay(title: String, desc: String, btn_text: String, cb: Callable, 
 			["spiral", "SPIRAL TOWER", "10 Floors · Cars"],
 			["random", "RANDOM MAP", "Switch Every Wave"],
 			["ai_arena", "AI ARENA 20v20", "(Alpha) · Blue vs Red"],
+			["monster_test", "MONSTER-TEST", "All 14 New Skins"],
 		]
 		for m in maps:
 			var mid: String = m[0]
 			var card := Button.new()
 			card.text = "%s\n%s" % [m[1], m[2]]
-			card.custom_minimum_size = Vector2(134, 48)
+			card.custom_minimum_size = Vector2(138, 46)
 			card.add_theme_font_size_override("font_size", 11)
 			card.pressed.connect(func():
 				selected_start_level = mid
 				_highlight_level_card(mid)
+				map_subpanel.visible = false
+				map_toggle_btn.text = "MAP: %s  ▾" % str(m[1])
 				if main_ref != null:
 					main_ref.switch_level(mid)
 			)
@@ -919,6 +929,16 @@ func _make_overlay(title: String, desc: String, btn_text: String, cb: Callable, 
 		)
 		mus_box.add_child(mus_opt)
 
+		var bt_chk := CheckBox.new()
+		bt_chk.text = "UNLIMITED BT"
+		bt_chk.button_pressed = selected_unlimited_bt
+		bt_chk.add_theme_font_size_override("font_size", 11)
+		bt_chk.add_theme_color_override("font_color", Color(0.28, 0.88, 1.0))
+		bt_chk.toggled.connect(func(on: bool):
+			set_bt_mode(on)
+		)
+		opts_row.add_child(bt_chk)
+
 		var bc_chk := CheckBox.new()
 		bc_chk.text = "BODYCAM"
 		bc_chk.button_pressed = bodycam_enabled
@@ -929,7 +949,7 @@ func _make_overlay(title: String, desc: String, btn_text: String, cb: Callable, 
 			if bodycam_rect != null:
 				bodycam_rect.visible = on
 			if bodycam_lbl != null:
-				bodycam_lbl.visible = on
+				bodycam_lbl.visible = false
 		)
 		opts_row.add_child(bc_chk)
 
@@ -1539,7 +1559,7 @@ func toggle_bodycam() -> bool:
 	if bodycam_rect != null:
 		bodycam_rect.visible = bodycam_enabled
 	if bodycam_lbl != null:
-		bodycam_lbl.visible = bodycam_enabled
+		bodycam_lbl.visible = false
 	return bodycam_enabled
 
 func show_banner(_text: String, _col: Color) -> void:
@@ -1574,6 +1594,10 @@ func hide_gameover() -> void:
 
 func _process(delta: float) -> void:
 	var raw_dt := delta / maxf(0.05, Engine.time_scale)
+	if radar_lbl != null and main_ref != null and "current_level" in main_ref:
+		var rname := "MONSTER-TEST" if main_ref.current_level == "monster_test" else ("%s RADAR" % str(main_ref.current_level).to_upper().replace("_", " "))
+		if radar_lbl.text != rname:
+			radar_lbl.text = rname
 	if banner_timer > 0.0:
 		banner_timer -= raw_dt
 		if banner_timer <= 0.0:
@@ -1673,8 +1697,6 @@ func _process(delta: float) -> void:
 			main_ref.rigid_debris.size(),
 			main_ref.active_fx.size()
 		]
-	if main_ref.combo >= 2:
-		var rank := "S" if main_ref.combo >= 10 else ("A" if main_ref.combo >= 7 else ("B" if main_ref.combo >= 5 else "C"))
-		combo_lbl.text = "%s  %dx" % [rank, main_ref.combo]
-	else:
+	if combo_lbl != null:
 		combo_lbl.text = ""
+		combo_lbl.visible = false
