@@ -127,6 +127,8 @@ static func _set_env(main: Node, bg: Color, amb_col: Color, amb_e: float, sun_co
 	if main.sun_light != null:
 		main.sun_light.light_color = sun_col
 		main.sun_light.light_energy = sun_e
+		main.sun_light.visible = (sun_e > 0.01)
+		main.sun_light.shadow_enabled = (sun_e > 0.01)
 
 # ─────────────────────────────────────────────────────────────────────────────
 # 1. HÖHLE ("cave") — 3 Ebenen: Höhlenboden (0m), Felsbrücken (7.5m), Galerie (15m)
@@ -951,13 +953,10 @@ static func add_map_details(main: Node, lvl: String) -> void:
 			var planter_mat := _make_mat(Color(0.14, 0.16, 0.15), 0.35, 0.55)
 			for pz in [-32.0, -12.0, 8.0, 28.0]:
 				for px in [-20.0, 20.0]:
-					var pbox := BoxMesh.new(); pbox.size = Vector3(2.8, 0.9, 1.8)
-					_add_mesh(main, pbox, Vector3(px, 0.45, pz), Vector3.ZERO, planter_mat)
-					var shrub := BoxMesh.new(); shrub.size = Vector3(2.3, 0.75, 1.3)
-					_add_mesh(main, shrub, Vector3(px, 1.15, pz), Vector3.ZERO, leaf_alpine)
+					main._add_static_box(Vector3(px, 0.45, pz), Vector3(2.8, 0.9, 1.8), planter_mat)
+					main._add_static_box(Vector3(px, 1.15, pz), Vector3(2.3, 0.75, 1.3), leaf_alpine)
 			# Security desk island near lobby entrance
-			var desk := BoxMesh.new(); desk.size = Vector3(7.0, 1.1, 1.8)
-			_add_mesh(main, desk, Vector3(0, 0.55, 36.0), Vector3.ZERO, planter_mat)
+			main._add_static_box(Vector3(0, 0.55, 36.0), Vector3(7.0, 1.1, 1.8), planter_mat)
 
 		"warehouse":
 			# Cargo pallets, oil drums & yellow hazard safety strips

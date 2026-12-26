@@ -249,7 +249,7 @@ func _setup_environment() -> void:
 	env.glow_bloom = 0.16
 	env.glow_hdr_threshold = 0.92
 	env.ssr_enabled = true
-	env.ssr_max_steps = 48
+	env.ssr_max_steps = 20
 	env.ssao_enabled = true
 	env.ssao_radius = 1.4
 	env.ssao_intensity = 1.15
@@ -270,7 +270,8 @@ func _setup_environment() -> void:
 	var sun := DirectionalLight3D.new()
 	sun.light_color = Color(0.88, 1.0, 0.94)
 	sun.light_energy = 0.0 # Closed Matrix lobby has no flat sunlight fill
-	sun.shadow_enabled = true
+	sun.shadow_enabled = false
+	sun.visible = false
 	sun.shadow_blur = 1.6
 	sun.directional_shadow_blend_splits = true
 	sun.rotation_degrees = Vector3(-55, 25, 0)
@@ -1491,7 +1492,7 @@ func _build_schwarz_lobby() -> void:
 		sp_l.spot_range = 36.0
 		sp_l.spot_angle = 55.0
 		sp_l.spot_attenuation = 0.9
-		sp_l.shadow_enabled = true
+		sp_l.shadow_enabled = (absf(z) < 1.0 or absf(absf(z) - 34.0) < 1.0) # 3 key shadowed pools instead of 7!
 		sp_l.shadow_bias = 0.04
 		level_root.add_child(sp_l)
 

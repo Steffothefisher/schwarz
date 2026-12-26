@@ -88,12 +88,18 @@ var stumble_side: float = 1.0
 var flank_timer: float = 0.0
 var flank_sign: float = 1.0
 var ai_role: String = "suppressor" # "rusher" (~60%) or "suppressor" (~40%)
+var pounce_cooldown: float = 0.0
+var pounce_timer: float = 0.0
+var pounce_vel: Vector3 = Vector3.ZERO
 enum MoveRole { DIRECT, FLANK_LEFT, FLANK_RIGHT, COVER_HOP }
 var move_role: MoveRole = MoveRole.DIRECT
 var strafe_phase: float = 0.0
 var hold_timer: float = 0.0
 var ramp_climb_idx: int = -1 # 0=SW, 1=SO, 2=NW, 3=NO
 var ramp_climb_t: float = 0.0
+var _stuck_check_timer: float = 0.5
+var _stuck_last_pos: Vector3 = Vector3.ZERO
+var _stuck_strikes: int = 0
 var ai_fsm_state: String = "CHASE" # Simple deterministic FSM: CHASE, FLANK, COVER, TELEGRAPH, FIRE, STAGGER, DEAD
 var curve_angle: float = 0.0
 var enemy_step_timer: float = 0.0
@@ -289,20 +295,8 @@ func setup(p_type: String, p_wave: int, p_main: Node, p_player: CharacterBody3D)
 		_build_humanoid_rig(rig_scale)
 		_build_archetype_gear()
 
-	# Crisp red exclamation mark (!) telegraph above enemy's head before firing (MGS-style!)
-	var alert_lbl := Label3D.new()
-	alert_lbl.text = "!"
-	alert_lbl.font_size = 112
-	alert_lbl.pixel_size = 0.0085
-	alert_lbl.modulate = Color(1.0, 0.14, 0.14, 1.0)
-	alert_lbl.outline_modulate = Color(0.0, 0.0, 0.0, 0.9)
-	alert_lbl.outline_size = 18
-	alert_lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	alert_lbl.no_depth_test = true
-	alert_lbl.position = Vector3(0.0, 1.65 if enemy_type == "drone" else (4.02 if enemy_type == "assault_giant" else (3.72 if enemy_type == "super_heavy" else (3.25 if enemy_type == "heavy" else 2.88))), 0.0)
-	alert_lbl.visible = false
-	add_child(alert_lbl)
-	laser_mesh = alert_lbl
+	# Exclamation mark (!) telegraph disabled per user request
+	laser_mesh = null
 
 	# Callout SFX only (floating text labels disabled per user request)
 	callout_lbl = null
@@ -2685,17 +2679,79 @@ func _physics_process(delta: float) -> void:
 		elif rig_root != null and enemy_type != "drone":
 			rig_root.rotation.z = lerpf(rig_root.rotation.z, 0.0, clampf(delta * 8.0, 0.0, 1.0))
 
-		velocity.x = (steer_dir.x * spd if wants_move else 0.0) + sep.x
-		velocity.z = (steer_dir.z * spd if wants_move else 0.0) + sep.z
+		pounce_cooldown = maxf(0.0, pounce_cooldown - delta)
+		if pounce_timer > 0.0:
+			pounce_timer -= delta
+			velocity.x = pounce_vel.x
+			velocity.z = pounce_vel.z
+			if is_on_floor() and pounce_timer < 0.36:
+				pounce_timer = 0.0
+		else:
+			velocity.x = (steer_dir.x * spd if wants_move else 0.0) + sep.x
+			velocity.z = (steer_dir.z * spd if wants_move else 0.0) + sep.z
+			# 6m rusher pounce: both killer rushers & monster_rushers, clear LOS only, max once every 10s!
+			if (ai_role == "rusher" or enemy_type == "monster_rusher") and enemy_type not in ["drone", "support_drone", "kamikaze", "katana_ninja"] and is_on_floor() and pounce_cooldown <= 0.0 and stun_timer <= 0.0 and flat_dist >= 3.0 and flat_dist <= 6.5 and absf(global_position.y - player_ref.global_position.y) < 2.0:
+				var p_sp := get_world_3d().direct_space_state
+				var p_from := global_position + Vector3(0.0, 1.1, 0.0)
+				var p_to := player_ref.global_position + Vector3(0.0, 1.1, 0.0)
+				var pq := PhysicsRayQueryParameters3D.create(p_from, p_to, 1)
+				pq.exclude = [get_rid()]
+				if p_sp != null and p_sp.intersect_ray(pq).is_empty():
+					var p_dir := Vector3(player_ref.global_position.x - global_position.x, 0.0, player_ref.global_position.z - global_position.z).normalized()
+					if p_dir.length_squared() > 0.01:
+						var p_eg: float = main_ref.gravity_scale if main_ref != null else 1.0
+						var g_eff: float = maxf(4.0, 28.0 * p_eg)
+						var p_vy := 7.2
+						var flight_t := (2.0 * p_vy) / g_eff
+						var h_spd := clampf(minf(flat_dist, 6.0) / flight_t, 7.5, 12.2)
+						pounce_vel = p_dir * h_spd
+						velocity.x = pounce_vel.x
+						velocity.z = pounce_vel.z
+						velocity.y = p_vy
+						pounce_timer = flight_t + 0.12
+						pounce_cooldown = 10.0
+						if main_ref != null:
+							main_ref.play_sfx_at("claw", global_position, -3.0, 24.0)
 		if not is_on_floor():
 			var eg: float = main_ref.gravity_scale if main_ref != null else 1.0
 			velocity.y -= 28.0 * eg * delta
+		elif pounce_timer > 0.0:
+			pass # Preserve initial pounce velocity.y on launch frame!
 		elif want_balcony_jump or (is_on_wall() and global_position.y > 3.2 and player_ref.global_position.y < 2.5):
 			velocity.y = 9.5 # Crisp vault jump cleanly over the 0.95m balcony railing!
 			velocity.x = move_dir.x * 8.5
 			velocity.z = move_dir.z * 8.5
 		else:
 			velocity.y = 0.0
+		# Unstuck recovery: never let an enemy wedge permanently behind the Lobby NW/NO/SW/SO corner stairs!
+		if wants_move and flat_dist > 3.5 and enemy_type != "drone" and enemy_type != "support_drone":
+			_stuck_check_timer -= delta
+			if _stuck_check_timer <= 0.0:
+				_stuck_check_timer = 0.5
+				var moved_h := Vector2(global_position.x - _stuck_last_pos.x, global_position.z - _stuck_last_pos.z).length()
+				_stuck_last_pos = global_position
+				if moved_h < 0.45:
+					_stuck_strikes += 1
+					ramp_climb_idx = -1
+					ramp_climb_t = 0.0
+					var to_center := Vector3(-global_position.x, 0.0, clampf(-global_position.z, -24.0, 24.0)).normalized()
+					if to_center.length_squared() < 0.01:
+						to_center = Vector3(1.0, 0.0, 1.0).normalized()
+					flank_timer = 0.85
+					flank_sign = -flank_sign
+					velocity.x = to_center.x * 7.5
+					velocity.z = to_center.z * 7.5
+					if _stuck_strikes >= 2 and is_on_floor():
+						velocity.y = 9.5 # Hop cleanly over stair lip / low barrier!
+					if _stuck_strikes >= 4:
+						global_position += Vector3(to_center.x * 3.2, 0.25, to_center.z * 3.2)
+						_stuck_strikes = 0
+				else:
+					_stuck_strikes = 0
+		else:
+			_stuck_strikes = 0
+			_stuck_last_pos = global_position
+
 		move_and_slide()
 
 		# Hard anti-void safety net: never let an enemy tunnel even slightly below the floor!

@@ -149,7 +149,7 @@ func _build_ui() -> void:
 	bc_shader.code = """
 shader_type canvas_item;
 uniform sampler2D SCREEN_TEXTURE : hint_screen_texture, filter_linear_mipmap;
-uniform float distortion : hint_range(0.0, 0.25) = 0.075;
+uniform float distortion : hint_range(0.0, 0.25) = 0.0;
 uniform float aberration : hint_range(0.0, 0.01) = 0.0026;
 uniform float grain_strength : hint_range(0.0, 0.15) = 0.0;
 uniform float vignette_strength : hint_range(0.0, 1.5) = 0.58;

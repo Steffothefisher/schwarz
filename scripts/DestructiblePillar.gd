@@ -13,6 +13,8 @@ var main_ref: Node = null
 var chunks: Array[Dictionary] = [] # {"mesh": MeshInstance3D, "hp": float, "max_hp": float, "broken": bool, "local_pos": Vector3, "mat": StandardMaterial3D}
 var chunks_broken: int = 0
 var core_mesh: MeshInstance3D = null
+var intact_mesh: MeshInstance3D = null
+var intact_active: bool = true
 var rebar_group: Node3D = null
 var stump_mesh: MeshInstance3D = null
 var col_mat: StandardMaterial3D = null
@@ -86,6 +88,17 @@ func setup(pos: Vector3, sz: Vector3, p_col_mat: StandardMaterial3D, p_main: Nod
 	stump_mesh.visible = false
 	add_child(stump_mesh)
 
+	# Single intact fast-path mesh (1 draw call instead of 20 until first hit!)
+	intact_mesh = MeshInstance3D.new()
+	var ibm := BoxMesh.new()
+	ibm.size = sz
+	intact_mesh.mesh = ibm
+	intact_mesh.material_override = col_mat
+	intact_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	intact_mesh.visible = true
+	intact_active = true
+	add_child(intact_mesh)
+
 	# Build 20 distinct marble chunks (5 height tiers x 4 quadrants = 5% each!)
 	chunks.clear()
 	var tiers := 5
@@ -106,6 +119,7 @@ func setup(pos: Vector3, sz: Vector3, p_col_mat: StandardMaterial3D, p_main: Nod
 				var cmat := p_col_mat.duplicate()
 				cmi.material_override = cmat
 				cmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+				cmi.visible = false # Revealed seamlessly on first hit!
 				add_child(cmi)
 				chunks.append({
 					"mesh": cmi,
@@ -119,6 +133,14 @@ func setup(pos: Vector3, sz: Vector3, p_col_mat: StandardMaterial3D, p_main: Nod
 func take_wall_damage(amount: float, hit_pos: Vector3, hit_norm: Vector3) -> void:
 	if stage >= 3:
 		return
+	if intact_active:
+		intact_active = false
+		if intact_mesh != null:
+			intact_mesh.visible = false
+		for ch_d in chunks:
+			var ch_m: MeshInstance3D = ch_d["mesh"]
+			if ch_m != null and not bool(ch_d["broken"]):
+				ch_m.visible = true
 	var dmg_mult: float = main_ref.destruction_mult if main_ref != null else 1.0
 	var eff_amt := amount * dmg_mult
 	var local_hit := to_local(hit_pos)

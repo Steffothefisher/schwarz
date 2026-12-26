@@ -227,6 +227,30 @@ var knife_arc_marker: MeshInstance3D = null
 var knife_arc_marker_mat: StandardMaterial3D = null
 var knife_arc_mat: ShaderMaterial = null
 var knife_arc_alpha: float = 0.0
+const BOW_WEAPONS := ["bow", "crossbow", "firecrossbow", "balloon_crossbow"]
+var bow_drawing: bool = false
+var bow_draw_time: float = 0.0
+const WEAPON_MAG_SIZES := {
+	"uzi": 48,
+	"shotgun": 8,
+	"sniper": 5,
+	"nailgun": 30,
+	"emp": 6,
+	"railgun": 3,
+	"flamethrower": 60,
+	"harpoon": 4,
+	"bow": 12,
+	"crossbow": 6,
+	"firecrossbow": 6,
+	"balloon_crossbow": 6,
+	"knife": 5,
+	"boomerang": 2,
+	"molotov": 3,
+	"sticky": 4,
+	"shuriken": 6,
+	"saw": 4,
+}
+var weapon_ammo_cache: Dictionary = {}
 var rig_root: Node3D = null
 var anim_player: AnimationPlayer = null
 var anim_tree: AnimationTree = null
@@ -1126,23 +1150,31 @@ func select_weapon(w: String) -> void:
 			main_ref.show_banner("LOCKED — UNLOCKS AT PHASE %d!" % maxi(1, get_weapon_floor(w)), Color(1.0, 0.55, 0.22))
 		return
 	var prev_w := weapon
+	if prev_w != w:
+		weapon_ammo_cache[prev_w] = ammo
+		bow_drawing = false
+		bow_draw_time = 0.0
 	weapon = w
-	if w == "revolver":
+	if WEAPON_MAG_SIZES.has(w):
+		max_ammo = int(WEAPON_MAG_SIZES[w])
+		if prev_w != w:
+			ammo = int(weapon_ammo_cache.get(w, max_ammo))
+	elif w == "revolver":
 		max_ammo = 6
 		if prev_w != "revolver":
-			ammo = 6
+			ammo = int(weapon_ammo_cache.get(w, 6))
 	elif w == "silenced_pistol":
 		max_ammo = 12
 		if prev_w != "silenced_pistol":
-			ammo = 12
+			ammo = int(weapon_ammo_cache.get(w, 12))
 	elif w == "heavy_mg":
 		max_ammo = 200
 		if prev_w != "heavy_mg":
-			ammo = 200
+			ammo = int(weapon_ammo_cache.get(w, 200))
 	else:
 		max_ammo = 24
-		if prev_w in ["revolver", "silenced_pistol", "heavy_mg"]:
-			ammo = max_ammo
+		if prev_w != w:
+			ammo = int(weapon_ammo_cache.get(w, max_ammo))
 	var col := Color(0.22, 0.74, 0.97)
 	var sc := Vector3.ONE
 	if w == "mg":
@@ -1924,6 +1956,17 @@ func _handle_attack() -> void:
 	var aim := _get_aim_point()
 	var dir := (aim - origin).normalized()
 
+	if WEAPON_MAG_SIZES.has(weapon):
+		if not infinite_fire:
+			if ammo <= 0:
+				_start_reload()
+				return
+			ammo -= 1
+			if ammo <= 0:
+				_start_reload()
+		else:
+			ammo = max_ammo
+
 	if weapon == "pistols":
 		if not infinite_fire:
 			if ammo <= 0:
@@ -2599,30 +2642,55 @@ func _physics_process(delta: float) -> void:
 			var grav_val := 28.0 if velocity.y > 0.0 else 47.6
 			velocity.y -= grav_val * grav_mult * player_dt
 
-	# Update tactical throwing-knife trajectory ribbon:
-	# Aim-only / Bullet-Time smooth 0.15s fade + Hitman/Splinter-Cell short 3.8m directional hint!
+	# Update tactical trajectory impact-ring indicator (Throwing Knife + all Bow/Crossbow weapons):
+	# Knife: Aim/Bullet-Time only. Bows: while drawing (onclick), Aim, or Bullet-Time!
 	if knife_arc_mesh != null and knife_arc_im != null:
-		var want_arc: bool = (weapon == "knife" and (main_ref == null or not main_ref.bullet_cam_active) and (bt_active or _is_alt_held()))
+		var is_bow_w: bool = weapon in BOW_WEAPONS
+		var not_bcam: bool = (main_ref == null or not main_ref.bullet_cam_active)
+		var want_arc: bool = not_bcam and (
+			(weapon == "knife" and (bt_active or _is_alt_held()))
+			or (is_bow_w and (bow_drawing or bt_active or _is_alt_held()))
+		)
 		knife_arc_alpha = move_toward(knife_arc_alpha, 1.0 if want_arc else 0.0, raw_dt * 8.0) # Crisp 0.125s fade
 		knife_arc_im.clear_surfaces()
 		if knife_arc_alpha > 0.01:
+			var g_scale_arc: float = main_ref.gravity_scale if (main_ref != null and "gravity_scale" in main_ref) else 1.0
 			var ko := _get_throw_origin()
 			var k_aim := _get_aim_point()
-			var k_dir := (k_aim - ko).normalized()
-			var k_right_arc := k_dir.cross(Vector3.UP).normalized()
-			if k_right_arc.length_squared() < 0.001:
-				k_right_arc = global_transform.basis.x
-			var kv := k_dir.rotated(k_right_arc, deg_to_rad(4.0)).normalized() * 42.0 + Vector3(0, 0.9, 0)
-			var kg: float = 6.75 * (main_ref.gravity_scale if (main_ref != null and "gravity_scale" in main_ref) else 1.0)
+			var kv := Vector3.ZERO
+			var kg := 6.75 * g_scale_arc
+			var max_arc_len := 12.0
+			var max_steps := 32
+			if is_bow_w:
+				ko = _get_weapon_muzzle_origin(0.58)
+				var b_dir := (k_aim - ko).normalized()
+				var b_spd := 78.0
+				var b_loft := 0.0
+				var b_g := 3.84
+				if weapon == "crossbow":
+					b_spd = 92.0; b_loft = 0.6; b_g = 1.6
+				elif weapon == "firecrossbow":
+					b_spd = 88.0; b_loft = 0.6; b_g = 2.4
+				elif weapon == "balloon_crossbow":
+					b_spd = 88.0; b_loft = 0.6; b_g = 2.2
+				kv = b_dir * b_spd + Vector3(0.0, b_loft, 0.0)
+				kg = b_g * g_scale_arc
+				max_arc_len = 110.0
+				max_steps = 52
+			else:
+				var k_dir := (k_aim - ko).normalized()
+				var k_right_arc := k_dir.cross(Vector3.UP).normalized()
+				if k_right_arc.length_squared() < 0.001:
+					k_right_arc = global_transform.basis.x
+				kv = k_dir.rotated(k_right_arc, deg_to_rad(4.0)).normalized() * 42.0 + Vector3(0, 0.9, 0)
 			var kp := ko
 			var sp_ka := get_world_3d().direct_space_state
 			var pts: Array[Vector3] = [kp]
 			var arc_len := 0.0
-			var max_arc_len := 12.0 # fade_end=0.35 shows the first ~4.2m cleanly; impact_marker tracks real hit!
 			var hit_enemy := false
 			var hit_normal := Vector3.UP
 			var has_hit := false
-			for _si in range(32):
+			for _si in range(max_steps):
 				var next_v := kv + Vector3.DOWN * kg * 0.025
 				var next_p := kp + (kv + next_v) * 0.5 * 0.025 # Midpoint integration!
 				var seg_len := kp.distance_to(next_p)
@@ -2647,7 +2715,6 @@ func _physics_process(delta: float) -> void:
 			if knife_arc_mat != null:
 				knife_arc_mat.set_shader_parameter("tint", Color(base_col.r, base_col.g, base_col.b, 0.28))
 				knife_arc_mat.set_shader_parameter("alpha_mult", knife_arc_alpha)
-			var cam_pos := camera.global_position if camera != null else ko
 			var anim_phase_k := Time.get_ticks_msec() * 0.008
 			var n_pts := pts.size()
 			if knife_arc_mesh != null:
@@ -2660,8 +2727,9 @@ func _physics_process(delta: float) -> void:
 					var x_ax := hit_normal.cross(up_ref).normalized()
 					var z_ax := x_ax.cross(hit_normal).normalized()
 					knife_arc_marker.global_transform = Transform3D(Basis(x_ax, hit_normal, z_ax), mpos)
+					var draw_tighten := lerpf(1.22, 0.88, clampf(bow_draw_time / 0.35, 0.0, 1.0)) if (is_bow_w and bow_drawing) else 1.0
 					var pulse := 1.0 + sin(anim_phase_k * 1.4) * 0.12
-					knife_arc_marker.scale = Vector3.ONE * (lerpf(0.6, 1.0, knife_arc_alpha) * pulse * (1.25 if hit_enemy else 0.9))
+					knife_arc_marker.scale = Vector3.ONE * (lerpf(0.6, 1.0, knife_arc_alpha) * pulse * draw_tighten * (1.25 if hit_enemy else 0.9))
 					if knife_arc_marker_mat != null:
 						knife_arc_marker_mat.albedo_color = Color(base_col.r, base_col.g, base_col.b, (0.72 if hit_enemy else 0.48) * knife_arc_alpha)
 		else:
@@ -2762,10 +2830,6 @@ func _physics_process(delta: float) -> void:
 			main_ref.spawn_smoke_puff(global_position + Vector3(0, 0.25, 0), 0.45, Color(0.88, 0.9, 0.88, 0.42))
 
 	var target_roll := (wall_normal.dot(Vector3(cos(cam_yaw), 0, -sin(cam_yaw))) * 0.16) if wall_running else 0.0
-	if main_ref != null and main_ref.hud != null and main_ref.hud.bodycam_enabled:
-		var bc_spd := Vector2(velocity.x, velocity.z).length()
-		if bc_spd > 0.25:
-			target_roll += sin(Time.get_ticks_msec() * 0.0042) * 0.022 # Subtle handheld bodycam sway only while moving!
 	cam_roll = lerpf(cam_roll, target_roll, 0.14)
 	if shake > 0.0:
 		# Smooth FastNoiseLite camera shake with quadratic trauma decay (from godotengine/tps-demo)
@@ -3069,6 +3133,20 @@ func _physics_process(delta: float) -> void:
 
 	if autopilot_enabled:
 		_update_autopilot(raw_dt)
+	elif (weapon in BOW_WEAPONS) and not infinite_fire:
+		var bow_fire_held := _is_fire_held()
+		if bow_fire_held and fire_cooldown <= 0.0 and reload_timer <= 0.0:
+			if not bow_drawing:
+				bow_drawing = true
+				bow_draw_time = 0.0
+				_rumble(0.08, 0.10, 0.04)
+			else:
+				bow_draw_time += raw_dt
+		elif bow_drawing and not bow_fire_held:
+			bow_drawing = false
+			bow_draw_time = 0.0
+			_rumble(0.18, 0.28, 0.07)
+			_handle_attack()
 	elif infinite_fire or _is_fire_held():
 		_rumble(0.14, 0.22, 0.06)
 		_handle_attack()
