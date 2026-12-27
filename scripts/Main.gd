@@ -905,8 +905,9 @@ func _on_body_entered(body: Node) -> void:
 		rb.set_script(prop_script)
 		rb.set("main_ref", self)
 		rb.collision_layer = 1 | 8 # World (blocks enemy/player bullets & movement) | Props (HL2 grabbable)
-		rb.collision_mask = 1 | 4 | 8
-		rb.mass = 15.0 if is_barrel else 3.5
+		rb.set_meta("is_prop", true)
+		rb.collision_mask = 1 | 2 | 4 | 8 # Solidly collides with World (1), Player (2), Enemies (4), Props (8)!
+		rb.mass = 30.0 if is_barrel else 16.0
 		rb.position = _ensure_safe_spawn(Vector3(float(sp[0]), 0.9, float(sp[1])))
 
 		var mi := MeshInstance3D.new()
@@ -1845,6 +1846,9 @@ func start_game() -> void:
 	player.hp = player.max_hp
 	if game_mode == "schwarz_experience":
 		reload_speed_mult = 1.0
+		set_gravity_scale(1.0)
+		base_time_scale = 0.8
+		destruction_mult = 1.0
 		player.infinite_bt = false
 		player.max_bullet_time = 10.0
 		player.bullet_time = 10.0
@@ -1854,6 +1858,7 @@ func start_game() -> void:
 		player.exp_pistol_reserve_mags = 0
 		player.exp_unlocked_weapons = ["melee_fists", "dualswords", "riot_shield", "knife", "silenced_pistol"]
 		player.weapon_ammo_cache.clear()
+		player.weapon_reserve_cache.clear()
 		player.max_ammo = 12
 		player.ammo = 12
 		player.reload_timer = 0.0
@@ -2268,9 +2273,11 @@ func spawn_wave(w: int) -> void:
 	wave_headshots = 0
 	wave_best_combo = 0
 	wave_start_ms = Time.get_ticks_msec()
-	# Schwarz Experience per-wave rules: full HP restore, reset 5 zipline charges, remove Dual Swords from Wave 2+!
+	# Schwarz Experience per-wave rules: full HP restore, 10s BT refill per wave, reset 5 zipline charges, remove Dual Swords from Wave 2+!
 	if game_mode == "schwarz_experience" and player != null and w >= 2:
 		player.hp = player.max_hp
+		player.max_bullet_time = 10.0
+		player.bullet_time = 10.0
 		player.zip_charges_left = 5
 		player.exp_unlocked_weapons.erase("dualswords")
 		if player.weapon == "dualswords":
@@ -2486,9 +2493,15 @@ func spawn_wave(w: int) -> void:
 				continue # Endless!
 			var lmag: int = int(player.call("get_mag_size", lw))
 			var add_ammo: int = lmag * 2
-			player.weapon_ammo_cache[lw] = int(player.weapon_ammo_cache.get(lw, player.ammo if player.weapon == lw else 0)) + add_ammo
-			if player.weapon == lw:
-				player.ammo += add_ammo
+			if not player.weapon_ammo_cache.has(lw):
+				# Newly unlocked weapon: 1 mag loaded + 1 mag in reserve (2x mag total, ammo <= max_ammo!)
+				player.weapon_ammo_cache[lw] = lmag
+				player.weapon_reserve_cache[lw] = lmag
+				if player.weapon == lw:
+					player.ammo = lmag
+			else:
+				# Existing weapon: keep loaded mag clean (<= max_ammo) and add +2 full mags to RESERVE!
+				player.weapon_reserve_cache[lw] = int(player.weapon_reserve_cache.get(lw, 0)) + add_ammo
 		var unlocked_name: String = str(SCHWARZ_EXPERIENCE_LADDER[max_idx - 1]).to_upper()
 		show_banner("WAVE %d — FULL HP · ZIP 5/5 · +2 MAGS UP TO %s" % [w, unlocked_name], Color(0.98, 0.84, 0.25))
 
@@ -3782,6 +3795,10 @@ func spawn_physics_debris(pos: Vector3, normal: Vector3, count: int = 5, is_marb
 
 func on_enemy_killed(e: Enemy, is_headshot: bool) -> void:
 	combo += 1
+	if is_headshot and player != null:
+		# Headshot kills instantly reset throwing knife cooldown!
+		player.fire_cooldown = 0.0
+		player.throw_cooldown = 0.0
 	combo_timer = 4.5
 	total_kills += 1
 	wave_kills += 1

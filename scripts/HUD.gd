@@ -680,6 +680,12 @@ func _make_overlay(title: String, desc: String, btn_text: String, cb: Callable, 
 		g_sl.value = 1.0
 		g_sl.custom_minimum_size = Vector2(180, 16)
 		g_sl.value_changed.connect(func(v: float):
+			if main_ref != null and "game_mode" in main_ref and main_ref.game_mode == "schwarz_experience":
+				g_sl.set_value_no_signal(1.0)
+				if main_ref.has_method("set_gravity_scale"):
+					main_ref.set_gravity_scale(1.0)
+				g_lbl.text = "Gravity: 1.0x (FIXED)"
+				return
 			if main_ref != null and main_ref.has_method("set_gravity_scale"):
 				main_ref.set_gravity_scale(v)
 			elif main_ref != null:
@@ -701,6 +707,11 @@ func _make_overlay(title: String, desc: String, btn_text: String, cb: Callable, 
 		t_sl.value = 0.8
 		t_sl.custom_minimum_size = Vector2(180, 16)
 		t_sl.value_changed.connect(func(v: float):
+			if main_ref != null and "game_mode" in main_ref and main_ref.game_mode == "schwarz_experience":
+				t_sl.set_value_no_signal(0.8)
+				main_ref.base_time_scale = 0.8
+				t_lbl.text = "Base Speed: 0.8x (FIXED)"
+				return
 			if main_ref != null:
 				main_ref.base_time_scale = v
 			t_lbl.text = "Base Speed: %.1fx" % v
@@ -720,6 +731,11 @@ func _make_overlay(title: String, desc: String, btn_text: String, cb: Callable, 
 		d_sl.value = 1.0
 		d_sl.custom_minimum_size = Vector2(180, 16)
 		d_sl.value_changed.connect(func(v: float):
+			if main_ref != null and "game_mode" in main_ref and main_ref.game_mode == "schwarz_experience":
+				d_sl.set_value_no_signal(1.0)
+				main_ref.destruction_mult = 1.0
+				d_lbl.text = "Destruction: 1.0x (FIXED)"
+				return
 			if main_ref != null:
 				main_ref.destruction_mult = v
 			d_lbl.text = "Destruction: %.1fx" % v
@@ -1695,7 +1711,16 @@ func _process(delta: float) -> void:
 		ammo_lbl.text = "AMMO ∞ [O]"
 		ammo_lbl.add_theme_color_override("font_color", Color(0.98, 0.78, 0.16))
 	else:
-		ammo_lbl.text = "RELOAD %.1fs" % p.reload_timer if p.reload_timer > 0.0 else "AMMO %d/%d" % [p.ammo, p.max_ammo]
+		if p.reload_timer > 0.0:
+			ammo_lbl.text = "RELOAD %.1fs" % p.reload_timer
+		elif main_ref != null and "game_mode" in main_ref and main_ref.game_mode == "schwarz_experience":
+			if p.weapon in ["knife", "bow", "melee_fists", "dualswords", "riot_shield"]:
+				ammo_lbl.text = "AMMO ∞"
+			else:
+				var res_cnt: int = int(p.weapon_reserve_cache.get(p.weapon, 0)) if "weapon_reserve_cache" in p else 0
+				ammo_lbl.text = "AMMO %d/%d (%d)" % [p.ammo, p.max_ammo, res_cnt]
+		else:
+			ammo_lbl.text = "AMMO %d/%d" % [p.ammo, p.max_ammo]
 		ammo_lbl.add_theme_color_override("font_color", Color(0.92, 0.95, 1.0))
 	rockets_lbl.text = "RKT %d" % p.rockets
 	grenades_lbl.text = "GRN %d" % p.grenades

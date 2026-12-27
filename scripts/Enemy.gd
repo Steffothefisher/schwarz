@@ -2273,7 +2273,8 @@ func _physics_process(delta: float) -> void:
 	# 3. Katana-Ninja melee slash when closing in < 2.6m!
 	if enemy_type == "katana_ninja" and player_ref != null:
 		var ndist := global_position.distance_to(player_ref.global_position)
-		if ndist < 2.6 and fire_timer <= 0.0:
+		var cam_lock: bool = main_ref != null and ((("bullet_cam_active" in main_ref) and main_ref.bullet_cam_active) or (("flow_phase" in main_ref) and int(main_ref.flow_phase) == 1))
+		if not cam_lock and ndist < 2.6 and fire_timer <= 0.0:
 			fire_timer = 0.95
 			if anim_player != null and anim_player.has_animation_library(&"schwarz"):
 				var slash_clip := "schwarz/sword_slash_l" if randf() > 0.5 else "schwarz/sword_slash_r"
@@ -2290,7 +2291,8 @@ func _physics_process(delta: float) -> void:
 		var r_dy := absf(global_position.y - player_ref.global_position.y)
 		var r_dist := global_position.distance_to(player_ref.global_position)
 		var r_reach := monster_reach if enemy_type == "monster_rusher" else 2.6
-		if r_dist < r_reach and r_dy < 1.8 and fire_timer <= 0.0:
+		var cam_lock_r: bool = main_ref != null and ((("bullet_cam_active" in main_ref) and main_ref.bullet_cam_active) or (("flow_phase" in main_ref) and int(main_ref.flow_phase) == 1))
+		if not cam_lock_r and r_dist < r_reach and r_dy < 1.8 and fire_timer <= 0.0:
 			fire_timer = monster_attack_cd if enemy_type == "monster_rusher" else 1.05
 			shoot_anim_timer = 0.45
 			var melee_clips := ["schwarz/punch_jab", "schwarz/punch_cross", "schwarz/gunfu_kick"]
@@ -2825,7 +2827,8 @@ func _physics_process(delta: float) -> void:
 			if rig_root != null and enemy_type != "drone":
 				rig_root.position.y = lerpf(rig_root.position.y, 0.0, clampf(delta * 14.0, 0.0, 1.0))
 			if target_a != current_anim and anim_player.has_animation(target_a):
-				anim_player.play(target_a, 0.10)
+				var blend_t := 0.40 if target_a.begins_with("schwarz/crouch_") else 0.10
+				anim_player.play(target_a, blend_t)
 				current_anim = target_a
 			var is_loco := target_a in ["Run", "schwarz/jog", "schwarz/sprint", "schwarz/strafe_left", "schwarz/strafe_right", "schwarz/strafe_back", "schwarz/crouch_walk", "schwarz/crouch_left", "schwarz/crouch_right", "schwarz/crouch_back"]
 			if is_loco:
@@ -2970,7 +2973,8 @@ func _physics_process(delta: float) -> void:
 		if laser_mesh != null:
 			laser_mesh.visible = false
 		fire_timer -= delta
-		if fire_timer <= 0.0 and not is_monster_skin() and (enemy_type == "drone" or (mag_ammo > 0 and schedule != "SCHED_RELOAD" and schedule != "SCHED_EVADE_DANGER" and suppression < 1.0)):
+		var cam_lock_s: bool = main_ref != null and ((("bullet_cam_active" in main_ref) and main_ref.bullet_cam_active) or (("flow_phase" in main_ref) and int(main_ref.flow_phase) == 1))
+		if not cam_lock_s and fire_timer <= 0.0 and not is_monster_skin() and (enemy_type == "drone" or (mag_ammo > 0 and schedule != "SCHED_RELOAD" and schedule != "SCHED_EVADE_DANGER" and suppression < 1.0)):
 			var aim_pos := player_ref.global_position + Vector3(0, 1.25, 0)
 			if main_ref != null and main_ref.squad != null and not cond_see_enemy and enemy_type != "drone":
 				aim_pos = main_ref.squad.last_known_pos + Vector3(0, 1.25, 0)

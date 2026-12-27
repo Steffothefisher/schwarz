@@ -1042,12 +1042,21 @@ func _physics_process(delta: float) -> void:
 					return
 			elif collider is RigidBody3D:
 				var rbb := collider as RigidBody3D
+				var bdir := velocity.normalized()
+				if rbb.has_meta("is_prop"):
+					# Wooden crate / metal barrel: physics kick + sparks/dust (NO blood!) and STOP the bullet!
+					rbb.freeze = false
+					rbb.sleeping = false
+					var prop_imp := (bdir + Vector3(0.0, 0.12, 0.0)).normalized() * clampf(damage * 0.65, 8.0, 32.0)
+					rbb.apply_impulse(prop_imp, (hit_pos - rbb.global_position).limit_length(0.45))
+					main_ref.spawn_wall_impact(hit_pos, hit_norm)
+					queue_free()
+					return
 				var r_rid: RID = rbb.get_rid()
 				if not passed_rids.has(r_rid):
 					passed_rids.append(r_rid)
 					rbb.freeze = false
 					rbb.sleeping = false
-					var bdir := velocity.normalized()
 					var rag_imp_mag := clampf(damage * 0.95, 16.0, 58.0) # Crisp weapon-scaled kick on heavy 5-18kg Jolt ragdoll bones!
 					var rag_imp := (bdir + Vector3(0.0, 0.16, 0.0)).normalized() * rag_imp_mag
 					var hit_off := (hit_pos - rbb.global_position).limit_length(0.45)

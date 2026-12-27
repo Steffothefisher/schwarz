@@ -263,6 +263,7 @@ const WEAPON_MAG_SIZES := {
 	"saw": 4,
 }
 var weapon_ammo_cache: Dictionary = {}
+var weapon_reserve_cache: Dictionary = {}
 
 func get_mag_size(w: String) -> int:
 	if WEAPON_MAG_SIZES.has(w):
@@ -1695,6 +1696,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		return # Let Main.gd handle Choose Your Weapon scroll/keys exactly once!
 	if main_ref == null or not main_ref.is_running or main_ref.is_paused or main_ref.is_game_over:
 		return
+	# Invulnerable during Headshot Bullet-Cam / Final-Kill Replay Cam while player cannot move!
+	if (("bullet_cam_active" in main_ref) and main_ref.bullet_cam_active) or (("flow_phase" in main_ref) and int(main_ref.flow_phase) == 1):
+		return
 
 	# Full Xbox Controller (XInput) remappable button mapping
 	if event is InputEventJoypadButton and event.pressed:
@@ -2079,7 +2083,7 @@ func auto_downgrade_weapon() -> String:
 		var cand: String = str(ladder[i])
 		if not is_weapon_unlocked(cand):
 			continue
-		if cand in endless or int(weapon_ammo_cache.get(cand, 0)) > 0:
+		if cand in endless or int(weapon_ammo_cache.get(cand, 0)) > 0 or int(weapon_reserve_cache.get(cand, 0)) > 0:
 			select_weapon(cand)
 			if main_ref != null:
 				main_ref.show_banner("EMPTY! -> %s" % str(WEAPON_LABELS.get(cand, cand.to_upper())), Color(0.98, 0.72, 0.18))
@@ -2092,14 +2096,21 @@ func auto_downgrade_weapon() -> String:
 
 func _start_reload() -> void:
 	if main_ref != null and "game_mode" in main_ref and main_ref.game_mode == "schwarz_experience":
-		if weapon in ["knife", "bow", "melee_fists", "dualswords", "riot_shield"]:
+		if weapon in ["melee_fists", "dualswords", "riot_shield"]:
 			return
-		if ammo <= 0:
-			weapon_ammo_cache[weapon] = 0
-			auto_downgrade_weapon()
+		if weapon in ["knife", "bow"]:
+			# Endless ammo: refill immediately instead of locking at 0!
+			ammo = max_ammo
+			weapon_ammo_cache[weapon] = max_ammo
+			reload_timer = 0.0
 			return
-		# No infinite free reload in Schwarz Experience!
-		return
+		var res_left: int = int(weapon_reserve_cache.get(weapon, 0))
+		if res_left <= 0:
+			if ammo <= 0:
+				weapon_ammo_cache[weapon] = 0
+				auto_downgrade_weapon()
+			return
+		# Has reserve ammo -> fall through to real 1.0x reload!
 	if reload_timer > 0.0 or ammo >= max_ammo:
 		return
 	var rmult: float = 1.0 if (main_ref != null and "game_mode" in main_ref and main_ref.game_mode == "schwarz_experience") else (maxf(0.5, float(main_ref.reload_speed_mult)) if (main_ref != null and "reload_speed_mult" in main_ref) else 2.0)
@@ -2262,7 +2273,7 @@ func _handle_attack() -> void:
 		if not infinite_fire and ammo == 0:
 			_start_reload()
 	elif weapon == "knife":
-		fire_cooldown = 0.32 if infinite_fire else 0.42
+		fire_cooldown = 2.0 # Max 1 throwing knife every 2 seconds!
 		recoil = 0.38
 		shake = maxf(shake, 0.06)
 		main_ref.play_sfx("claw")
@@ -2302,7 +2313,11 @@ func _handle_attack() -> void:
 					var rel_r := rel_d.cross(Vector3.UP).normalized()
 					if rel_r.length_squared() < 0.001:
 						rel_r = global_transform.basis.x
-					var rel_v := rel_d.rotated(rel_r, deg_to_rad(4.0)).normalized() * 42.0 + Vector3(0, 0.9, 0)
+					# Exact 12m ballistic zeroing for v=42.0 m/s, g=6.75 m/s^2: theta = 0.5 * asin(g*d / v^2) (~1.32 deg)
+					var k_spd := 42.0
+					var k_grav := 6.75 * (float(main_ref.gravity_scale) if "gravity_scale" in main_ref else 1.0)
+					var zero_rad := 0.5 * asin(clampf((k_grav * 12.0) / (k_spd * k_spd), -1.0, 1.0))
+					var rel_v := rel_d.rotated(rel_r, zero_rad).normalized() * k_spd
 					main_ref.spawn_knife(rel_o, rel_v)
 			)
 		main_ref.show_banner("THROWING KNIFE!", Color(0.82, 0.92, 1.0))
@@ -2686,6 +2701,9 @@ func _get_move_input_dir() -> Vector3:
 func take_damage(amount: float, _is_headshot: bool = false, _hit_pos: Vector3 = Vector3.ZERO, _hit_dir: Vector3 = Vector3.ZERO) -> void:
 	if main_ref == null or not main_ref.is_running or main_ref.is_paused or main_ref.is_game_over:
 		return
+	# Invulnerable during Headshot Bullet-Cam / Final-Kill Replay Cam while player cannot move!
+	if (("bullet_cam_active" in main_ref) and main_ref.bullet_cam_active) or (("flow_phase" in main_ref) and int(main_ref.flow_phase) == 1):
+		return
 	# Blue pentagonal Riot Shield: RMB raises shield -> 0 damage from the front!
 	if weapon == "riot_shield" and amount > 0.0:
 		var from_front := true
@@ -2743,9 +2761,12 @@ func _spawn_death_ragdoll(hit_dir: Vector3) -> void:
 func _physics_process(delta: float) -> void:
 	if main_ref == null or not main_ref.is_running or main_ref.is_paused or main_ref.is_game_over:
 		return
+	# Invulnerable during Headshot Bullet-Cam / Final-Kill Replay Cam while player cannot move!
+	if (("bullet_cam_active" in main_ref) and main_ref.bullet_cam_active) or (("flow_phase" in main_ref) and int(main_ref.flow_phase) == 1):
+		return
 
-	# Bullet Time intent passed to centralized BulletTimeManager in Main.gd!
-	var rmb_bt := _is_alt_held() and weapon != "sniper" and weapon != "gravity" and weapon != "riot_shield"
+	# Bullet Time is triggered ONLY by Shift (RMB is pure aim/zoom!)
+	var rmb_bt := false
 	var bt_key: Key = int(key_bindings.get("bullet_time", KEY_SHIFT)) as Key
 	var want_bt := _ap_want_bt or ((Input.is_key_pressed(bt_key) or rmb_bt or shootdodge_timer > 0.0) and (infinite_bt or bullet_time > 0.01))
 	bt_active = want_bt
@@ -2763,8 +2784,16 @@ func _physics_process(delta: float) -> void:
 	if reload_timer > 0.0:
 		reload_timer -= player_dt
 		if reload_timer <= 0.0:
-			ammo = max_ammo
-			main_ref.show_banner("MAG FULL (24)", Color(0.29, 0.87, 0.5))
+			if main_ref != null and "game_mode" in main_ref and main_ref.game_mode == "schwarz_experience" and not (weapon in ["knife", "bow"]):
+				var res_now: int = int(weapon_reserve_cache.get(weapon, 0))
+				var need: int = mini(max_ammo - ammo, res_now)
+				ammo += need
+				weapon_reserve_cache[weapon] = maxi(0, res_now - need)
+				weapon_ammo_cache[weapon] = ammo
+				main_ref.show_banner("RELOADED (%d/%d (%d))" % [ammo, max_ammo, int(weapon_reserve_cache.get(weapon, 0))], Color(0.29, 0.87, 0.5))
+			else:
+				ammo = max_ammo
+				main_ref.show_banner("MAG FULL (%d)" % max_ammo, Color(0.29, 0.87, 0.5))
 
 	if muzzle_timer > 0.0:
 		muzzle_timer -= raw_dt
@@ -3072,7 +3101,9 @@ func _physics_process(delta: float) -> void:
 			shoulder_check = safe_x * signf(target_cam_x)
 	cam_pivot.position.x = lerpf(cam_pivot.position.x, shoulder_check, minf(1.0, raw_dt * 18.0))
 	var dive_fov_kick := 8.0 if (shootdodge_timer > 0.0 or roll_timer > 0.0) else 0.0
-	camera.fov = lerpf(camera.fov, 16.0 if sniper_scoped else (76.0 if zip_active else (44.0 if weapon == "sniper" else ((52.0 if want_bt else 68.0) + dive_fov_kick))), 0.26 if sniper_scoped else 0.18)
+	var alt_zoom: bool = _is_alt_held() and weapon != "sniper" and weapon != "riot_shield"
+	var target_fov: float = 16.0 if sniper_scoped else (76.0 if zip_active else (44.0 if weapon == "sniper" else ((42.0 if alt_zoom else (56.0 if want_bt else 68.0)) + dive_fov_kick)))
+	camera.fov = lerpf(camera.fov, target_fov, 0.26 if sniper_scoped else 0.18)
 
 	# Realistic head-bob + braking/recoil squash & stretch (volume-preserving weight!)
 	var move_spd := Vector2(velocity.x, velocity.z).length()
