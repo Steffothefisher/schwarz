@@ -1869,11 +1869,14 @@ func start_game() -> void:
 		player.weapon_ammo_cache["silenced_pistol"] = 12
 		show_banner("SCHWARZ EXPERIENCE — SILENCED (12) · KNIFE ∞ · 10s BT · 1 GRN · 5 ZIP/W", Color(0.28, 1.0, 0.72))
 	elif game_mode == "thor_experience":
+		# Isolated Thor player model slot (automatically uses THOR_PLAYER_MODEL_PATH when set, falls back to Soldier.glb)
+		var desired_thor_model: String = Player.get_model_path_for_mode("thor_experience")
+		Player.pending_player_model_path = desired_thor_model
 		reload_speed_mult = 1.0
 		set_gravity_scale(1.0)
 		base_time_scale = 0.8
 		destruction_mult = 1.0
-		player.infinite_bt = false
+		player.infinite_bt = unlimited_bt_mode
 		player.max_bullet_time = 10.0
 		player.bullet_time = 10.0
 		player.grenades = 0
@@ -1886,7 +1889,7 @@ func start_game() -> void:
 		player.biomass = 0.0
 		player.painkillers = 2
 		player.select_weapon("mjolnir")
-		show_banner("THOR EXPERIENCE — ONLY MJÖLNIR · ∞ ZIPLINE", Color(0.32, 0.90, 1.0))
+		show_banner("THOR EXPERIENCE — ONLY MJÖLNIR · ∞ ZIPLINE" + (" · ∞ BT" if unlimited_bt_mode else ""), Color(0.32, 0.90, 1.0))
 	else:
 		player.max_bullet_time = 8.0
 		player.infinite_bt = unlimited_bt_mode

@@ -273,6 +273,43 @@ func take_wall_damage(amount: float, hit_pos: Vector3, hit_norm: Vector3) -> voi
 		elif chunks_broken >= 1:
 			stage = 1
 
+func shatter_complete(hit_pos: Vector3, hit_norm: Vector3) -> void:
+	## Instantly shatters a destructible prop or marble pillar so Mjölnir can fly straight through it.
+	if is_prop_mode:
+		if not prop_broken:
+			take_wall_damage(maxf(max_hp, 9999.0), hit_pos, hit_norm)
+		return
+	if stage >= 3:
+		return
+	if intact_active:
+		intact_active = false
+		if intact_mesh != null:
+			intact_mesh.visible = false
+	for ch in chunks:
+		if not bool(ch["broken"]):
+			ch["broken"] = true
+			var ch_m: MeshInstance3D = ch["mesh"]
+			if ch_m != null:
+				ch_m.visible = false
+	chunks_broken = chunks.size()
+	hp = 0.0
+	stage = 3
+	collision_layer = 0
+	if col_shape != null:
+		col_shape.set_deferred("disabled", true)
+	if core_mesh != null:
+		core_mesh.visible = false
+	if rebar_group != null:
+		rebar_group.visible = false
+	if stump_mesh != null:
+		stump_mesh.visible = true
+	if main_ref != null:
+		main_ref.register_destruction(4.5)
+		main_ref.spawn_physics_debris(hit_pos, hit_norm, 14, true)
+		main_ref.spawn_smoke_puff(hit_pos, 1.85, Color(0.84, 0.82, 0.78, 0.48))
+		main_ref.play_sfx_at("explosion", hit_pos, -4.0, 30.0)
+		main_ref.show_banner("PILLAR SHATTERED!", Color(0.32, 0.92, 1.0))
+
 func reset() -> void:
 	hp = max_hp
 	stage = 0

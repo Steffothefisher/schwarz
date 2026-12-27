@@ -19,6 +19,16 @@ var biomass: float = 0.0
 var grenades: int = 5
 var rockets: int = 5
 var painkillers: int = 2
+# Per-mode player model override (keeps all non-Thor modes 100% isolated on Soldier.glb!)
+const DEFAULT_PLAYER_MODEL_PATH := "res://assets/models/Soldier.glb"
+const THOR_PLAYER_MODEL_PATH := "" # Drop rigged Thor model here (e.g. "res://assets/models/thor_player.glb")
+static var pending_player_model_path: String = ""
+var active_player_model_path: String = DEFAULT_PLAYER_MODEL_PATH
+
+static func get_model_path_for_mode(mode: String) -> String:
+	if mode == "thor_experience" and THOR_PLAYER_MODEL_PATH != "" and ResourceLoader.exists(THOR_PLAYER_MODEL_PATH):
+		return THOR_PLAYER_MODEL_PATH
+	return DEFAULT_PLAYER_MODEL_PATH
 const WEAPON_ORDER := [
 	# Sorted by projectile speed (melee/special -> thrown/arc -> bows -> pistols/SMG -> rifles -> sniper/beam)
 	"melee_fists", "dualswords", "riot_shield", "mjolnir",
@@ -338,6 +348,7 @@ var mjolnir_orb_near_dmg: float = 150.0
 var mjolnir_orb_far_dmg: float = 30.0
 var mjolnir_orb_pos: Vector3 = Vector3.ZERO
 var mjolnir_orb_hit_enemies: Array = []
+var mjolnir_orb_hit_env: Array = []
 var bow_mesh: Node3D = null
 var sticky_mesh: Node3D = null
 var fc_weapon_models: Dictionary = {} # weapon_id -> Node3D (CC0 PBR weapon scenes)
@@ -401,7 +412,10 @@ func _build_articulated_rig() -> void:
 	var xbot_scene: PackedScene = load("res://assets/models/player_ch15.scn")
 	var is_custom_player := (xbot_scene != null)
 	if xbot_scene == null:
-		xbot_scene = load("res://assets/models/Soldier.glb")
+		var chosen_model_path: String = pending_player_model_path if (pending_player_model_path != "" and ResourceLoader.exists(pending_player_model_path)) else DEFAULT_PLAYER_MODEL_PATH
+		active_player_model_path = chosen_model_path
+		is_custom_player = (chosen_model_path != DEFAULT_PLAYER_MODEL_PATH)
+		xbot_scene = load(chosen_model_path)
 	var skel: Skeleton3D = null
 	if xbot_scene != null:
 		var model: Node3D = xbot_scene.instantiate()
@@ -2221,6 +2235,7 @@ func _trigger_mjolnir_blast(pos: Vector3, start_r: float = 0.40, end_r: float = 
 	mjolnir_orb_near_dmg = near_dmg
 	mjolnir_orb_far_dmg = far_dmg
 	mjolnir_orb_hit_enemies.clear()
+	mjolnir_orb_hit_env.clear()
 	if mjolnir_orb_mesh != null:
 		mjolnir_orb_mesh.global_position = pos
 		mjolnir_orb_mesh.scale = Vector3.ONE * start_r
@@ -2257,6 +2272,28 @@ func _tick_mjolnir_orb(dt: float) -> void:
 				e.velocity += Vector3(bdir.x, 0.45, bdir.z).normalized() * 12.0
 				e.take_damage(dmg, false, e.global_position + Vector3(0.0, 1.25, 0.0), bdir)
 				main_ref.play_sfx("mjolnir_hit")
+	# Heavy environmental destruction: shatter DestructiblePillars, props & DestructibleLights touched by the orb!
+	if main_ref != null:
+		if "pillars" in main_ref:
+			for p in main_ref.pillars:
+				if not is_instance_valid(p) or (p in mjolnir_orb_hit_env):
+					continue
+				if p.global_position.distance_to(mjolnir_orb_pos) <= cur_radius + 0.85:
+					mjolnir_orb_hit_env.append(p)
+					var pdir: Vector3 = (p.global_position - mjolnir_orb_pos).normalized()
+					if pdir.length_squared() < 0.001:
+						pdir = Vector3.UP
+					if p.has_method("shatter_complete"):
+						p.shatter_complete(p.global_position + Vector3(0.0, 1.2, 0.0), pdir)
+					else:
+						p.take_wall_damage(9999.0, p.global_position + Vector3(0.0, 1.2, 0.0), pdir)
+		if "destructible_lights" in main_ref:
+			for dl in main_ref.destructible_lights:
+				if not is_instance_valid(dl) or (dl in mjolnir_orb_hit_env):
+					continue
+				if dl.global_position.distance_to(mjolnir_orb_pos) <= cur_radius + 0.85:
+					mjolnir_orb_hit_env.append(dl)
+					dl.take_wall_damage(999.0, dl.global_position, Vector3.DOWN)
 	# Double flash: STRONG primary flash -> brief dip -> WEAKER secondary after-flash -> fade out
 	var flash_i: float = 0.0
 	if orb_u < 0.22:
@@ -3645,27 +3682,44 @@ func _physics_process(delta: float) -> void:
 	_tick_mjolnir_orb(raw_dt)
 	if mjolnir_mesh != null:
 		mjolnir_mesh.visible = (weapon == "mjolnir" or mjolnir_state != 0)
+		# Return trajectory & flight locked cleanly to the player's right hand!
+		var m_home: Vector3 = right_hand_attach.global_position if (right_hand_attach != null and is_instance_valid(right_hand_attach)) else (global_position + Vector3(0.35, 1.32, 0.0))
 		# Release LMB (or switch weapon) -> immediately recall Mjolnir!
 		if (mjolnir_state == 1 or mjolnir_state == 2) and (not _is_fire_held() or weapon != "mjolnir"):
 			mjolnir_state = 3
 			mjolnir_hit_back.clear()
-			var r_home := right_hand_attach.global_position if (right_hand_attach != null and is_instance_valid(right_hand_attach)) else (global_position + Vector3(0.35, 1.32, 0.0))
-			mjolnir_recall_total_dist = maxf(0.5, mjolnir_pos.distance_to(r_home))
+			mjolnir_recall_total_dist = maxf(0.5, mjolnir_pos.distance_to(m_home))
 			_trigger_mjolnir_blast(mjolnir_pos)
-		var m_home := right_hand_attach.global_position if (right_hand_attach != null and is_instance_valid(right_hand_attach)) else (global_position + Vector3(0.35, 1.32, 0.0))
 		if mjolnir_state == 1:
-			# FLYING_OUT: unlimited range at 26 m/s until wall/floor impact or recall click!
+			# FLYING_OUT: unlimited range at 26 m/s; smashes straight through destructible pillars, props & lights!
 			var prev_p := mjolnir_pos
 			var next_p := prev_p + mjolnir_throw_dir * (26.0 * raw_dt)
 			mjolnir_throw_spin += raw_dt * 36.0
 			var hit_wall := false
 			var space := get_world_3d().direct_space_state
 			if space != null:
-				var q := PhysicsRayQueryParameters3D.create(prev_p, next_p, 1, [get_rid()])
-				var res := space.intersect_ray(q)
-				if not res.is_empty():
-					next_p = res["position"]
+				var excludes: Array = [get_rid()]
+				for _step in range(4):
+					var q := PhysicsRayQueryParameters3D.create(prev_p, next_p, 1, excludes)
+					var res := space.intersect_ray(q)
+					if res.is_empty():
+						break
+					var col: Object = res["collider"]
+					var hpos_w: Vector3 = res["position"]
+					var hnorm_w: Vector3 = res["normal"]
+					if col != null and col.has_method("shatter_complete"):
+						col.shatter_complete(hpos_w, mjolnir_throw_dir)
+						if col is CollisionObject3D:
+							excludes.append((col as CollisionObject3D).get_rid())
+						continue
+					if col != null and col.has_method("take_wall_damage"):
+						col.take_wall_damage(9999.0, hpos_w, hnorm_w)
+						if col is DestructibleLight and col is CollisionObject3D:
+							excludes.append((col as CollisionObject3D).get_rid())
+							continue
+					next_p = hpos_w
 					hit_wall = true
+					break
 			mjolnir_pos = next_p
 			mjolnir_mesh.global_position = mjolnir_pos
 			# Head-first straight flight (zero spin): heavy steel hammer head (+Y) points forward (-Z)!
@@ -3694,7 +3748,7 @@ func _physics_process(delta: float) -> void:
 							var hpos: Vector3 = head_pt_out
 							mjolnir_pos = hpos
 							main_ref.kill_cam_timer = maxf(main_ref.kill_cam_timer, 1.05) # Slow-mo from player's own perspective (no camera cut!)
-							_trigger_mjolnir_blast(hpos, 0.50, 9.00, 195.0, 45.0, 0.65, "MJÖLNIR HEADSHOT!")
+							_trigger_mjolnir_blast(hpos, 0.50, 7.00, 195.0, 45.0, 0.65, "MJÖLNIR HEADSHOT!")
 							e.take_damage(170.0, true, hpos, mjolnir_throw_dir)
 						else:
 							e.take_damage(85.0, false, Vector3(mjolnir_pos.x, ep.y + 1.25, mjolnir_pos.z), mjolnir_throw_dir)
@@ -3715,7 +3769,30 @@ func _physics_process(delta: float) -> void:
 				mjolnir_mesh.global_position = m_home
 			else:
 				var rdir := to_hand / rem
-				mjolnir_pos += rdir * minf(rem, 32.0 * raw_dt)
+				var prev_r := mjolnir_pos
+				var next_r := mjolnir_pos + rdir * minf(rem, 32.0 * raw_dt)
+				var space_r := get_world_3d().direct_space_state
+				if space_r != null:
+					var excludes_r: Array = [get_rid()]
+					for _step_r in range(4):
+						var qr := PhysicsRayQueryParameters3D.create(prev_r, next_r, 1, excludes_r)
+						var res_r := space_r.intersect_ray(qr)
+						if res_r.is_empty():
+							break
+						var col_r: Object = res_r["collider"]
+						var hpos_r: Vector3 = res_r["position"]
+						if col_r != null and col_r.has_method("shatter_complete"):
+							col_r.shatter_complete(hpos_r, rdir)
+							if col_r is CollisionObject3D:
+								excludes_r.append((col_r as CollisionObject3D).get_rid())
+							continue
+						if col_r != null and col_r is DestructibleLight:
+							col_r.take_wall_damage(9999.0, hpos_r, res_r["normal"])
+							if col_r is CollisionObject3D:
+								excludes_r.append((col_r as CollisionObject3D).get_rid())
+							continue
+						break
+				mjolnir_pos = next_r
 				var ru: float = clampf(1.0 - (mjolnir_pos.distance_to(m_home) / maxf(0.5, mjolnir_recall_total_dist)), 0.0, 1.0)
 				mjolnir_throw_spin = ru * TAU * 2.0 # Exact 2 full rotations on return!
 				mjolnir_mesh.global_position = mjolnir_pos
@@ -3739,7 +3816,7 @@ func _physics_process(delta: float) -> void:
 								var hpos_b: Vector3 = head_pt_b
 								mjolnir_pos = hpos_b
 								main_ref.kill_cam_timer = maxf(main_ref.kill_cam_timer, 1.05) # Slow-mo from player's own perspective (no camera cut!)
-								_trigger_mjolnir_blast(hpos_b, 0.50, 9.00, 195.0, 45.0, 0.65, "MJÖLNIR HEADSHOT!")
+								_trigger_mjolnir_blast(hpos_b, 0.50, 7.00, 195.0, 45.0, 0.65, "MJÖLNIR HEADSHOT!")
 								e.take_damage(170.0, true, hpos_b, rdir)
 							else:
 								e.take_damage(85.0, false, Vector3(mjolnir_pos.x, ep.y + 1.25, mjolnir_pos.z), rdir)
