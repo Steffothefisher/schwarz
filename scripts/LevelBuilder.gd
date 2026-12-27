@@ -13,6 +13,9 @@ static func build_map(main: Node, lvl: String) -> bool:
 		"forest":
 			_build_forest(main)
 			return true
+		"alpine":
+			_build_alpine(main)
+			return true
 		"city":
 			_build_city(main)
 			return true
@@ -35,6 +38,58 @@ static func build_map(main: Node, lvl: String) -> bool:
 			_build_ai_arena(main)
 			return true
 	return false
+
+# =============================================================================
+# ALPINE VALLEY ("alpine") — Bright Daylight Valley (SimpleGrassTextured +
+# CosmoTreeGen v1.1.1 + Stylized Nature MegaKit + Craggy Peak & Waterfall)
+# =============================================================================
+static func _build_alpine(main: Node) -> void:
+	var parent: Node = main.level_root if ("level_root" in main and main.level_root != null) else main
+	var alpine_script: GDScript = load("res://scripts/AlpineShowcase.gd") as GDScript
+	if alpine_script == null:
+		return
+	var valley := alpine_script.new() as Node3D
+	valley.name = "AlpineValleyMap"
+	valley.set("embedded_mode", true)
+	parent.add_child(valley)
+
+	# Copy bright daytime alpine sky, clouds, fog & exposure onto Main's WorldEnvironment
+	var a_env: Environment = valley.get("alpine_env") as Environment
+	if a_env != null and "world_env" in main and main.world_env != null:
+		var we_node: WorldEnvironment = null
+		for c in main.get_children():
+			if c is WorldEnvironment:
+				we_node = c as WorldEnvironment
+				break
+		if we_node != null:
+			we_node.environment = a_env
+		main.world_env = a_env
+
+	# Invisible perimeter walls keeping player & enemies safely inside the playable valley
+	var wall_holder := Node3D.new()
+	wall_holder.name = "AlpineBounds"
+	parent.add_child(wall_holder)
+	for spec in [
+		[Vector3(-25.0, 10.0, 0.0), Vector3(1.0, 26.0, 72.0)],
+		[Vector3(25.0, 10.0, 0.0), Vector3(1.0, 26.0, 72.0)],
+		[Vector3(0.0, 10.0, -34.0), Vector3(52.0, 26.0, 1.0)],
+		[Vector3(0.0, 10.0, 34.0), Vector3(52.0, 26.0, 1.0)],
+	]:
+		var sb := StaticBody3D.new()
+		sb.position = spec[0]
+		var cs := CollisionShape3D.new()
+		var bs := BoxShape3D.new()
+		bs.size = spec[1]
+		cs.shape = bs
+		sb.add_child(cs)
+		wall_holder.add_child(sb)
+
+	# Place player safely on the sunny alpine meadow overlooking the river & peak
+	if "player" in main and main.player != null and is_instance_valid(main.player):
+		var px := -2.0
+		var pz := 22.0
+		var py := float(valley.call("_height_at", px, pz)) + 0.15
+		main.player.global_position = Vector3(px, py, pz)
 
 static func _make_mat(col: Color, rough: float = 0.78, metal: float = 0.05, tex_src: StandardMaterial3D = null, uv_s: float = 0.25) -> StandardMaterial3D:
 	var m: StandardMaterial3D = tex_src.duplicate() if tex_src != null else StandardMaterial3D.new()
@@ -949,14 +1004,14 @@ static func add_map_details(main: Node, lvl: String) -> void:
 			_add_brazier(main, Vector3(0.0, 0.0, 4.0))
 
 		"lobby":
-			# Sleek emerald planters with trimmed shrubs + security turnstile counters
+			# Sleek emerald planters with trimmed shrubs + security turnstile counters (all destructible!)
 			var planter_mat := _make_mat(Color(0.14, 0.16, 0.15), 0.35, 0.55)
 			for pz in [-32.0, -12.0, 8.0, 28.0]:
 				for px in [-20.0, 20.0]:
-					main._add_static_box(Vector3(px, 0.45, pz), Vector3(2.8, 0.9, 1.8), planter_mat)
-					main._add_static_box(Vector3(px, 1.15, pz), Vector3(2.3, 0.75, 1.3), leaf_alpine)
+					main._add_destructible_box(Vector3(px, 0.45, pz), Vector3(2.8, 0.9, 1.8), planter_mat, 85.0)
+					main._add_destructible_box(Vector3(px, 1.15, pz), Vector3(2.3, 0.75, 1.3), leaf_alpine, 35.0)
 			# Security desk island near lobby entrance
-			main._add_static_box(Vector3(0, 0.55, 36.0), Vector3(7.0, 1.1, 1.8), planter_mat)
+			main._add_destructible_box(Vector3(0, 0.55, 36.0), Vector3(7.0, 1.1, 1.8), planter_mat, 110.0)
 
 		"warehouse":
 			# Cargo pallets, oil drums & yellow hazard safety strips

@@ -11,8 +11,8 @@ const HALL_H := 26.0
 var is_running: bool = false
 var is_paused: bool = false
 var is_game_over: bool = false
-const ALL_LEVELS := ["lobby", "warehouse", "castle", "cave", "forest", "city", "cellar", "subway", "disco", "dust2", "spiral", "ai_arena"]
-const ALL_GUNS_LEVELS := ["lobby", "warehouse", "castle", "cave", "forest", "city", "cellar", "subway", "disco", "dust2"]
+const ALL_LEVELS := ["lobby", "warehouse", "castle", "cave", "forest", "alpine", "city", "cellar", "subway", "disco", "dust2", "spiral", "ai_arena"]
+const ALL_GUNS_LEVELS := ["lobby", "warehouse", "castle", "cave", "forest", "alpine", "city", "cellar", "subway", "disco", "dust2"]
 var arena_blue: Array = []
 var arena_red: Array = []
 var arena_blue_alive: int = 0
@@ -24,7 +24,7 @@ var arena_red_profile: Resource = null
 var arena_blue_config: Resource = null
 var arena_red_config: Resource = null
 var arena_ui: CanvasLayer = null
-const OPEN_MAPS := ["castle", "forest", "city", "dust2", "spiral"]
+const OPEN_MAPS := ["castle", "forest", "alpine", "city", "dust2", "spiral"]
 const WEATHER_MODES := ["sun", "rain", "fog", "night", "sunrise"]
 var current_level: String = "lobby" # "lobby", "warehouse", "castle", "cave", "forest", "city", "cellar", "subway", "spiral"
 var game_mode: String = "all_guns" # "all_guns" (all 33 weapons) or "spiral_levels" (progressive spiral unlock)
@@ -126,6 +126,11 @@ var medkits: Array[Node3D] = []
 var bullet_decals: Array[Node3D] = []
 var weapon_drops: Array[Node3D] = []
 var active_fx: Array[Dictionary] = []
+var _vefects_blood_once_scn: PackedScene = null
+var _vefects_fire_scn: PackedScene = null
+var _decal_paint_tex: Texture2D = null
+var _vefects_splat_radial_tex: Texture2D = null
+var _last_vefects_blood_ms: int = 0
 var flicker_light: OmniLight3D = null
 var flicker_time: float = 0.0
 
@@ -590,6 +595,12 @@ void fragment() {
 			cimg.set_pixel(cx, cy, Color(col_v, col_v, col_v, chip * 0.92))
 	crater_tex = ImageTexture.create_from_image(cimg)
 
+func _add_destructible_box(pos: Vector3, sz: Vector3, mat: Material, prop_hp: float = 95.0) -> void:
+	var dp := DestructiblePillar.new()
+	level_root.add_child(dp)
+	dp.setup_prop(pos, sz, mat, self, prop_hp)
+	pillars.append(dp)
+
 func _add_static_box(pos: Vector3, sz: Vector3, mat: Material, collide: bool = true) -> void:
 	var mi := MeshInstance3D.new()
 	var bm := BoxMesh.new()
@@ -617,6 +628,10 @@ func _add_static_box(pos: Vector3, sz: Vector3, mat: Material, collide: bool = t
 func _get_player_spawn_pos(lvl: String) -> Vector3:
 	if lvl == "monster_test":
 		return Vector3(0.0, 0.2, 16.0)
+	if lvl == "alpine":
+		var av := level_root.get_node_or_null("AlpineValleyMap") if level_root != null else null
+		var ay := float(av.call("_height_at", -2.0, 22.0)) + 1.25 if (av != null and av.has_method("_height_at")) else 2.5
+		return Vector3(-2.0, ay, 22.0)
 	if lvl == "spiral":
 		return Vector3(15.5, 0.9, -2.2)
 	if lvl == "disco":
@@ -649,7 +664,7 @@ func _load_level_geometry(lvl: String) -> void:
 	disco_ball = null
 	flicker_light = null
 	if level_root != null:
-		level_root.scale = Vector3.ONE if lvl in ["spiral", "disco", "dust2", "ai_arena", "monster_test"] else Vector3(MAP_SCALE_X, 1.0, MAP_SCALE_Z)
+		level_root.scale = Vector3.ONE if lvl in ["spiral", "disco", "dust2", "ai_arena", "monster_test", "alpine"] else Vector3(MAP_SCALE_X, 1.0, MAP_SCALE_Z)
 	if sfx != null and sfx.has_method("set_map_reverb"):
 		sfx.set_map_reverb(lvl)
 	if lvl == "warehouse":
@@ -658,18 +673,18 @@ func _load_level_geometry(lvl: String) -> void:
 		_build_monster_test_level()
 	elif lvl == "castle":
 		_build_castle_level()
-	elif lvl in ["cave", "forest", "city", "cellar", "subway", "spiral", "disco", "dust2", "ai_arena"]:
+	elif lvl in ["cave", "forest", "alpine", "city", "cellar", "subway", "spiral", "disco", "dust2", "ai_arena"]:
 		var lb_script: GDScript = load("res://scripts/LevelBuilder.gd")
 		lb_script.call("build_map", self, lvl)
 	else:
 		_build_schwarz_lobby()
 	var lb_det: GDScript = load("res://scripts/LevelBuilder.gd")
 	lb_det.call("add_map_details", self, lvl)
-	if not (lvl in ["spiral", "disco", "dust2", "ai_arena", "monster_test"]):
+	if not (lvl in ["spiral", "disco", "dust2", "ai_arena", "monster_test", "alpine"]):
 		_scale_hook_anchors()
-	if lvl != "spiral" and lvl != "ai_arena" and lvl != "monster_test":
+	if lvl != "spiral" and lvl != "ai_arena" and lvl != "monster_test" and lvl != "alpine":
 		_add_north_enemy_balcony(lvl)
-	if lvl != "ai_arena":
+	if lvl != "ai_arena" and lvl != "alpine":
 		_add_corner_spiral_ramps(lvl)
 		_spawn_physics_props(lvl)
 		for b in arena_blue:
@@ -796,6 +811,8 @@ func _spawn_physics_props(lvl: String) -> void:
 	if old_p != null:
 		old_p.queue_free()
 	if lvl == "monster_test":
+		return
+	if lvl == "alpine":
 		return
 	if lvl == "spiral":
 		return
@@ -997,6 +1014,12 @@ func set_weather_preference(mode: String) -> void:
 func apply_weather(mode: String = "") -> void:
 	if mode != "":
 		selected_weather = mode
+	# Keep bright daytime alpine sky untouched by night weather presets
+	if current_level == "alpine":
+		if weather_rain_particles != null and is_instance_valid(weather_rain_particles):
+			weather_rain_particles.emitting = false
+			weather_rain_particles.visible = false
+		return
 	# Always disable rain on closed indoor maps (lobby, warehouse, cave, cellar, subway)
 	if not (current_level in OPEN_MAPS):
 		if weather_rain_particles != null and is_instance_valid(weather_rain_particles):
@@ -1515,7 +1538,7 @@ func _build_schwarz_lobby() -> void:
 			dp.setup(Vector3(cx, HALL_H * 0.5, cz), Vector3(3.2, HALL_H, 3.2), col_mat, self)
 			pillars.append(dp)
 			# Architectural tiered plinth base, emerald trim band & wide capital!
-			_add_static_box(Vector3(cx, 0.9, cz), Vector3(4.1, 1.8, 4.1), plinth_mat)
+			_add_destructible_box(Vector3(cx, 0.9, cz), Vector3(4.1, 1.8, 4.1), plinth_mat, 120.0)
 			_add_static_box(Vector3(cx, 1.85, cz), Vector3(4.25, 0.14, 4.25), rail_mat, false)
 			_add_static_box(Vector3(cx, HALL_H - 1.0, cz), Vector3(4.4, 1.6, 4.4), plinth_mat, false)
 			_add_static_box(Vector3(cx, HALL_H - 1.85, cz), Vector3(4.5, 0.14, 4.5), rail_mat, false)
@@ -1551,7 +1574,7 @@ func _build_schwarz_lobby() -> void:
 		_add_static_box(Vector3(ex, 9.9, -HALL_L * 0.5 + 1.2), Vector3(6.2, 0.55, 0.7), rail_mat, false)
 
 	# Security Reception Desk with crisp bright edge trim
-	_add_static_box(Vector3(0, 1.1, -36), Vector3(14.5, 2.2, 2.6), plinth_mat)
+	_add_destructible_box(Vector3(0, 1.1, -36), Vector3(14.5, 2.2, 2.6), plinth_mat, 180.0)
 	_add_static_box(Vector3(0, 2.26, -36), Vector3(15.0, 0.16, 2.9), rail_mat, false)
 	_add_static_box(Vector3(0, 0.12, -34.65), Vector3(14.8, 0.14, 0.18), rail_mat, false)
 
@@ -1659,6 +1682,19 @@ func start_game() -> void:
 		if is_instance_valid(fn):
 			fn.queue_free()
 	fire_pools.clear()
+	# Clean reload: remove ALL in-flight projectiles (grenades, stickies, molotovs, rockets, bullets, knives, etc.)!
+	for ch in get_children():
+		if ch is Projectile:
+			ch.queue_free()
+	# Also reset any active bullet-cam or hitstop cleanly
+	Engine.time_scale = 1.0
+	hit_stop_timer = 0.0
+	bullet_cam_active = false
+	if is_instance_valid(bullet_cam_node):
+		bullet_cam_node.queue_free()
+	bullet_cam_node = null
+	if player != null and player.camera != null:
+		player.camera.current = true
 	if squad != null:
 		squad.reset()
 
@@ -1728,12 +1764,41 @@ func start_game() -> void:
 	player.velocity = Vector3.ZERO
 	player.cam_roll = 0.0
 	player.shootdodge_timer = 0.0
+	player.slide_timer = 0.0
+	player.roll_timer = 0.0
+	player.shield_dash_timer = 0.0
+	player.fire_cooldown = 0.0
+	player.gunfu_cooldown = 0.0
+	player.throw_cooldown = 0.0
+	player.pending_throw_timer = 0.0
+	player.pending_throw_cb = Callable()
+	player.shuriken_burst_left = 0
+	player.bow_drawing = false
+	player.bow_draw_time = 0.0
+	player.weapon_ammo_cache.clear()
 	player.wall_running = false
 	player.wall_kick_lock = 0.0
 	player.jumps_left = 2
 	player.zip_active = false
+	player.zip_phase = 0
 	if player.zip_cable_mesh != null:
 		player.zip_cable_mesh.visible = false
+	# Clean up death ragdoll & stop death OneShot animation so fast restart NEVER spawns lying on the floor!
+	if is_instance_valid(player.player_ragdoll):
+		player.player_ragdoll.queue_free()
+	player.player_ragdoll = null
+	player.cancel_action_anim()
+	if player.rig_root != null:
+		player.rig_root.visible = true
+		player.rig_root.position = Vector3.ZERO
+		player.rig_root.rotation = Vector3.ZERO
+		player.rig_root.scale = Vector3.ONE
+	player.current_anim_state = "walk"
+	player.current_blend_pos = Vector2.ZERO
+	if player.anim_tree != null and player.anim_tree.active:
+		player.anim_tree.set("parameters/state/transition_request", "walk")
+		player.anim_tree.set("parameters/movement_blend/blend_position", Vector2.ZERO)
+		player.anim_tree.set("parameters/strafe_blend/blend_position", Vector2.ZERO)
 	player.hp = player.max_hp
 	player.infinite_bt = unlimited_bt_mode
 	if unlimited_bt_mode:
@@ -2330,6 +2395,20 @@ func spawn_wave(w: int) -> void:
 		boss.global_position = Vector3(0.0, 50.6, 0.0)
 		enemies.append(boss)
 
+	# Snap all Alpine Valley wave enemies onto solid terrain using boulder avoidance + real downward raycast!
+	if current_level == "alpine":
+		var av := level_root.get_node_or_null("AlpineValleyMap") if level_root != null else null
+		if av != null and av.has_method("find_safe_spawn"):
+			for ei in range(enemies.size()):
+				var en := enemies[ei] as Node3D
+				if en == null or not is_instance_valid(en):
+					continue
+				var ex := clampf(-10.5 + float(ei % 6) * 4.2 + randf_range(-1.0, 1.0), -12.5, 12.5)
+				var ez := clampf(-9.5 + float(int(ei / 6)) * 4.8 + randf_range(-1.0, 1.0), -10.5, 10.5)
+				en.global_position = av.call("find_safe_spawn", ex, ez)
+				if "velocity" in en:
+					en.velocity = Vector3.ZERO
+
 func set_gravity_scale(v: float) -> void:
 	gravity_scale = v
 	# Sync Jolt Physics world gravity so ragdolls, marble debris & projectiles match the slider!
@@ -2814,6 +2893,17 @@ func spawn_fire_pool(pos: Vector3) -> void:
 			if not hit.is_empty():
 				ground_pos = hit["position"] + Vector3(0.0, 0.05, 0.0)
 	var root_n := create_flame(ground_pos, 1.0, 2.8, true)
+	# Upgrade visual with Vefects Stylized Fire Infinite (hard-capped at 12 pools, auto-cleaned on restart!)
+	if _vefects_fire_scn == null and ResourceLoader.exists("res://Vefects/Stylized Fire/VFX/Flames/Particles/VFX_Stylized_Fire_01_Infinite.tscn"):
+		_vefects_fire_scn = load("res://Vefects/Stylized Fire/VFX/Flames/Particles/VFX_Stylized_Fire_01_Infinite.tscn") as PackedScene
+	if _vefects_fire_scn != null:
+		for ch_f in root_n.get_children():
+			if ch_f is MeshInstance3D or ch_f is GPUParticles3D:
+				ch_f.visible = false
+		var vf := _vefects_fire_scn.instantiate() as Node3D
+		if vf != null:
+			vf.scale = Vector3.ONE * 1.15
+			root_n.add_child(vf)
 	add_child(root_n)
 	var fl: OmniLight3D = root_n.get_node_or_null("FlameLight") as OmniLight3D
 	fire_pools.append({"node": root_n, "light": fl, "pos": root_n.position, "life": 5.5, "tick": 0.0, "radius": 3.8, "phase": randf() * TAU})
@@ -3167,32 +3257,25 @@ func spawn_smoke_puff(pos: Vector3, scale_val: float = 0.65, col: Color = Color(
 	active_fx.append({"node": mi, "mat": mat, "life": 0.225, "max_life": 0.225, "max_scale": 2.2, "type": "ripple"}) # Fades 2x faster!
 
 func spawn_blood_splatter(pos: Vector3, is_headshot: bool = false, hit_dir: Vector3 = Vector3.ZERO) -> void:
-	var decal := MeshInstance3D.new()
-	var qm := QuadMesh.new()
-	var base_sz: float = randf_range(0.75, 1.42) if is_headshot else randf_range(0.52, 1.08)
-	qm.size = Vector2(base_sz, base_sz * randf_range(0.82, 1.24))
-	decal.mesh = qm
-	var dmat := StandardMaterial3D.new()
-	dmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	dmat.albedo_color = Color(randf_range(0.32, 0.44), randf_range(0.01, 0.02), randf_range(0.015, 0.028), randf_range(0.78, 0.92))
-	if not blood_splat_variants.is_empty():
-		dmat.albedo_texture = blood_splat_variants[randi() % blood_splat_variants.size()]
-	else:
-		dmat.albedo_texture = soft_puff_tex
-	dmat.roughness = 0.10
-	dmat.metallic = 0.0
-	dmat.clearcoat_enabled = true
-	dmat.clearcoat = 0.85
-	dmat.clearcoat_roughness = 0.08
-	decal.material_override = dmat
+	# Real projected Godot 3D Decal using decals/textures/paint.png (capped at 45, cleaned on restart!)
+	if _decal_paint_tex == null and ResourceLoader.exists("res://decals/textures/paint.png"):
+		_decal_paint_tex = load("res://decals/textures/paint.png") as Texture2D
+	var decal := Decal.new()
+	var base_sz: float = randf_range(0.95, 1.75) if is_headshot else randf_range(0.65, 1.32)
+	decal.size = Vector3(base_sz, 0.95, base_sz * randf_range(0.84, 1.22))
+	decal.modulate = Color(randf_range(0.46, 0.62), randf_range(0.015, 0.03), randf_range(0.015, 0.03), randf_range(0.82, 0.95))
+	if _decal_paint_tex != null:
+		decal.texture_albedo = _decal_paint_tex
+	elif not blood_splat_variants.is_empty():
+		decal.texture_albedo = blood_splat_variants[randi() % blood_splat_variants.size()]
 	var flat_dir := Vector3(hit_dir.x, 0.0, hit_dir.z)
 	var offset := Vector3.ZERO
 	if flat_dir.length_squared() > 0.01:
 		offset = flat_dir.normalized() * randf_range(0.35, 1.25 if is_headshot else 0.85) + Vector3(randf_range(-0.28, 0.28), 0.0, randf_range(-0.28, 0.28))
 	else:
 		offset = Vector3(randf_range(-0.35, 0.35), 0.0, randf_range(-0.35, 0.35))
-	decal.position = Vector3(pos.x + offset.x, 0.026 + randf_range(0.0, 0.008), pos.z + offset.z)
-	decal.rotation_degrees = Vector3(-90.0, randf_range(0.0, 360.0), 0.0)
+	decal.position = Vector3(pos.x + offset.x, 0.03, pos.z + offset.z)
+	decal.rotation_degrees = Vector3(0.0, randf_range(0.0, 360.0), 0.0)
 	add_child(decal)
 	bullet_decals.append(decal)
 	if bullet_decals.size() > 45:
@@ -3214,7 +3297,113 @@ func register_ragdoll(rb: Node3D) -> void:
 			old.queue_free()
 
 func spawn_blood_spray(pos: Vector3, is_headshot: bool = false, hit_dir: Vector3 = Vector3.ZERO) -> void:
-	# Multi-layer realistic arterial blood spray:
+	# Approved 2-layer organic arterial blood fountain (paint.png droplets + Vefects crimson mist + real gravity!)
+	var now_vb := Time.get_ticks_msec()
+	if not is_headshot and now_vb - _last_vefects_blood_ms < 35:
+		return
+	_last_vefects_blood_ms = now_vb
+	if _decal_paint_tex == null and ResourceLoader.exists("res://decals/textures/paint.png"):
+		_decal_paint_tex = load("res://decals/textures/paint.png") as Texture2D
+	if _vefects_splat_radial_tex == null and ResourceLoader.exists("res://Vefects/Free Blood VFX/VFX/Textures/T_VFX_Splat_Radial_01.TGA"):
+		_vefects_splat_radial_tex = load("res://Vefects/Free Blood VFX/VFX/Textures/T_VFX_Splat_Radial_01.TGA") as Texture2D
+
+	var f_dir := Vector3.UP
+	if not is_headshot and hit_dir.length_squared() > 0.01:
+		f_dir = (hit_dir.normalized() + Vector3(0.0, 0.45, 0.0)).normalized()
+
+	var root_b := Node3D.new()
+	root_b.name = "VFX_BloodFountain"
+	root_b.position = pos
+	add_child(root_b)
+
+	# Layer 1: Organic splatter droplets (half size, max ~1.5x head; 60% dark red, 20% black-red, 20% red!)
+	var p_drops := GPUParticles3D.new()
+	p_drops.amount = 28 if is_headshot else 14
+	p_drops.lifetime = 0.52 if is_headshot else 0.40
+	p_drops.one_shot = true
+	p_drops.explosiveness = 0.94
+	var pm := ParticleProcessMaterial.new()
+	pm.direction = f_dir
+	pm.spread = 28.0 if is_headshot else 24.0
+	pm.initial_velocity_min = 1.4 if is_headshot else 1.2
+	pm.initial_velocity_max = 3.1 if is_headshot else 2.4
+	pm.gravity = Vector3(0.0, -14.5, 0.0)
+	pm.angle_min = -180.0
+	pm.angle_max = 180.0
+	pm.scale_min = 0.14 if is_headshot else 0.10
+	pm.scale_max = 0.32 if is_headshot else 0.22
+	var g := Gradient.new()
+	g.offsets = PackedFloat32Array([0.0, 0.20, 0.80, 1.0])
+	g.colors = PackedColorArray([
+		Color(0.68, 0.025, 0.025, 1.0), # 20% red
+		Color(0.34, 0.010, 0.012, 0.98), # 60% dark red
+		Color(0.10, 0.004, 0.006, 0.90), # 20% black-red
+		Color(0.06, 0.002, 0.003, 0.0),
+	])
+	var gt := GradientTexture1D.new()
+	gt.gradient = g
+	pm.color_ramp = gt
+	p_drops.process_material = pm
+	var qm := QuadMesh.new()
+	qm.size = Vector2(0.28, 0.28)
+	var qmat := StandardMaterial3D.new()
+	qmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	qmat.vertex_color_use_as_albedo = true
+	qmat.albedo_texture = _decal_paint_tex
+	qmat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	qmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	qm.material = qmat
+	p_drops.draw_pass_1 = qm
+	root_b.add_child(p_drops)
+	p_drops.emitting = true
+
+	# Layer 2: Compact dark crimson mist (clean alpha PNG, zero black square, max ~1.5x head!)
+	if _decal_paint_tex != null:
+		var p_mist := GPUParticles3D.new()
+		p_mist.position = Vector3(0.0, 0.03, 0.0)
+		p_mist.amount = 10 if is_headshot else 5
+		p_mist.lifetime = 0.38 if is_headshot else 0.30
+		p_mist.one_shot = true
+		p_mist.explosiveness = 0.95
+		var mm := ParticleProcessMaterial.new()
+		mm.direction = f_dir
+		mm.spread = 36.0
+		mm.initial_velocity_min = 0.5
+		mm.initial_velocity_max = 1.4 if is_headshot else 1.0
+		mm.gravity = Vector3(0.0, -3.5, 0.0)
+		mm.scale_min = 0.24 if is_headshot else 0.16
+		mm.scale_max = 0.48 if is_headshot else 0.32
+		var gm := Gradient.new()
+		gm.offsets = PackedFloat32Array([0.0, 0.20, 0.80, 1.0])
+		gm.colors = PackedColorArray([
+			Color(0.62, 0.020, 0.020, 0.52), # 20% red
+			Color(0.32, 0.008, 0.010, 0.45), # 60% dark red
+			Color(0.09, 0.003, 0.005, 0.30), # 20% black-red
+			Color(0.05, 0.001, 0.002, 0.0),
+		])
+		var gmt := GradientTexture1D.new()
+		gmt.gradient = gm
+		mm.color_ramp = gmt
+		p_mist.process_material = mm
+		var mq := QuadMesh.new()
+		mq.size = Vector2(0.42, 0.42)
+		var mmat := StandardMaterial3D.new()
+		mmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mmat.vertex_color_use_as_albedo = true
+		mmat.albedo_texture = _decal_paint_tex # Clean alpha PNG — zero black square!
+		mmat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+		mmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mq.material = mmat
+		p_mist.draw_pass_1 = mq
+		root_b.add_child(p_mist)
+		p_mist.emitting = true
+
+	get_tree().create_timer(1.2).timeout.connect(func():
+		if is_instance_valid(root_b):
+			root_b.queue_free()
+	)
+	return
+	# Fallback if Vefects scene is missing:
 	# 1) Fast elongated velocity-aligned liquid droplets exiting along hit_dir
 	# 2) Finer dark oxblood scatter droplets
 	# 3) Short-lived low-alpha deep hemoglobin mist

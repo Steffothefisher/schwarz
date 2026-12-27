@@ -1,0 +1,6 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/VfxCompareTest.gd" id="1_cmp"]
+
+[node name="VfxCompareTest" type="Node3D"]
+script = ExtResource("1_cmp")

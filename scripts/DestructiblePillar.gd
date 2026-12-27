@@ -22,6 +22,43 @@ var core_mat: StandardMaterial3D = null
 var orig_color: Color = Color.WHITE
 var orig_roughness: float = 0.38
 
+var is_prop_mode: bool = false
+var prop_broken: bool = false
+var col_shape: CollisionShape3D = null
+
+func setup_prop(pos: Vector3, sz: Vector3, p_mat: Material, p_main: Node, p_hp: float = 95.0) -> void:
+	position = pos
+	main_ref = p_main
+	is_prop_mode = true
+	prop_broken = false
+	max_hp = p_hp
+	hp = p_hp
+	collision_layer = 1 # World
+	collision_mask = 0
+
+	col_shape = CollisionShape3D.new()
+	var bs := BoxShape3D.new()
+	bs.size = sz
+	col_shape.shape = bs
+	add_child(col_shape)
+
+	if p_mat is StandardMaterial3D:
+		col_mat = (p_mat as StandardMaterial3D).duplicate()
+		orig_color = col_mat.albedo_color
+		orig_roughness = col_mat.roughness
+	else:
+		col_mat = StandardMaterial3D.new()
+		orig_color = Color(0.35, 0.35, 0.35)
+		orig_roughness = 0.7
+
+	intact_mesh = MeshInstance3D.new()
+	var ibm := BoxMesh.new()
+	ibm.size = sz
+	intact_mesh.mesh = ibm
+	intact_mesh.material_override = col_mat
+	intact_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	add_child(intact_mesh)
+
 func setup(pos: Vector3, sz: Vector3, p_col_mat: StandardMaterial3D, p_main: Node) -> void:
 	position = pos
 	main_ref = p_main
@@ -131,6 +168,35 @@ func setup(pos: Vector3, sz: Vector3, p_col_mat: StandardMaterial3D, p_main: Nod
 				})
 
 func take_wall_damage(amount: float, hit_pos: Vector3, hit_norm: Vector3) -> void:
+	if is_prop_mode:
+		if prop_broken:
+			return
+		var p_mult: float = main_ref.destruction_mult if main_ref != null else 1.0
+		hp = maxf(0.0, hp - amount * p_mult)
+		if main_ref != null:
+			main_ref.register_destruction(1.2)
+		if hp > 0.0:
+			var frac := clampf(hp / maxf(1.0, max_hp), 0.0, 1.0)
+			if col_mat != null:
+				col_mat.albedo_color = orig_color.darkened((1.0 - frac) * 0.38)
+				col_mat.roughness = lerpf(orig_roughness, 0.92, 1.0 - frac)
+			if intact_mesh != null:
+				intact_mesh.scale = Vector3(1.0, lerpf(0.86, 1.0, frac), 1.0)
+			if main_ref != null:
+				main_ref.spawn_physics_debris(hit_pos, hit_norm, 4, true)
+		else:
+			prop_broken = true
+			if intact_mesh != null:
+				intact_mesh.visible = false
+			if col_shape != null:
+				col_shape.set_deferred("disabled", true)
+			collision_layer = 0
+			if main_ref != null:
+				main_ref.spawn_physics_debris(global_position, Vector3.UP, 10, true)
+				main_ref.spawn_smoke_puff(global_position, 1.35, Color(0.58, 0.60, 0.58, 0.42))
+				main_ref.play_sfx_at("slam", global_position, -4.0, 26.0)
+				main_ref.register_destruction(3.5)
+		return
 	if stage >= 3:
 		return
 	if intact_active:
@@ -212,12 +278,26 @@ func reset() -> void:
 	stage = 0
 	chunks_broken = 0
 	collision_layer = 1
+	if is_prop_mode:
+		prop_broken = false
+		if col_shape != null:
+			col_shape.set_deferred("disabled", false)
+		if intact_mesh != null:
+			intact_mesh.visible = true
+			intact_mesh.scale = Vector3.ONE
+		if col_mat != null:
+			col_mat.albedo_color = orig_color
+			col_mat.roughness = orig_roughness
+		return
+	intact_active = true
+	if intact_mesh != null:
+		intact_mesh.visible = true
 	for ch in chunks:
 		ch["hp"] = ch["max_hp"]
 		ch["broken"] = false
 		var cmi: MeshInstance3D = ch["mesh"]
 		var cmat: StandardMaterial3D = ch["mat"]
-		cmi.visible = true
+		cmi.visible = false
 		cmi.scale = Vector3.ONE
 		cmat.albedo_color = orig_color
 		cmat.roughness = orig_roughness

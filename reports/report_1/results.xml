@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<testsuites id="2026-12-27" name="report_1" tests="3" failures="1" skipped="0" flaky="0" time="0.000">
+	<testsuite id="0" name="test_schwarz_core" package="test" timestamp="2026-12-26T23:04:29" hostname="localhost" tests="3" failures="1" errors="0" skipped="0" flaky="0" time="7.052">
+		<testcase name="test_lobby_destructibles_count" classname="test_schwarz_core" time="3.212">
+		</testcase>
+		<testcase name="test_clean_restart_removes_projectiles_and_ragdoll" classname="test_schwarz_core" time="2.027">
+		</testcase>
+		<testcase name="test_headshot_hitbox_accuracy" classname="test_schwarz_core" time="1.796">
+			<failure message="FAILED: res://test/test_schwarz_core.gd:58" type="FAILURE">
+<![CDATA[
+Expecting: 'true' but is 'false'
+	at 'test_headshot_hitbox_accuracy' in res://test/test_schwarz_core.gd:58
+]]>
+			</failure>
+		</testcase>
+	</testsuite>
+</testsuites>

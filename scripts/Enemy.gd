@@ -1435,42 +1435,13 @@ func _sever_limb(limb_key: String, bone_name: String, hit_pos: Vector3, hit_dir:
 	if left_leg_gone and right_leg_gone:
 		hp = 0.0
 
-	# GHOUL-Engine: heavy-weapon headshots explode into shards (EXCEPT during headshot-cam — launch the real head!)
+	# Heavy-weapon headshots trigger the organic arterial blood fountain (no cheap red SphereMesh balls!)
 	var in_hs_cam: bool = (main_ref != null and "bullet_cam_active" in main_ref and bool(main_ref.bullet_cam_active))
 	if limb_key == "head" and last_hit_amount >= 65.0 and not in_hs_cam:
 		var h_origin := hit_pos if hit_pos != Vector3.ZERO else global_position + Vector3(0, 1.65, 0)
-		var g_mat := StandardMaterial3D.new()
-		g_mat.albedo_color = Color(0.42, 0.04, 0.04)
-		g_mat.roughness = 0.35
-		for gi in range(6):
-			var shard := RigidBody3D.new()
-			shard.collision_layer = 8
-			shard.collision_mask = 1
-			shard.mass = 0.22
-			shard.position = h_origin + Vector3(randf_range(-0.1, 0.1), randf_range(-0.08, 0.1), randf_range(-0.1, 0.1))
-			var scs := CollisionShape3D.new()
-			var sbs := SphereShape3D.new()
-			sbs.radius = 0.075
-			scs.shape = sbs
-			shard.add_child(scs)
-			var smi := MeshInstance3D.new()
-			var ssph := SphereMesh.new()
-			ssph.radius = randf_range(0.055, 0.095)
-			ssph.height = ssph.radius * 2.0
-			ssph.radial_segments = 8
-			ssph.rings = 5
-			smi.mesh = ssph
-			smi.material_override = g_mat
-			shard.add_child(smi)
-			get_parent().add_child(shard)
-			var burst_d := Vector3(randf_range(-1.0, 1.0), randf_range(0.25, 1.0), randf_range(-1.0, 1.0)).normalized()
-			shard.apply_central_impulse(burst_d * randf_range(7.0, 14.0))
-			if main_ref != null:
-				main_ref.register_ragdoll(shard)
 		if main_ref != null:
 			var idir_e := hit_dir.normalized() if hit_dir.length_squared() > 0.01 else Vector3.UP
 			main_ref.spawn_blood_spray(h_origin, true, idir_e)
-			main_ref.spawn_blood_spray(h_origin, true, Vector3.UP)
 			main_ref.show_banner("HEAD EXPLODED!", Color(1.0, 0.16, 0.16))
 		return
 
@@ -2571,7 +2542,7 @@ func _physics_process(delta: float) -> void:
 		if main_ref != null and player_ref != null and main_ref.has_method("_get_side_balcony_specs"):
 			var r_sp: Dictionary = main_ref._get_side_balcony_specs(main_ref.current_level)
 			var p_on_balc: bool = (player_ref.global_position.y >= 3.8)
-			if not r_sp.is_empty() and p_on_balc and global_position.y < float(r_sp["y"]) - 1.0 and enemy_type != "drone" and enemy_type != "support_drone":
+			if not r_sp.is_empty() and p_on_balc and (ramp_climb_idx >= 0 or global_position.y < float(r_sp["y"]) - 0.8) and enemy_type != "drone" and enemy_type != "support_drone":
 				var rbx: float = float(r_sp["bx"])
 				var rr: float = float(r_sp["r"])
 				var rzs: float = float(r_sp["zs"])
@@ -2607,13 +2578,31 @@ func _physics_process(delta: float) -> void:
 				var ang_t: float = lerpf(ang0, ang1, clampf(ramp_climb_t, 0.0, 1.0))
 				var wp := Vector3(cc.x + cos(ang_t) * rr, rtop * ramp_climb_t, cc.z + sin(ang_t) * rr)
 				var wp_dist := Vector2(wp.x - global_position.x, wp.z - global_position.z).length()
-				if wp_dist < 2.8:
-					ramp_climb_t = minf(1.0, ramp_climb_t + 0.14)
+				var entry_pt := Vector3(cc.x + cos(ang0) * rr, 0.0, cc.z + sin(ang0) * rr)
+				var entry_dist := Vector2(entry_pt.x - global_position.x, entry_pt.z - global_position.z).length()
+				# Once at the bottom entry (or already climbing), follow the exact curved centerline up onto the balcony!
+				if ramp_climb_t > 0.0 or (entry_dist < 2.4 and global_position.y < 1.5):
+					var arc_len: float = maxf(1.0, absf(ang1 - ang0) * rr)
+					var climb_spd: float = maxf(2.8, monster_speed if enemy_type == "monster_rusher" else (2.31 if enemy_type == "heavy" else 3.43))
+					ramp_climb_t = minf(1.0, ramp_climb_t + (climb_spd / arc_len) * delta)
+					var c_ang: float = lerpf(ang0, ang1, ramp_climb_t)
+					var c_pos := Vector3(cc.x + cos(c_ang) * rr, rtop * ramp_climb_t + 0.05, cc.z + sin(c_ang) * rr)
+					var fwd_tan := c_pos - global_position
+					fwd_tan.y = 0.0
+					if fwd_tan.length_squared() > 0.0004:
+						rotation.y = lerp_angle(rotation.y, atan2(fwd_tan.x, fwd_tan.z), minf(1.0, delta * 10.0))
+					global_position = global_position.lerp(c_pos, minf(1.0, delta * 14.0))
+					velocity = Vector3.ZERO
 					if ramp_climb_t >= 1.0:
+						# Step solidly forward onto the balcony walkway instead of slipping off the ramp lip!
+						var balc_step_z := cc.z - signf(cc.z) * 1.8
+						global_position = Vector3(signf(cc.x) * (rbx + 0.3), rtop + 0.12, balc_step_z)
 						ramp_climb_idx = -1
+						ramp_climb_t = 0.0
+					return
 				target_pt = wp
 				wants_move = true
-			elif ramp_climb_idx >= 0 and (not p_on_balc or global_position.y >= float(r_sp.get("y", 6.0)) - 1.0):
+			elif ramp_climb_idx >= 0 and not p_on_balc:
 				ramp_climb_idx = -1
 				ramp_climb_t = 0.0
 
@@ -2658,7 +2647,7 @@ func _physics_process(delta: float) -> void:
 			diff.y = 0.0
 			var dist := diff.length()
 			if dist > 0.01 and dist < 2.8:
-				var sep_w: float = 1.75 if ramp_climb_idx >= 0 else 3.5 # Halve separation on spiral ramps so 1.5x giants don't wedge!
+				var sep_w: float = 0.45 if ramp_climb_idx >= 0 else 3.5 # Single-file climb on narrow 2.2m spiral ramps!
 				sep += diff.normalized() * (((2.8 - dist) / 2.8) * sep_w)
 
 		# GHOUL-Engine movement & posture penalties (injured leg limp + arm clutch!)
@@ -2717,6 +2706,10 @@ func _physics_process(delta: float) -> void:
 			velocity.y -= 28.0 * eg * delta
 		elif pounce_timer > 0.0:
 			pass # Preserve initial pounce velocity.y on launch frame!
+		elif ramp_climb_idx >= 0 and target_pt.y > global_position.y + 0.05:
+			var r_flat_d := Vector2(target_pt.x - global_position.x, target_pt.z - global_position.z).length()
+			if r_flat_d < 3.2:
+				velocity.y = maxf(velocity.y, (6.5 if is_on_wall() else 3.2))
 		elif want_balcony_jump or (is_on_wall() and global_position.y > 3.2 and player_ref.global_position.y < 2.5):
 			velocity.y = 9.5 # Crisp vault jump cleanly over the 0.95m balcony railing!
 			velocity.x = move_dir.x * 8.5

@@ -1,0 +1,5 @@
+DUMP map=lobby wave=1 player=(-11.76598, 0.000894, 33.76072)
+E#00 type=trooper pos=(-3.53066, 0.000891, 6.096863) hp=14.0 dying=false vis=true rig_vis=true
+E#01 type=trooper pos=(-5.857809, 0.000891, 17.15137) hp=47.0 dying=false vis=true rig_vis=true
+E#02 type=monster_rusher pos=(3.64669, 0.000896, -31.80242) hp=66.2 dying=false vis=true rig_vis=true
+E#03 type=trooper pos=(4.188479, 0.000871, -10.37343) hp=69.0 dying=false vis=true rig_vis=true

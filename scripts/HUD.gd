@@ -833,6 +833,7 @@ func _make_overlay(title: String, desc: String, btn_text: String, cb: Callable, 
 			["castle", "CASTLE", "Neuschwanstein"],
 			["cave", "CAVE", "3 Levels · Crystal"],
 			["forest", "FOREST", "3 Levels · Canopy"],
+			["alpine", "ALPINE", "Daylight · Valley"],
 			["city", "CITY", "3 Levels · Neon Roof"],
 			["cellar", "MEGA CELLAR", "3 Levels · Vaults"],
 			["subway", "SUBWAY", "3 Levels · Platform"],
@@ -1035,7 +1036,7 @@ func _make_overlay(title: String, desc: String, btn_text: String, cb: Callable, 
 		lbtn.text = "SWITCH MAP"
 		lbtn.custom_minimum_size = Vector2(170, 42)
 		lbtn.pressed.connect(func():
-			var pool: Array = ["lobby", "warehouse", "castle", "cave", "forest", "city", "cellar", "subway"]
+			var pool: Array = ["lobby", "warehouse", "castle", "cave", "forest", "alpine", "city", "cellar", "subway"]
 			if main_ref != null and "game_mode" in main_ref and main_ref.game_mode == "all_guns" and "ALL_GUNS_LEVELS" in main_ref:
 				pool = main_ref.ALL_GUNS_LEVELS
 			elif main_ref != null and "ALL_LEVELS" in main_ref:

@@ -154,8 +154,14 @@ var wall_kick_lock: float = 0.0
 var shootdodge_timer: float = 0.0
 var slide_timer: float = 0.0
 var zip_active: bool = false
+var zip_phase: int = 0 # 0=idle, 1=flying, 2=latching, 3=pulling
+var zip_hook_pos: Vector3 = Vector3.ZERO
+var zip_latch_timer: float = 0.0
 var zip_target: Vector3 = Vector3.ZERO
 var zip_cable_mesh: MeshInstance3D = null
+var zip_hook_mesh: Node3D = null
+var zip_hook_collar_mat: StandardMaterial3D = null
+var zip_hook_spin: float = 0.0
 var roll_timer: float = 0.0
 var roll_duration: float = 0.68
 var roll_dir_x: float = 0.0 # +1 backward dive, -1 forward dive (Max Payne horizontal pose)
@@ -685,22 +691,160 @@ func _build_articulated_rig() -> void:
 	muzzle_flash_mesh.visible = false
 	rig_root.add_child(muzzle_flash_mesh)
 
-	# Sleek tensioned Zipline / Grapple Cable mesh (shown while zipping with Strg/Ctrl!)
+	# Realistic braided steel Zipline / Grapple Cable (pure gunmetal twist shader)
 	zip_cable_mesh = MeshInstance3D.new()
 	var zcyl := CylinderMesh.new()
-	zcyl.top_radius = 0.022
-	zcyl.bottom_radius = 0.022
+	zcyl.top_radius = 0.015
+	zcyl.bottom_radius = 0.015
+	zcyl.radial_segments = 10
+	zcyl.rings = 1
 	zcyl.height = 1.0
 	zip_cable_mesh.mesh = zcyl
-	var zmat := StandardMaterial3D.new()
-	zmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	zmat.albedo_color = Color(0.28, 0.96, 0.72)
-	zmat.emission_enabled = true
-	zmat.emission = Color(0.22, 0.95, 0.68)
-	zmat.emission_energy_multiplier = 2.0
+	var zmat := ShaderMaterial.new()
+	var zsh := Shader.new()
+	zsh.code = """
+shader_type spatial;
+render_mode specular_schlick_ggx;
+void fragment() {
+	float twist = sin(UV.y * 160.0 + UV.x * 18.84955) * 0.5 + 0.5;
+	float strand = smoothstep(0.25, 0.85, twist);
+	vec3 dark_steel = vec3(0.08, 0.09, 0.10);
+	vec3 light_steel = vec3(0.32, 0.34, 0.37);
+	ALBEDO = mix(dark_steel, light_steel, strand);
+	METALLIC = 0.86;
+	ROUGHNESS = mix(0.58, 0.30, strand);
+}
+"""
+	zmat.shader = zsh
 	zip_cable_mesh.material_override = zmat
 	zip_cable_mesh.visible = false
 	get_parent().add_child.call_deferred(zip_cable_mesh)
+
+	# Tactical 3-Prong Grappling Hook mesh (rides at cable tip, spins in flight, latches cleanly!)
+	zip_hook_mesh = _build_grapple_hook_mesh()
+	zip_hook_mesh.visible = false
+	get_parent().add_child.call_deferred(zip_hook_mesh)
+
+func _build_grapple_hook_mesh() -> Node3D:
+	var h := Node3D.new()
+	h.name = "ZiplineGrappleHook"
+	var steel := StandardMaterial3D.new()
+	steel.albedo_color = Color(0.56, 0.60, 0.65)
+	steel.metallic = 0.88
+	steel.roughness = 0.24
+	var dark_iron := StandardMaterial3D.new()
+	dark_iron.albedo_color = Color(0.18, 0.20, 0.23)
+	dark_iron.metallic = 0.82
+	dark_iron.roughness = 0.36
+	zip_hook_collar_mat = StandardMaterial3D.new()
+	zip_hook_collar_mat.albedo_color = Color(0.24, 0.96, 0.72)
+	zip_hook_collar_mat.emission_enabled = true
+	zip_hook_collar_mat.emission = Color(0.20, 0.95, 0.68)
+	zip_hook_collar_mat.emission_energy_multiplier = 1.6
+	zip_hook_collar_mat.roughness = 0.25
+
+	# Orientation: -Z is forward (tip), +Z is rear (rope eyelet), matching Node3D.look_at()!
+	# 1. Rear eyelet ring where the cable ties in
+	var eye := MeshInstance3D.new()
+	var em := TorusMesh.new()
+	em.inner_radius = 0.042; em.outer_radius = 0.068; em.rings = 14; em.ring_segments = 8
+	eye.mesh = em
+	eye.position = Vector3(0.0, 0.0, 0.21)
+	eye.rotation_degrees = Vector3(0.0, 0.0, 90.0)
+	eye.material_override = dark_iron
+	h.add_child(eye)
+
+	# 2. Machined shaft body
+	var shaft := MeshInstance3D.new()
+	var sm := CylinderMesh.new()
+	sm.top_radius = 0.042; sm.bottom_radius = 0.032; sm.height = 0.30; sm.radial_segments = 10
+	shaft.mesh = sm
+	shaft.position = Vector3(0.0, 0.0, 0.05)
+	shaft.rotation_degrees = Vector3(90.0, 0.0, 0.0)
+	shaft.material_override = dark_iron
+	h.add_child(shaft)
+
+	# 3. Clean machined steel collar band (no glowing blue/mint ring)
+	var collar := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = 0.050; cm.bottom_radius = 0.050; cm.height = 0.045; cm.radial_segments = 12
+	collar.mesh = cm
+	collar.position = Vector3(0.0, 0.0, -0.02)
+	collar.rotation_degrees = Vector3(90.0, 0.0, 0.0)
+	collar.material_override = steel
+	h.add_child(collar)
+
+	# 4. Forward hub & sharp armor-piercing tip
+	var tip := MeshInstance3D.new()
+	var tm := CylinderMesh.new()
+	tm.top_radius = 0.004; tm.bottom_radius = 0.046; tm.height = 0.16; tm.radial_segments = 10
+	tip.mesh = tm
+	tip.position = Vector3(0.0, 0.0, -0.17)
+	tip.rotation_degrees = Vector3(-90.0, 0.0, 0.0)
+	tip.material_override = steel
+	h.add_child(tip)
+
+	# 5. Three seamless curved, tapered barbed steel grapple claws spaced 120° apart
+	var claw_mesh := _build_curved_claw_mesh()
+	for ci in range(3):
+		var claw := MeshInstance3D.new()
+		claw.mesh = claw_mesh
+		claw.position = Vector3(0.0, 0.0, -0.07)
+		claw.rotation.z = float(ci) * (TAU / 3.0)
+		claw.material_override = steel
+		h.add_child(claw)
+
+	h.scale = Vector3.ONE * 1.45 # Readable tactical scale in 3rd-person view
+	return h
+
+func _build_curved_claw_mesh() -> ArrayMesh:
+	# Sweeps a sleek tapered diamond/hex cross-section along a curved grappling-hook arc
+	var arc_pts: Array[Vector3] = [
+		Vector3(0.0, 0.025, -0.02),
+		Vector3(0.0, 0.075, -0.01),
+		Vector3(0.0, 0.130,  0.020),
+		Vector3(0.0, 0.168,  0.070),
+		Vector3(0.0, 0.175,  0.125),
+		Vector3(0.0, 0.155,  0.175),
+		Vector3(0.0, 0.112,  0.208),
+		Vector3(0.0, 0.068,  0.220),
+	]
+	var radii: Array[Vector2] = [
+		Vector2(0.020, 0.024),
+		Vector2(0.018, 0.022),
+		Vector2(0.016, 0.020),
+		Vector2(0.014, 0.018),
+		Vector2(0.012, 0.015),
+		Vector2(0.009, 0.012),
+		Vector2(0.005, 0.007),
+		Vector2(0.001, 0.001),
+	]
+	var sides := 6
+	var rings := []
+	for i in range(arc_pts.size()):
+		var p := arc_pts[i]
+		var t_dir := (arc_pts[mini(i + 1, arc_pts.size() - 1)] - arc_pts[maxi(i - 1, 0)]).normalized()
+		var side_x := Vector3.RIGHT
+		var up_n := t_dir.cross(side_x).normalized()
+		var rx := radii[i].x
+		var ry := radii[i].y
+		var ring := []
+		for s in range(sides):
+			var ang := float(s) * TAU / float(sides)
+			ring.append(p + side_x * (cos(ang) * rx) + up_n * (sin(ang) * ry))
+		rings.append(ring)
+
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in range(rings.size() - 1):
+		var r0: Array = rings[i]
+		var r1: Array = rings[i + 1]
+		for s in range(sides):
+			var sn := (s + 1) % sides
+			st.add_vertex(r0[s]); st.add_vertex(r0[sn]); st.add_vertex(r1[s])
+			st.add_vertex(r0[sn]); st.add_vertex(r1[sn]); st.add_vertex(r1[s])
+	st.generate_normals()
+	return st.commit()
 
 func _build_coat_fold_normal() -> ImageTexture:
 	# Procedural vertical fabric fold normal-map for trenchcoat depth & shadows
@@ -1671,6 +1815,8 @@ func _handle_jump() -> void:
 		zip_active = false
 		if zip_cable_mesh != null:
 			zip_cable_mesh.visible = false
+		if zip_hook_mesh != null:
+			zip_hook_mesh.visible = false
 		velocity.y = 14.2
 		jumps_left = 1
 		main_ref.play_sfx("double_jump")
@@ -1761,8 +1907,11 @@ func toggle_infinite_fire() -> void:
 func _toggle_zipline() -> void:
 	if zip_active:
 		zip_active = false
+		zip_phase = 0
 		if zip_cable_mesh != null:
 			zip_cable_mesh.visible = false
+		if zip_hook_mesh != null:
+			zip_hook_mesh.visible = false
 		return
 	var vp := get_viewport().get_visible_rect().size * 0.5
 	var ray_from := camera.project_ray_origin(vp)
@@ -1782,10 +1931,13 @@ func _toggle_zipline() -> void:
 					best_anchor = a_pos
 	if best_anchor.is_finite():
 		zip_target = best_anchor
+		zip_hook_pos = global_position + Vector3(0, 1.35, 0)
+		zip_phase = 1 # Fly hook out first!
+		zip_latch_timer = 0.0
 		zip_active = true
 		wall_running = false
 		slide_timer = 0.0
-		main_ref.play_sfx("wall_kick")
+		main_ref.play_sfx("claw")
 		main_ref.show_banner("HOOK ANCHOR!", Color(0.28, 0.96, 0.72))
 		return
 	var q := PhysicsRayQueryParameters3D.create(ray_from, ray_from + ray_dir * 95.0)
@@ -1795,10 +1947,13 @@ func _toggle_zipline() -> void:
 		main_ref.show_banner("NO ZIPLINE ANCHOR!", Color(0.75, 0.8, 0.88))
 		return
 	zip_target = hit["position"]
+	zip_hook_pos = global_position + Vector3(0, 1.35, 0)
+	zip_phase = 1 # Fly hook out first!
+	zip_latch_timer = 0.0
 	zip_active = true
 	wall_running = false
 	slide_timer = 0.0
-	main_ref.play_sfx("wall_kick")
+	main_ref.play_sfx("claw")
 	main_ref.show_banner("ZIPLINE!", Color(0.28, 0.96, 0.72))
 
 func _trigger_slide() -> void:
@@ -2596,25 +2751,73 @@ func _physics_process(delta: float) -> void:
 	var grav_mult: float = main_ref.gravity_scale if main_ref != null else 1.0
 	if zip_active:
 		var hand_p := global_position + Vector3(0, 1.35, 0)
-		var to_zip := zip_target - hand_p
-		var zdist := to_zip.length()
-		if zdist < 3.0:
-			zip_active = false
-			if zip_cable_mesh != null:
-				zip_cable_mesh.visible = false
-			velocity.y = maxf(velocity.y, 9.5) # Smooth upward vault onto balconies!
-			jumps_left = 1
+		var cable_end := zip_hook_pos
+		if zip_phase == 1:
+			# Phase 1: Hook flies out from hand to target at 46 m/s
+			var to_h := zip_target - zip_hook_pos
+			var step := 46.0 * player_dt
+			if to_h.length() <= step:
+				zip_hook_pos = zip_target
+				zip_phase = 2
+				zip_latch_timer = 0.12 # Crisp latch beat!
+				if main_ref != null:
+					main_ref.play_sfx("wall_kick")
+					main_ref.spawn_shockwave(zip_target, Color(0.28, 0.96, 0.72), 1.4)
+			else:
+				zip_hook_pos += to_h.normalized() * step
+			cable_end = zip_hook_pos
+		elif zip_phase == 2:
+			# Phase 2: Hook latched in, brief tension beat before pulling
+			zip_latch_timer -= player_dt
+			cable_end = zip_target
+			velocity.x = lerpf(velocity.x, 0.0, minf(1.0, player_dt * 10.0))
+			velocity.z = lerpf(velocity.z, 0.0, minf(1.0, player_dt * 10.0))
+			if zip_latch_timer <= 0.0:
+				zip_phase = 3
 		else:
-			velocity = to_zip.normalized() * 38.0
-			if zip_cable_mesh != null:
+			# Phase 3: Pull player smoothly at 2x walking speed (2 * 6.44 = 12.88 m/s)
+			var to_zip := zip_target - hand_p
+			var zdist := to_zip.length()
+			cable_end = zip_target
+			if zdist < 2.6:
+				zip_active = false
+				zip_phase = 0
+				if zip_cable_mesh != null:
+					zip_cable_mesh.visible = false
+				if zip_hook_mesh != null:
+					zip_hook_mesh.visible = false
+				velocity.y = maxf(velocity.y, 9.5) # Smooth upward vault onto balconies!
+				jumps_left = 1
+			else:
+				velocity = to_zip.normalized() * 12.88
+		if zip_active and zip_cable_mesh != null:
+			var c_len := hand_p.distance_to(cable_end)
+			if c_len > 0.25:
 				zip_cable_mesh.visible = true
-				zip_cable_mesh.scale = Vector3(1.0, maxf(0.5, zdist), 1.0)
-				zip_cable_mesh.global_position = hand_p.lerp(zip_target, 0.5)
-				zip_cable_mesh.look_at(zip_target, Vector3.UP)
+				zip_cable_mesh.scale = Vector3(1.0, maxf(0.25, c_len), 1.0)
+				zip_cable_mesh.global_position = hand_p.lerp(cable_end, 0.5)
+				zip_cable_mesh.look_at(cable_end, Vector3.UP)
 				zip_cable_mesh.rotate_object_local(Vector3.RIGHT, PI * 0.5)
+		if zip_active and zip_hook_mesh != null:
+			zip_hook_mesh.visible = true
+			zip_hook_mesh.global_position = cable_end
+			var f_dir := (zip_target - hand_p).normalized()
+			if f_dir.length_squared() > 0.001:
+				var up_ref := Vector3.UP if absf(f_dir.y) < 0.96 else Vector3.RIGHT
+				zip_hook_mesh.look_at(cable_end + f_dir, up_ref)
+			if zip_phase == 1:
+				zip_hook_spin += player_dt * 18.0
+				zip_hook_mesh.rotate_object_local(Vector3.FORWARD, zip_hook_spin)
+				zip_hook_mesh.scale = Vector3.ONE * 1.45
+			elif zip_phase == 2:
+				zip_hook_mesh.scale = Vector3.ONE * 1.62 # Brief latch flare!
+			else:
+				zip_hook_mesh.scale = Vector3.ONE * 1.48
 	else:
 		if zip_cable_mesh != null and zip_cable_mesh.visible:
 			zip_cable_mesh.visible = false
+		if zip_hook_mesh != null and zip_hook_mesh.visible:
+			zip_hook_mesh.visible = false
 		if shootdodge_timer > 0.0:
 			shootdodge_timer -= raw_dt
 		elif slide_timer > 0.0:

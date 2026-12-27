@@ -226,7 +226,7 @@ func set_map_reverb(lvl: String) -> void:
 			_map_reverb_room = 0.76; _map_reverb_damp = 0.38; _map_reverb_wet = 0.24
 		"disco":
 			_map_reverb_room = 0.62; _map_reverb_damp = 0.48; _map_reverb_wet = 0.20
-		"forest", "city", "dust2", "ai_arena":
+		"forest", "alpine", "city", "dust2", "ai_arena":
 			_map_reverb_room = 0.32; _map_reverb_damp = 0.75; _map_reverb_wet = 0.09
 		"monster_test":
 			_map_reverb_room = 0.48; _map_reverb_damp = 0.58; _map_reverb_wet = 0.14
