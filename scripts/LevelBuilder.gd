@@ -625,8 +625,8 @@ static func _build_spiral(main: Node) -> void:
 	var st_par := SurfaceTool.new()
 	st_par.begin(Mesh.PRIMITIVE_TRIANGLES)
 
-	var par_in: float = r_out - 0.55
-	var par_out: float = r_out + 0.05
+	var par_in: float = r_out - 0.85
+	var par_out: float = r_out + 0.15
 	var par_h: float = 1.45
 
 	for i in range(segs):
@@ -680,7 +680,9 @@ static func _build_spiral(main: Node) -> void:
 	deck_sb.collision_layer = 1
 	deck_sb.collision_mask = 0
 	var deck_cs := CollisionShape3D.new()
-	deck_cs.shape = deck_arr_mesh.create_trimesh_shape()
+	var deck_shape := deck_arr_mesh.create_trimesh_shape()
+	deck_shape.backface_collision = true
+	deck_cs.shape = deck_shape
 	deck_sb.add_child(deck_cs)
 	main.level_root.add_child(deck_sb)
 
@@ -694,7 +696,9 @@ static func _build_spiral(main: Node) -> void:
 	par_sb.collision_layer = 1
 	par_sb.collision_mask = 0
 	var par_cs := CollisionShape3D.new()
-	par_cs.shape = par_arr_mesh.create_trimesh_shape()
+	var par_shape := par_arr_mesh.create_trimesh_shape()
+	par_shape.backface_collision = true
+	par_cs.shape = par_shape
 	par_sb.add_child(par_cs)
 	main.level_root.add_child(par_sb)
 
@@ -738,7 +742,7 @@ static func _build_spiral(main: Node) -> void:
 				# Concrete jersey barrier + hazard bollard
 				var b_mesh := BoxMesh.new()
 				b_mesh.size = Vector3(3.4, 1.15, 0.85)
-				var b_mi := _add_mesh(main, b_mesh, Vector3(ox, y + 0.58, oz), Vector3(0.0, rad_to_deg(yaw), 0.0), wall_mat)
+				var b_mi := _add_mesh(main, b_mesh, Vector3(ox, y + 0.58, oz), Vector3(rad_to_deg(slope_rad), rad_to_deg(yaw), 0.0), wall_mat)
 				var bsb := StaticBody3D.new()
 				bsb.collision_layer = 1
 				bsb.collision_mask = 0
@@ -760,7 +764,7 @@ static func _build_spiral(main: Node) -> void:
 				var cr_box := BoxMesh.new()
 				cr_box.size = Vector3(1.25, 1.1, 1.25)
 				var cr_pos := Vector3(ox - sin(ang) * 1.35, y + 0.55, oz + cos(ang) * 1.35)
-				var c_mi := _add_mesh(main, cr_box, cr_pos, Vector3(0.0, rad_to_deg(yaw) + 18.0, 0.0), crate_mat)
+				var c_mi := _add_mesh(main, cr_box, cr_pos, Vector3(rad_to_deg(slope_rad), rad_to_deg(yaw) + 18.0, 0.0), crate_mat)
 				var csb := StaticBody3D.new()
 				csb.collision_layer = 1
 				csb.collision_mask = 0

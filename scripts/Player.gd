@@ -66,7 +66,7 @@ var spiral_unlocked_count: int = 4 # 4 melee start weapons after rooftop intro, 
 const SPIRAL_UNLOCK_QUEUE := [
 	# Phase 0 (after clearing 40 rooftop guards) -> 4 start weapons:
 	"melee_fists", "dualswords", "riot_shield",
-	# +1 weapon after each Spiral Phase (29 remaining weapons = 33 total by Phase 29/30!):
+	# +1 weapon after each Spiral Phase (all weapons preserved for spiral_levels & all_guns!):
 	"pistols", "silenced_pistol", "revolver", "knife",
 	"uzi", "mg", "shotgun", "boomerang",
 	"sniper", "nailgun", "shuriken", "bow",
@@ -131,9 +131,19 @@ func get_weapon_floor(w: String) -> int:
 		return 1
 	return idx - 2 # Phase when unlocked (approximate display)
 
+var exp_unlocked_weapons: Array[String] = ["melee_fists", "dualswords", "riot_shield", "knife", "silenced_pistol"]
+var exp_pistol_reserve_mags: int = 0
+var zip_charges_left: int = 999
+
 func is_weapon_unlocked(w: String) -> bool:
 	if main_ref == null:
 		return true
+	if "game_mode" in main_ref and main_ref.game_mode == "schwarz_experience":
+		if w == "dualswords" and "wave" in main_ref and int(main_ref.wave) >= 2:
+			return false
+		if w == "knife":
+			return true
+		return w in exp_unlocked_weapons
 	if "game_mode" in main_ref and main_ref.game_mode == "all_guns":
 		return true
 	if not ("current_level" in main_ref) or main_ref.current_level != "spiral":
@@ -253,6 +263,21 @@ const WEAPON_MAG_SIZES := {
 	"saw": 4,
 }
 var weapon_ammo_cache: Dictionary = {}
+
+func get_mag_size(w: String) -> int:
+	if WEAPON_MAG_SIZES.has(w):
+		return int(WEAPON_MAG_SIZES[w])
+	match w:
+		"revolver":
+			return 6
+		"silenced_pistol":
+			return 12
+		"heavy_mg":
+			return 200
+		"rocket":
+			return 1
+		_:
+			return 24
 var rig_root: Node3D = null
 var anim_player: AnimationPlayer = null
 var anim_tree: AnimationTree = null
@@ -1886,6 +1911,10 @@ func trigger_sword_deflect() -> void:
 		muzzle_timer = 0.08
 
 func toggle_infinite_bt() -> void:
+	if main_ref != null and "game_mode" in main_ref and main_ref.game_mode == "schwarz_experience":
+		infinite_bt = false
+		main_ref.show_banner("SCHWARZ EXPERIENCE: 10s BT PER LEVEL ONLY", Color(0.95, 0.72, 0.25))
+		return
 	infinite_bt = not infinite_bt
 	if infinite_bt:
 		bullet_time = max_bullet_time
@@ -1913,6 +1942,9 @@ func _toggle_zipline() -> void:
 		if zip_hook_mesh != null:
 			zip_hook_mesh.visible = false
 		return
+	if main_ref != null and "game_mode" in main_ref and main_ref.game_mode == "schwarz_experience" and zip_charges_left <= 0:
+		main_ref.show_banner("NO ZIP CHARGES (0/5)!", Color(0.95, 0.42, 0.32))
+		return
 	var vp := get_viewport().get_visible_rect().size * 0.5
 	var ray_from := camera.project_ray_origin(vp)
 	var ray_dir := camera.project_ray_normal(vp)
@@ -1930,6 +1962,8 @@ func _toggle_zipline() -> void:
 					best_dot = d
 					best_anchor = a_pos
 	if best_anchor.is_finite():
+		if main_ref != null and "game_mode" in main_ref and main_ref.game_mode == "schwarz_experience":
+			zip_charges_left = maxi(0, zip_charges_left - 1)
 		zip_target = best_anchor
 		zip_hook_pos = global_position + Vector3(0, 1.35, 0)
 		zip_phase = 1 # Fly hook out first!
@@ -1938,7 +1972,8 @@ func _toggle_zipline() -> void:
 		wall_running = false
 		slide_timer = 0.0
 		main_ref.play_sfx("claw")
-		main_ref.show_banner("HOOK ANCHOR!", Color(0.28, 0.96, 0.72))
+		var z_msg := "HOOK ANCHOR (%d/5)" % zip_charges_left if (main_ref != null and main_ref.game_mode == "schwarz_experience") else "HOOK ANCHOR!"
+		main_ref.show_banner(z_msg, Color(0.28, 0.96, 0.72))
 		return
 	var q := PhysicsRayQueryParameters3D.create(ray_from, ray_from + ray_dir * 95.0)
 	q.collision_mask = 1 # World walls, pillars, balconies & ceiling
@@ -1946,6 +1981,8 @@ func _toggle_zipline() -> void:
 	if hit.is_empty():
 		main_ref.show_banner("NO ZIPLINE ANCHOR!", Color(0.75, 0.8, 0.88))
 		return
+	if main_ref != null and "game_mode" in main_ref and main_ref.game_mode == "schwarz_experience":
+		zip_charges_left = maxi(0, zip_charges_left - 1)
 	zip_target = hit["position"]
 	zip_hook_pos = global_position + Vector3(0, 1.35, 0)
 	zip_phase = 1 # Fly hook out first!
@@ -1954,7 +1991,8 @@ func _toggle_zipline() -> void:
 	wall_running = false
 	slide_timer = 0.0
 	main_ref.play_sfx("claw")
-	main_ref.show_banner("ZIPLINE!", Color(0.28, 0.96, 0.72))
+	var z_msg2 := "ZIPLINE (%d/5)" % zip_charges_left if (main_ref != null and main_ref.game_mode == "schwarz_experience") else "ZIPLINE!"
+	main_ref.show_banner(z_msg2, Color(0.28, 0.96, 0.72))
 
 func _trigger_slide() -> void:
 	if slide_timer > 0.0 or not is_on_floor():
@@ -2030,10 +2068,41 @@ func _trigger_shootdodge() -> void:
 	main_ref.play_sfx("double_jump")
 	main_ref.show_banner("SHOOTDODGE!", Color(0.22, 0.74, 0.97))
 
+func auto_downgrade_weapon() -> String:
+	# Walk backwards down SCHWARZ_EXPERIENCE_LADDER (true strength order!) when in schwarz_experience
+	var ladder: Array = main_ref.SCHWARZ_EXPERIENCE_LADDER if (main_ref != null and "game_mode" in main_ref and main_ref.game_mode == "schwarz_experience" and "SCHWARZ_EXPERIENCE_LADDER" in main_ref) else WEAPON_ORDER
+	var cur_idx: int = ladder.find(weapon)
+	if cur_idx < 0:
+		cur_idx = ladder.size()
+	var endless := ["knife", "bow", "melee_fists", "riot_shield", "dualswords"]
+	for i in range(cur_idx - 1, -1, -1):
+		var cand: String = str(ladder[i])
+		if not is_weapon_unlocked(cand):
+			continue
+		if cand in endless or int(weapon_ammo_cache.get(cand, 0)) > 0:
+			select_weapon(cand)
+			if main_ref != null:
+				main_ref.show_banner("EMPTY! -> %s" % str(WEAPON_LABELS.get(cand, cand.to_upper())), Color(0.98, 0.72, 0.18))
+			return cand
+	# Ultimate fallback: endless Throwing Knife
+	select_weapon("knife")
+	if main_ref != null:
+		main_ref.show_banner("EMPTY! -> THROWING KNIFE", Color(0.98, 0.72, 0.18))
+	return "knife"
+
 func _start_reload() -> void:
+	if main_ref != null and "game_mode" in main_ref and main_ref.game_mode == "schwarz_experience":
+		if weapon in ["knife", "bow", "melee_fists", "dualswords", "riot_shield"]:
+			return
+		if ammo <= 0:
+			weapon_ammo_cache[weapon] = 0
+			auto_downgrade_weapon()
+			return
+		# No infinite free reload in Schwarz Experience!
+		return
 	if reload_timer > 0.0 or ammo >= max_ammo:
 		return
-	var rmult: float = maxf(0.5, float(main_ref.reload_speed_mult)) if (main_ref != null and "reload_speed_mult" in main_ref) else 2.0
+	var rmult: float = 1.0 if (main_ref != null and "game_mode" in main_ref and main_ref.game_mode == "schwarz_experience") else (maxf(0.5, float(main_ref.reload_speed_mult)) if (main_ref != null and "reload_speed_mult" in main_ref) else 2.0)
 	reload_timer = 1.1 / rmult # 2.0x = 0.55s, 1.0x = 1.10s, 0.5x = 2.20s
 	play_action_anim("reload_pistol")
 	main_ref.play_sfx("reload")

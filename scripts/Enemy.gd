@@ -245,7 +245,7 @@ func setup(p_type: String, p_wave: int, p_main: Node, p_player: CharacterBody3D)
 	else:
 		max_hp = 65.0 + p_wave * 4.0
 	hp = max_hp
-	if main_ref != null and "game_mode" in main_ref and main_ref.game_mode == "all_guns":
+	if main_ref != null and "game_mode" in main_ref and main_ref.game_mode in ["all_guns", "schwarz_experience"]:
 		# Smooth damage curve: W1 = 0.45x, W10 = 0.81x, W20 = 1.20x, W30 = 1.60x, W40+ = 2.00x
 		dmg_mult = clampf(0.45 + (float(maxi(1, p_wave) - 1) / 29.0) * 1.15, 0.45, 2.0)
 
@@ -987,7 +987,8 @@ func _build_archetype_gear() -> void:
 			sh_mat.roughness = 0.34
 			sh_mat.emission_enabled = false
 			enemy_shield_mesh.material_override = sh_mat
-			enemy_shield_mesh.position = Vector3(-0.08, 1.06, -0.52)
+			# Pushed forward & slightly lower so heads/helmets NEVER clip through during walk/run/shield_idle!
+			enemy_shield_mesh.position = Vector3(-0.08, 0.94, -0.78)
 			# Ballistic tinted glass viewport window near the top
 			var vp := MeshInstance3D.new()
 			var vp_m := BoxMesh.new()
@@ -1061,14 +1062,19 @@ func _build_archetype_gear() -> void:
 func take_damage(amount: float, is_headshot: bool = false, hit_pos: Vector3 = Vector3.ZERO, hit_dir: Vector3 = Vector3.ZERO) -> void:
 	if dying:
 		return
-	# 1. Riot-Shield Breacher blocks frontal mid-body hits (shoot feet, flank, or use explosives!)
-	if enemy_type == "shield_breacher" and enemy_shield_mesh != null and not is_headshot and (hit_pos == Vector3.ZERO or (hit_pos.y - global_position.y) > 0.72):
+	# 1. Riot-Shield Breacher blocks frontal hits that actually land on the visible shield plate!
+	if enemy_type == "shield_breacher" and enemy_shield_mesh != null and is_instance_valid(enemy_shield_mesh) and not is_headshot:
 		var fwd := -global_transform.basis.z
 		if hit_dir.length_squared() > 0.01 and hit_dir.normalized().dot(fwd) < -0.25:
-			if main_ref != null:
-				main_ref.play_sfx("ricochet")
-				main_ref.show_banner("SHIELD BLOCKED!", Color(0.28, 0.68, 1.0))
-			return
+			var on_plate := (hit_pos == Vector3.ZERO)
+			if not on_plate:
+				var lp := enemy_shield_mesh.to_local(hit_pos)
+				on_plate = (absf(lp.x) <= 0.44 and absf(lp.y) <= 0.64)
+			if on_plate:
+				if main_ref != null:
+					main_ref.play_sfx("ricochet")
+					main_ref.show_banner("SHIELD BLOCKED!", Color(0.28, 0.68, 1.0))
+				return
 	# 3. Katana-Ninja occasionally dodges frontal bullets sideways!
 	if enemy_type == "katana_ninja" and dodge_cd <= 0.0 and not is_headshot and randf() < 0.35:
 		dodge_cd = 1.6
@@ -2344,6 +2350,16 @@ func _physics_process(delta: float) -> void:
 		velocity.y = ((player_ref.global_position.y + 6.5) - global_position.y) * 1.4
 		move_and_slide()
 
+		# Spiral tower containment: prevent crowded ground enemies from clipping through central core or outer parapet!
+		if main_ref != null and "current_level" in main_ref and main_ref.current_level == "spiral" and enemy_type not in ["drone", "support_drone"]:
+			var sp_r := Vector2(global_position.x, global_position.z).length()
+			if sp_r > 0.1 and sp_r < 21.2:
+				var clamped_r := clampf(sp_r, 9.25, 19.75)
+				if absf(clamped_r - sp_r) > 0.001:
+					var scale_r := clamped_r / sp_r
+					global_position.x *= scale_r
+					global_position.z *= scale_r
+
 		# Hard anti-void safety net: never let an enemy tunnel even slightly below the floor!
 		if global_position.y < (-3.0 if (main_ref != null and main_ref.current_level == "spiral") else -0.15) and enemy_type != "drone" and enemy_type != "support_drone":
 			global_position.y = 0.1
@@ -2647,7 +2663,8 @@ func _physics_process(delta: float) -> void:
 			diff.y = 0.0
 			var dist := diff.length()
 			if dist > 0.01 and dist < 2.8:
-				var sep_w: float = 0.45 if ramp_climb_idx >= 0 else 3.5 # Single-file climb on narrow 2.2m spiral ramps!
+				var on_spiral_lvl: bool = (main_ref != null and "current_level" in main_ref and main_ref.current_level == "spiral")
+				var sep_w: float = 0.45 if ramp_climb_idx >= 0 else (0.60 if on_spiral_lvl else 3.5) # Prevent crowding through spiral walls!
 				sep += diff.normalized() * (((2.8 - dist) / 2.8) * sep_w)
 
 		# GHOUL-Engine movement & posture penalties (injured leg limp + arm clutch!)
@@ -2746,6 +2763,16 @@ func _physics_process(delta: float) -> void:
 			_stuck_last_pos = global_position
 
 		move_and_slide()
+
+		# Spiral tower containment: prevent crowded ground enemies from clipping through central core or outer parapet!
+		if main_ref != null and "current_level" in main_ref and main_ref.current_level == "spiral" and enemy_type not in ["drone", "support_drone"]:
+			var sp_r := Vector2(global_position.x, global_position.z).length()
+			if sp_r > 0.1 and sp_r < 21.2:
+				var clamped_r := clampf(sp_r, 9.25, 19.75)
+				if absf(clamped_r - sp_r) > 0.001:
+					var scale_r := clamped_r / sp_r
+					global_position.x *= scale_r
+					global_position.z *= scale_r
 
 		# Hard anti-void safety net: never let an enemy tunnel even slightly below the floor!
 		if global_position.y < (-3.0 if (main_ref != null and main_ref.current_level == "spiral") else -0.15) and enemy_type != "drone" and enemy_type != "support_drone":

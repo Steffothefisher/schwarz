@@ -88,7 +88,7 @@ var level_cards: Dictionary = {}
 var mode_buttons: Dictionary = {}
 var bt_mode_buttons: Dictionary = {}
 var selected_start_level: String = "lobby"
-var selected_game_mode: String = "all_guns"
+var selected_game_mode: String = "schwarz_experience"
 var selected_unlimited_bt: bool = true
 
 func setup(p_main: Node) -> void:
@@ -781,8 +781,9 @@ func _make_overlay(title: String, desc: String, btn_text: String, cb: Callable, 
 		vb.add_child(mode_row)
 
 		for mpair in [
-			["all_guns", "1. ALL GUNS", "All 33 weapons unlocked · 10 classic maps"],
-			["spiral_levels", "2. LEVEL SPIRAL", "10-floor spiral · Unlock 1 gun per phase"]
+			["schwarz_experience", "1. SCHWARZ EXPERIENCE", "Melee start · 10s BT · 1 Grn · 5 Zip/W · Tier ammo"],
+			["all_guns", "2. ALL GUNS", "All 29 weapons unlocked · classic maps"],
+			["spiral_levels", "3. LEVEL SPIRAL", "10-floor spiral · Unlock 1 gun per phase"]
 		]:
 			var m_id: String = mpair[0]
 			var m_btn := Button.new()

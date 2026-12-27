@@ -27,7 +27,49 @@ var arena_ui: CanvasLayer = null
 const OPEN_MAPS := ["castle", "forest", "alpine", "city", "dust2", "spiral"]
 const WEATHER_MODES := ["sun", "rain", "fog", "night", "sunrise"]
 var current_level: String = "lobby" # "lobby", "warehouse", "castle", "cave", "forest", "city", "cellar", "subway", "spiral"
-var game_mode: String = "all_guns" # "all_guns" (all 33 weapons) or "spiral_levels" (progressive spiral unlock)
+var game_mode: String = "schwarz_experience" # "schwarz_experience" (default), "all_guns", or "spiral_levels"
+
+## Ordered strength ladder for Schwarz Experience (emp, landsharks, dog, balloon_crossbow removed!)
+const SCHWARZ_EXPERIENCE_LADDER := [
+	"silenced_pistol",  # 1
+	"boomerang",        # 2
+	"pistols",          # 3 (dual pistols)
+	"shuriken",         # 4
+	"uzi",              # 5
+	"shotgun",          # 6
+	"saw",              # 7
+	"mg",               # 8
+	"molotov",          # 9
+	"bow",              # 10 (endless)
+	"revolver",         # 11
+	"sniper",           # 12
+	"flamethrower",     # 13
+	"firecrossbow",     # 14 (flame crossbow)
+	"rocket",           # 15
+	"railgun",          # 16
+	"heavy_mg",         # 17
+]
+
+## Clean ammo tier drop grid derived directly from the ladder (used for elite drops)
+const ENEMY_AMMO_TIERS := {
+	1: ["silenced_pistol", "boomerang", "pistols"],
+	2: ["shuriken", "uzi", "shotgun"],
+	3: ["saw", "mg", "molotov"],
+	4: ["revolver", "sniper", "flamethrower", "firecrossbow"],
+	5: ["rocket", "railgun", "heavy_mg"],
+}
+
+## Real body-shot damage per shot for HP-driven Wave Ammo Budget in Schwarz Experience
+const EXP_WEAPON_BODY_DMG := {
+	"uzi": 14.0,
+	"mg": 20.0,
+	"pistols": 22.0,
+	"silenced_pistol": 34.0,
+	"heavy_mg": 38.0,
+	"revolver": 72.0,
+	"shotgun": 72.0,
+	"sniper": 79.0,
+}
 var unlimited_bt_mode: bool = true
 var spiral_phase: int = 0 # 0 = Hochhaus-Dach Intro (40 Level-1 Gegner), 1 = Spirale Level 1-10
 var selected_weather: String = "auto" # "auto", "sun", "rain", "fog", "night", "sunrise"
@@ -630,7 +672,7 @@ func _get_player_spawn_pos(lvl: String) -> Vector3:
 		return Vector3(0.0, 0.2, 16.0)
 	if lvl == "alpine":
 		var av := level_root.get_node_or_null("AlpineValleyMap") if level_root != null else null
-		var ay := float(av.call("_height_at", -2.0, 22.0)) + 1.25 if (av != null and av.has_method("_height_at")) else 2.5
+		var ay := float(av.call("_height_at", -2.0, 22.0)) + 0.18 if (av != null and av.has_method("_height_at")) else 1.5
 		return Vector3(-2.0, ay, 22.0)
 	if lvl == "spiral":
 		return Vector3(15.5, 0.9, -2.2)
@@ -646,7 +688,7 @@ func _get_player_spawn_pos(lvl: String) -> Vector3:
 	if lvl == "warehouse":
 		return Vector3(-18.0 * MAP_SCALE_X, 0.2, 36.5 * MAP_SCALE_Z)
 	if lvl == "castle":
-		return Vector3(-18.0 * MAP_SCALE_X, 0.2, 39.0 * MAP_SCALE_Z)
+		return Vector3(0.0, 0.2, 32.0) # Clear open courtyard center facing fountain & palace!
 	# Default (lobby & themed 3-floor maps): tucked directly behind the last left pillar!
 	return Vector3(-14.2 * MAP_SCALE_X, 0.2, 54.0 * MAP_SCALE_Z)
 
@@ -862,7 +904,7 @@ func _on_body_entered(body: Node) -> void:
 		var rb := RigidBody3D.new()
 		rb.set_script(prop_script)
 		rb.set("main_ref", self)
-		rb.collision_layer = 8 # Debris / Props
+		rb.collision_layer = 1 | 8 # World (blocks enemy/player bullets & movement) | Props (HL2 grabbable)
 		rb.collision_mask = 1 | 4 | 8
 		rb.mass = 15.0 if is_barrel else 3.5
 		rb.position = _ensure_safe_spawn(Vector3(float(sp[0]), 0.9, float(sp[1])))
@@ -1140,11 +1182,12 @@ func _add_castle_mesh(mesh: Mesh, pos: Vector3, rot_deg: Vector3, mat: Material,
 		sb.rotation_degrees = rot_deg
 		var cs := CollisionShape3D.new()
 		if mesh is CylinderMesh:
+			# Use BoxShape3D (not CylinderShape3D) so Jolt Physics supports non-uniform level_root.scale cleanly!
 			var cm := mesh as CylinderMesh
-			var cyl := CylinderShape3D.new()
-			cyl.radius = maxf(cm.top_radius, cm.bottom_radius)
-			cyl.height = cm.height
-			cs.shape = cyl
+			var rad := maxf(cm.top_radius, cm.bottom_radius)
+			var cbs := BoxShape3D.new()
+			cbs.size = Vector3(rad * 1.82, cm.height, rad * 1.82)
+			cs.shape = cbs
 		else:
 			var bs := BoxShape3D.new()
 			bs.size = mesh.get_aabb().size
@@ -1800,17 +1843,40 @@ func start_game() -> void:
 		player.anim_tree.set("parameters/movement_blend/blend_position", Vector2.ZERO)
 		player.anim_tree.set("parameters/strafe_blend/blend_position", Vector2.ZERO)
 	player.hp = player.max_hp
-	player.infinite_bt = unlimited_bt_mode
-	if unlimited_bt_mode:
+	if game_mode == "schwarz_experience":
+		reload_speed_mult = 1.0
+		player.infinite_bt = false
+		player.max_bullet_time = 10.0
+		player.bullet_time = 10.0
+		player.grenades = 1
+		player.rockets = 0
+		player.zip_charges_left = 5
+		player.exp_pistol_reserve_mags = 0
+		player.exp_unlocked_weapons = ["melee_fists", "dualswords", "riot_shield", "knife", "silenced_pistol"]
+		player.weapon_ammo_cache.clear()
+		player.max_ammo = 12
+		player.ammo = 12
+		player.reload_timer = 0.0
+		player.biomass = 0.0
+		player.painkillers = 2
+		player.select_weapon("silenced_pistol")
+		player.ammo = 12
+		player.weapon_ammo_cache["silenced_pistol"] = 12
+		show_banner("SCHWARZ EXPERIENCE — SILENCED (12) · KNIFE ∞ · 10s BT · 1 GRN · 5 ZIP/W", Color(0.28, 1.0, 0.72))
+	else:
+		player.max_bullet_time = 8.0
+		player.infinite_bt = unlimited_bt_mode
+		if unlimited_bt_mode:
+			player.bullet_time = player.max_bullet_time
+		player.ammo = player.max_ammo
+		player.reload_timer = 0.0
 		player.bullet_time = player.max_bullet_time
-	player.ammo = player.max_ammo
-	player.reload_timer = 0.0
-	player.bullet_time = player.max_bullet_time
-	player.biomass = 0.0
-	player.grenades = 5
-	player.rockets = 5
-	player.painkillers = 2
-	player.select_weapon("pistols")
+		player.biomass = 0.0
+		player.grenades = 5
+		player.rockets = 5
+		player.zip_charges_left = 999
+		player.painkillers = 2
+		player.select_weapon("pistols")
 
 	hud.show_start(false)
 	hud.show_pause(false)
@@ -2202,6 +2268,19 @@ func spawn_wave(w: int) -> void:
 	wave_headshots = 0
 	wave_best_combo = 0
 	wave_start_ms = Time.get_ticks_msec()
+	# Schwarz Experience per-wave rules: full HP restore, reset 5 zipline charges, remove Dual Swords from Wave 2+!
+	if game_mode == "schwarz_experience" and player != null and w >= 2:
+		player.hp = player.max_hp
+		player.zip_charges_left = 5
+		player.exp_unlocked_weapons.erase("dualswords")
+		if player.weapon == "dualswords":
+			var fallback_w: String = "melee_fists"
+			for cand in player.exp_unlocked_weapons:
+				if cand != "dualswords":
+					fallback_w = cand
+					break
+			player.select_weapon(fallback_w)
+		show_banner("WAVE %d — FULL HP · ZIP 5/5 · DUAL SWORDS REMOVED" % w, Color(0.98, 0.84, 0.25))
 	# SPIRAL INTRO PHASE: 40 Level-1 enemies waiting on top of the skyscraper roof!
 	if current_level == "spiral" and spiral_phase == 0:
 		for i in range(40):
@@ -2394,6 +2473,24 @@ func spawn_wave(w: int) -> void:
 		boss.apply_floor_tier(10)
 		boss.global_position = Vector3(0.0, 50.6, 0.0)
 		enemies.append(boss)
+
+	# Schwarz Experience wave X rule (starts cleanly at Wave 2+ so Wave 1 ALWAYS spawns with exact 24 pistols!):
+	# Example: Wave 11 -> +2 magazines for #12 (sniper) down to #1 (silenced_pistol).
+	if game_mode == "schwarz_experience" and player != null and w >= 2:
+		var max_idx: int = mini(w + 1, SCHWARZ_EXPERIENCE_LADDER.size()) # 1-indexed count -> 0..max_idx-1
+		for li in range(max_idx):
+			var lw: String = str(SCHWARZ_EXPERIENCE_LADDER[li])
+			if not (lw in player.exp_unlocked_weapons):
+				player.exp_unlocked_weapons.append(lw)
+			if lw in ["knife", "bow"]:
+				continue # Endless!
+			var lmag: int = int(player.call("get_mag_size", lw))
+			var add_ammo: int = lmag * 2
+			player.weapon_ammo_cache[lw] = int(player.weapon_ammo_cache.get(lw, player.ammo if player.weapon == lw else 0)) + add_ammo
+			if player.weapon == lw:
+				player.ammo += add_ammo
+		var unlocked_name: String = str(SCHWARZ_EXPERIENCE_LADDER[max_idx - 1]).to_upper()
+		show_banner("WAVE %d — FULL HP · ZIP 5/5 · +2 MAGS UP TO %s" % [w, unlocked_name], Color(0.98, 0.84, 0.25))
 
 	# Snap all Alpine Valley wave enemies onto solid terrain using boulder avoidance + real downward raycast!
 	if current_level == "alpine":
@@ -3695,9 +3792,33 @@ func on_enemy_killed(e: Enemy, is_headshot: bool) -> void:
 	var base_pts := 450 if (e.enemy_type == "drone" or e.enemy_type == "assault_giant") else (350 if e.enemy_type == "super_heavy" else (200 if e.enemy_type == "heavy" else 100))
 	score += (base_pts + (75 if is_headshot else 0)) * mult
 	player.biomass = minf(100.0, player.biomass + 12.0)
-	player.grenades += 5
-	player.rockets += 5
-	player.bullet_time = minf(player.max_bullet_time, player.bullet_time + (3.5 if is_headshot else 2.5))
+	if game_mode == "schwarz_experience":
+		var is_elite: bool = (e != null and is_instance_valid(e) and str(e.enemy_type) in ["heavy", "assault_giant", "super_heavy"])
+		if is_elite:
+			# Elite enemies (heavy / assault_giant / super_heavy) drop a +1 Tier magazine!
+			var base_tier: int = 1 if wave <= 3 else (2 if wave <= 8 else (3 if wave <= 16 else (4 if wave <= 29 else 5)))
+			var elite_tier: int = clampi(base_tier + 1, 2, 5)
+			var e_pool: Array = ENEMY_AMMO_TIERS.get(elite_tier, ENEMY_AMMO_TIERS[5])
+			var e_w: String = str(e_pool[randi() % e_pool.size()])
+			if not (e_w in player.exp_unlocked_weapons):
+				player.exp_unlocked_weapons.append(e_w)
+			var emag: int = int(player.call("get_mag_size", e_w))
+			player.weapon_ammo_cache[e_w] = int(player.weapon_ammo_cache.get(e_w, 0)) + emag
+			if player.weapon == e_w:
+				player.ammo += emag
+			show_banner("ELITE DROP (T%d): +1 MAG %s" % [elite_tier, e_w.to_upper()], Color(0.98, 0.84, 0.25))
+		else:
+			var drop_tier: int = 1 if wave <= 3 else (2 if wave <= 8 else (3 if wave <= 16 else (4 if wave <= 29 else 5)))
+			var tier_pool: Array = ENEMY_AMMO_TIERS.get(drop_tier, ENEMY_AMMO_TIERS[1])
+			var drop_w: String = str(tier_pool[randi() % tier_pool.size()])
+			if not (drop_w in player.exp_unlocked_weapons):
+				player.exp_unlocked_weapons.append(drop_w)
+			player.weapon_ammo_cache[drop_w] = maxi(int(player.weapon_ammo_cache.get(drop_w, 0)), int(player.call("get_mag_size", drop_w)))
+			show_banner("LVL %d AMMO: %s" % [drop_tier, drop_w.to_upper()], Color(0.98, 0.84, 0.25) if is_headshot else Color(0.28, 0.96, 0.72))
+	else:
+		player.grenades += 5
+		player.rockets += 5
+		player.bullet_time = minf(player.max_bullet_time, player.bullet_time + (3.5 if is_headshot else 2.5))
 	# Last enemy of the wave triggers cinematic Kill-Cam slow-mo!
 	var alive_left := enemies.filter(func(en): return is_instance_valid(en) and not en.dying).size()
 	if alive_left == 0:
@@ -3729,9 +3850,11 @@ func on_enemy_killed(e: Enemy, is_headshot: bool) -> void:
 	elif not is_headshot:
 		show_banner("+5 GRENADES  +5 ROCKETS", Color(0.29, 0.87, 0.5))
 
-	# Auto-heal directly on kill (no red/yellow clutter dots on the floor!)
-	if player != null:
+	# Auto-heal directly on kill ONLY outside Schwarz Experience (Schwarz Experience heals to full after each wave!)
+	if player != null and game_mode != "schwarz_experience":
 		player.hp = minf(player.max_hp, player.hp + (20.0 if is_headshot else 12.0))
+		player.biomass = minf(100.0, player.biomass + 35.0)
+	elif player != null:
 		player.biomass = minf(100.0, player.biomass + 35.0)
 	# Red biomass orb drop & blue medkit block removed for cleaner floor + better FPS!
 
