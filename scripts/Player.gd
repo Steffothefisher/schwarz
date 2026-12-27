@@ -21,7 +21,7 @@ var rockets: int = 5
 var painkillers: int = 2
 # Per-mode player model override (keeps all non-Thor modes 100% isolated on Soldier.glb!)
 const DEFAULT_PLAYER_MODEL_PATH := "res://assets/models/Soldier.glb"
-const THOR_PLAYER_MODEL_PATH := "" # Drop rigged Thor model here (e.g. "res://assets/models/thor_player.glb")
+const THOR_PLAYER_MODEL_PATH := "res://assets/models/thor_player.glb" # Rigged 22-bone Mixamo Thor skin for THOR EXPERIENCE!
 static var pending_player_model_path: String = ""
 var active_player_model_path: String = DEFAULT_PLAYER_MODEL_PATH
 
@@ -207,6 +207,12 @@ var melee_active_dmg: float = 42.0
 var melee_active_radius: float = 0.5
 var melee_active_clip: String = ""
 var melee_hit_enemies: Array = []
+var prev_right_tip: Vector3 = Vector3.ZERO
+var prev_left_tip: Vector3 = Vector3.ZERO
+var blade_tips_valid: bool = false
+var sword_trail_mesh: MeshInstance3D = null
+var sword_trail_im: ImmediateMesh = null
+var sword_trail_points: Array = [] # [hilt, tip, life]
 var shield_hit_enemies: Array = []
 var debug_melee_hitbox: bool = false
 var require_fire_release: bool = false
@@ -349,6 +355,15 @@ var mjolnir_orb_far_dmg: float = 30.0
 var mjolnir_orb_pos: Vector3 = Vector3.ZERO
 var mjolnir_orb_hit_enemies: Array = []
 var mjolnir_orb_hit_env: Array = []
+# Second Mjölnir (Left Hand, RMB) — exact same throw/stick/pierce/recall/headshot mechanics!
+var mjolnir_l_mesh: Node3D = null
+var mjolnir_l_state: int = 0 # 0=HELD, 1=FLYING_OUT, 2=STUCK, 3=RETURNING
+var mjolnir_l_pos: Vector3 = Vector3.ZERO
+var mjolnir_l_throw_dir: Vector3 = Vector3.FORWARD
+var mjolnir_l_throw_spin: float = 0.0
+var mjolnir_l_recall_total_dist: float = 1.0
+var mjolnir_l_hit_out: Array = []
+var mjolnir_l_hit_back: Array = []
 var bow_mesh: Node3D = null
 var sticky_mesh: Node3D = null
 var fc_weapon_models: Dictionary = {} # weapon_id -> Node3D (CC0 PBR weapon scenes)
@@ -378,7 +393,7 @@ func setup(p_main: Node) -> void:
 	load_joy_bindings()
 	load_key_bindings()
 	collision_layer = 2 # Player
-	collision_mask = 1 # World
+	collision_mask = 1 | 4 # World | Enemy (stops walking through living enemies!)
 	# Smooth ramp climbing (curved spiral ramps & steep walkways never snag!)
 	floor_max_angle = deg_to_rad(58.0)
 	floor_snap_length = 0.35
@@ -408,32 +423,49 @@ func _build_articulated_rig() -> void:
 	accent_mat.emission = Color(0.22, 0.74, 0.97)
 	accent_mat.emission_energy_multiplier = 2.4
 
-	# Custom Mixamo Player Skin (player_ch15.scn / Ch15 compressed with 1024x1024 textures + full A-pose->T-pose remapped schwarz_anim_lib!)
-	var xbot_scene: PackedScene = load("res://assets/models/player_ch15.scn")
-	var is_custom_player := (xbot_scene != null)
-	if xbot_scene == null:
-		var chosen_model_path: String = pending_player_model_path if (pending_player_model_path != "" and ResourceLoader.exists(pending_player_model_path)) else DEFAULT_PLAYER_MODEL_PATH
-		active_player_model_path = chosen_model_path
-		is_custom_player = (chosen_model_path != DEFAULT_PLAYER_MODEL_PATH)
-		xbot_scene = load(chosen_model_path)
+	# Custom Mixamo Player Skin (respect pending_player_model_path for Thor Experience FIRST, else player_ch15.scn, else Soldier.glb!)
+	var chosen_model_path := ""
+	var is_custom_player := false
+	if pending_player_model_path != "" and pending_player_model_path != DEFAULT_PLAYER_MODEL_PATH and ResourceLoader.exists(pending_player_model_path):
+		chosen_model_path = pending_player_model_path
+		is_custom_player = true
+	elif ResourceLoader.exists("res://assets/models/player_ch15.scn"):
+		chosen_model_path = "res://assets/models/player_ch15.scn"
+		is_custom_player = true
+	else:
+		chosen_model_path = DEFAULT_PLAYER_MODEL_PATH
+		is_custom_player = false
+	active_player_model_path = chosen_model_path
+	var xbot_scene: PackedScene = load(chosen_model_path)
 	var skel: Skeleton3D = null
 	if xbot_scene != null:
 		var model: Node3D = xbot_scene.instantiate()
-		model.scale = Vector3.ONE * (1.15 if is_custom_player else 1.18)
-		model.rotation_degrees.y = 180.0 if is_custom_player else 0.0 # Ch18 faces +Z; Godot Player faces -Z!
+		model.name = "PlayerModelRoot"
+		var m_sc: float = 1.04 if chosen_model_path == THOR_PLAYER_MODEL_PATH else (1.15 if is_custom_player else 1.18)
+		model.scale = Vector3.ONE * m_sc
+		model.rotation_degrees.y = 180.0 if is_custom_player else 0.0 # Mixamo +Z -> Godot Player -Z!
 		rig_root.add_child(model)
 		if not is_custom_player:
 			_tint_player_meshes(model)
 		skel = _find_skeleton(model)
 		player_skel = skel
+		if skel != null:
+			var spm := SwordPitchModifier.new()
+			spm.name = "SwordPitchModifier"
+			spm.player_ref = self
+			skel.add_child(spm)
 		if skel != null and not is_custom_player:
 			_attach_trenchcoat_and_shades(skel)
 		anim_player = _find_anim_player(model)
+		if anim_player == null and skel != null:
+			anim_player = AnimationPlayer.new()
+			anim_player.name = "AnimationPlayer"
+			model.add_child(anim_player)
 		if anim_player != null:
 			if is_custom_player and skel != null:
 				var raw_lib: AnimationLibrary = load("res://assets/animations/schwarz_anim_lib.tres") as AnimationLibrary
 				var tmp_e: Node = load("res://scripts/Enemy.gd").new()
-				var mapped_lib: AnimationLibrary = tmp_e.call("_get_remapped_lib", raw_lib, model, skel, "res://assets/models/player_ch15.scn")
+				var mapped_lib: AnimationLibrary = tmp_e.call("_get_remapped_lib", raw_lib, model, skel, chosen_model_path)
 				tmp_e.free()
 				if mapped_lib != null:
 					if anim_player.has_animation_library(&"schwarz"):
@@ -606,12 +638,27 @@ func _build_articulated_rig() -> void:
 	# Reparent swords directly onto animated BoneAttachment3D hands for ZERO frame lag / drift!
 	if left_hand_attach != null:
 		left_sword_mesh.reparent(left_hand_attach, false)
-		left_sword_mesh.position = Vector3(0.0, 0.05, 0.0)
-		left_sword_mesh.rotation_degrees = Vector3(90.0, 0.0, 0.0)
+		left_sword_mesh.position = Vector3(0.0, 0.02, 0.0)
+		left_sword_mesh.rotation_degrees = Vector3(84.0, 0.0, 14.0)
 	if right_hand_attach != null:
 		right_sword_mesh.reparent(right_hand_attach, false)
-		right_sword_mesh.position = Vector3(0.0, 0.05, 0.0)
-		right_sword_mesh.rotation_degrees = Vector3(90.0, 0.0, 0.0)
+		right_sword_mesh.position = Vector3(0.0, 0.02, 0.0)
+		right_sword_mesh.rotation_degrees = Vector3(84.0, 0.0, -14.0)
+
+	# Glowing cyan katana slash ribbon driven directly by real blade hilt->tip positions
+	sword_trail_im = ImmediateMesh.new()
+	sword_trail_mesh = MeshInstance3D.new()
+	sword_trail_mesh.name = "SwordSlashTrail"
+	sword_trail_mesh.mesh = sword_trail_im
+	var st_mat := StandardMaterial3D.new()
+	st_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	st_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	st_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	st_mat.albedo_color = Color(0.32, 0.94, 1.0, 0.55)
+	st_mat.render_priority = 4
+	sword_trail_mesh.material_override = st_mat
+	sword_trail_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	get_parent().add_child.call_deferred(sword_trail_mesh)
 
 	# Fire Axe (heavy_axe) removed per user request
 
@@ -654,6 +701,11 @@ func _build_articulated_rig() -> void:
 	mjolnir_mesh.scale = Vector3.ONE * 0.70 # 30% smaller
 	mjolnir_mesh.visible = false
 	add_child(mjolnir_mesh)
+
+	mjolnir_l_mesh = HammerBuilder.build()
+	mjolnir_l_mesh.scale = Vector3.ONE * 0.70 # Matching left-hand Mjölnir (RMB)!
+	mjolnir_l_mesh.visible = false
+	add_child(mjolnir_l_mesh)
 
 	# True 3D soft-intersection electric lightning dome (SphereMesh r=1.0 scaled directly by cur_radius!)
 	var orb_mi := MeshInstance3D.new()
@@ -1088,6 +1140,27 @@ func _tint_player_meshes_rec(n: Node, fold_norm: ImageTexture) -> void:
 	for c in n.get_children():
 		_tint_player_meshes_rec(c, fold_norm)
 
+class SwordPitchModifier extends SkeletonModifier3D:
+	var player_ref: Node = null
+	func _process_modification() -> void:
+		if player_ref == null or not is_instance_valid(player_ref):
+			return
+		if player_ref.weapon != "dualswords":
+			return
+		var sk := get_skeleton()
+		if sk == null:
+			return
+		var pitch_rad: float = clampf(float(player_ref.cam_pitch), -0.85, 0.85) * 0.65
+		if absf(pitch_rad) < 0.01:
+			return
+		# Local X pitch distributed across Spine1 + Spine2 so arms, hands, swords & hitboxes aim vertically!
+		var q_tilt := Quaternion(Vector3.RIGHT, -pitch_rad)
+		for bn in ["mixamorig_Spine1", "mixamorig_Spine2"]:
+			var bi := sk.find_bone(bn)
+			if bi >= 0:
+				var cur_q := sk.get_bone_pose_rotation(bi)
+				sk.set_bone_pose_rotation(bi, cur_q * q_tilt)
+
 func _setup_animation_tree(model: Node3D, ap: AnimationPlayer) -> void:
 	# Load retargeted Quaternius UAL1 & UAL2 AnimationLibrary (mapped to mixamorig_* bones!)
 	var schwarz_lib: AnimationLibrary = load("res://assets/animations/schwarz_anim_lib.tres") as AnimationLibrary
@@ -1187,8 +1260,19 @@ func _setup_animation_tree(model: Node3D, ap: AnimationPlayer) -> void:
 	blend_tree.add_node(&"jump_up_anim", jump_u_node)
 	var jump_d_node := AnimationNodeAnimation.new(); jump_d_node.animation = jmp_d
 	blend_tree.add_node(&"jump_down_anim", jump_d_node)
-	var crouch_node := AnimationNodeAnimation.new(); crouch_node.animation = crouch_clip
-	blend_tree.add_node(&"crouch_anim", crouch_node)
+	var crouch_bs := AnimationNodeBlendSpace2D.new()
+	var cb_pts := [
+		[Vector2(0.0, 0.0), crouch_clip],
+		[Vector2(0.0, 1.0), &"schwarz/crouch_walk" if ap.has_animation(&"schwarz/crouch_walk") else crouch_clip],
+		[Vector2(0.0, -1.0), &"schwarz/crouch_back" if ap.has_animation(&"schwarz/crouch_back") else crouch_clip],
+		[Vector2(-1.0, 0.0), &"schwarz/crouch_left" if ap.has_animation(&"schwarz/crouch_left") else crouch_clip],
+		[Vector2(1.0, 0.0), &"schwarz/crouch_right" if ap.has_animation(&"schwarz/crouch_right") else crouch_clip],
+	]
+	for bp in cb_pts:
+		var cn := AnimationNodeAnimation.new()
+		cn.animation = bp[1]
+		crouch_bs.add_blend_point(cn, bp[0])
+	blend_tree.add_node(&"crouch_blend", crouch_bs)
 	var roll_node := AnimationNodeAnimation.new(); roll_node.animation = roll_clip
 	blend_tree.add_node(&"roll_anim", roll_node)
 	var slide_node := AnimationNodeAnimation.new(); slide_node.animation = slide_clip
@@ -1226,7 +1310,7 @@ func _setup_animation_tree(model: Node3D, ap: AnimationPlayer) -> void:
 	blend_tree.connect_node(&"state", 1, &"strafe_blend")
 	blend_tree.connect_node(&"state", 2, &"jump_up_anim")
 	blend_tree.connect_node(&"state", 3, &"jump_down_anim")
-	blend_tree.connect_node(&"state", 4, &"crouch_anim")
+	blend_tree.connect_node(&"state", 4, &"crouch_blend")
 	blend_tree.connect_node(&"state", 5, &"roll_anim")
 	blend_tree.connect_node(&"state", 6, &"slide_anim")
 	blend_tree.connect_node(&"state", 7, &"ninja_anim")
@@ -1243,7 +1327,7 @@ func _setup_animation_tree(model: Node3D, ap: AnimationPlayer) -> void:
 	tree.set("parameters/TimeScale/scale", 1.0)
 	anim_tree = tree
 
-const FULL_BODY_ACTIONS := ["wall_kick_flip", "jump_land", "ninja_land", "gunfu_kick", "shield_dash", "death", "dodge_left", "dodge_right", "backflip"]
+const FULL_BODY_ACTIONS := ["wall_kick_flip", "jump_land", "ninja_land", "gunfu_kick", "shield_dash", "sword_slash_l", "sword_slash_r", "death", "dodge_left", "dodge_right", "backflip"]
 
 func play_action_anim(clip_name: String) -> void:
 	# Plays any retargeted Quaternius action clip via AnimationNodeOneShot.
@@ -1253,11 +1337,15 @@ func play_action_anim(clip_name: String) -> void:
 	var full_name := StringName("schwarz/" + clip_name)
 	if not anim_player.has_animation(full_name):
 		return
+	# Never play pistol_shoot while holding melee/non-gun weapons!
+	if clip_name == "pistol_shoot" and weapon in ["dualswords", "melee_fists", "riot_shield", "mjolnir"]:
+		return
 	var btree: AnimationNodeBlendTree = anim_tree.tree_root as AnimationNodeBlendTree
 	if btree != null:
 		var oneshot: AnimationNodeOneShot = btree.get_node(&"action_oneshot") as AnimationNodeOneShot
 		if oneshot != null:
-			oneshot.filter_enabled = not (clip_name in FULL_BODY_ACTIONS)
+			var is_air_sword: bool = clip_name.begins_with("sword_") and not is_on_floor()
+			oneshot.filter_enabled = is_air_sword or (not (clip_name in FULL_BODY_ACTIONS))
 		var anode: AnimationNodeAnimation = btree.get_node(&"action_anim") as AnimationNodeAnimation
 		if anode != null:
 			anode.animation = full_name
@@ -1286,6 +1374,98 @@ func _find_anim_player(n: Node) -> AnimationPlayer:
 		if r != null:
 			return r
 	return null
+
+func apply_mode_model(desired_path: String) -> void:
+	## Live-swaps the player character mesh when entering/leaving THOR EXPERIENCE (no F5 reload required!).
+	var target_path := ""
+	if desired_path != "" and desired_path != DEFAULT_PLAYER_MODEL_PATH and ResourceLoader.exists(desired_path):
+		target_path = desired_path
+	elif ResourceLoader.exists("res://assets/models/player_ch15.scn"):
+		target_path = "res://assets/models/player_ch15.scn"
+	else:
+		target_path = DEFAULT_PLAYER_MODEL_PATH
+	if active_player_model_path == target_path or rig_root == null:
+		return
+	var packed := load(target_path) as PackedScene
+	if packed == null:
+		return
+	var is_custom := (target_path != DEFAULT_PLAYER_MODEL_PATH)
+	# Safely park weapon holders & swords before freeing old skeleton
+	if left_weapon != null and is_instance_valid(left_weapon):
+		left_weapon.reparent(rig_root, false)
+	if right_weapon != null and is_instance_valid(right_weapon):
+		right_weapon.reparent(rig_root, false)
+	if left_sword_mesh != null and is_instance_valid(left_sword_mesh):
+		left_sword_mesh.reparent(rig_root, false)
+	if right_sword_mesh != null and is_instance_valid(right_sword_mesh):
+		right_sword_mesh.reparent(rig_root, false)
+	var old_m := rig_root.get_node_or_null("PlayerModelRoot")
+	if old_m != null:
+		old_m.queue_free()
+	if anim_tree != null and is_instance_valid(anim_tree):
+		anim_tree.queue_free()
+		anim_tree = null
+
+	var model: Node3D = packed.instantiate()
+	model.name = "PlayerModelRoot"
+	var m_sc: float = 1.04 if target_path == THOR_PLAYER_MODEL_PATH else (1.15 if is_custom else 1.18)
+	model.scale = Vector3.ONE * m_sc
+	model.rotation_degrees.y = 180.0 if is_custom else 0.0
+	rig_root.add_child(model)
+	if not is_custom:
+		_tint_player_meshes(model)
+	var skel := _find_skeleton(model)
+	player_skel = skel
+	if skel != null:
+		var spm := SwordPitchModifier.new()
+		spm.name = "SwordPitchModifier"
+		spm.player_ref = self
+		skel.add_child(spm)
+		if not is_custom:
+			_attach_trenchcoat_and_shades(skel)
+	anim_player = _find_anim_player(model)
+	if anim_player == null and skel != null:
+		anim_player = AnimationPlayer.new()
+		anim_player.name = "AnimationPlayer"
+		model.add_child(anim_player)
+	if anim_player != null:
+		if is_custom and skel != null:
+			var raw_lib: AnimationLibrary = load("res://assets/animations/schwarz_anim_lib.tres") as AnimationLibrary
+			var tmp_e: Node = load("res://scripts/Enemy.gd").new()
+			var mapped_lib: AnimationLibrary = tmp_e.call("_get_remapped_lib", raw_lib, model, skel, target_path)
+			tmp_e.free()
+			if mapped_lib != null:
+				if anim_player.has_animation_library(&"schwarz"):
+					anim_player.remove_animation_library(&"schwarz")
+				anim_player.add_animation_library(&"schwarz", mapped_lib)
+		_setup_animation_tree(model, anim_player)
+	# Rebind hand attachments onto new skeleton
+	if skel != null:
+		var lh_bone := "hand.L" if skel.find_bone("hand.L") >= 0 else "mixamorig_LeftHand"
+		var rh_bone := "hand.R" if skel.find_bone("hand.R") >= 0 else "mixamorig_RightHand"
+		if skel.find_bone(lh_bone) >= 0 and skel.find_bone(rh_bone) >= 0:
+			left_hand_attach = BoneAttachment3D.new()
+			left_hand_attach.bone_name = lh_bone
+			skel.add_child(left_hand_attach)
+			right_hand_attach = BoneAttachment3D.new()
+			right_hand_attach.bone_name = rh_bone
+			skel.add_child(right_hand_attach)
+			if left_weapon != null:
+				left_weapon.reparent(left_hand_attach, false)
+			if right_weapon != null:
+				right_weapon.reparent(right_hand_attach, false)
+			if left_sword_mesh != null:
+				left_sword_mesh.reparent(left_hand_attach, false)
+				left_sword_mesh.position = Vector3(0.0, 0.02, 0.0)
+				left_sword_mesh.rotation_degrees = Vector3(84.0, 0.0, 14.0)
+			if right_sword_mesh != null:
+				right_sword_mesh.reparent(right_hand_attach, false)
+				right_sword_mesh.position = Vector3(0.0, 0.02, 0.0)
+				right_sword_mesh.rotation_degrees = Vector3(84.0, 0.0, -14.0)
+	active_player_model_path = target_path
+
+func get_model_path_for_mode_static_compat() -> String:
+	return active_player_model_path
 
 func _find_skeleton(n: Node) -> Skeleton3D:
 	if n is Skeleton3D:
@@ -1566,6 +1746,8 @@ func select_weapon(w: String) -> void:
 		riot_shield_mesh.visible = (w == "riot_shield")
 	if mjolnir_mesh != null:
 		mjolnir_mesh.visible = (w == "mjolnir" or mjolnir_throw_active)
+	if mjolnir_l_mesh != null:
+		mjolnir_l_mesh.visible = (w == "mjolnir" and main_ref != null and "game_mode" in main_ref and main_ref.game_mode == "thor_experience") or mjolnir_l_state != 0
 	if bow_mesh != null:
 		bow_mesh.visible = (w == "bow")
 	if sticky_mesh != null:
@@ -1855,6 +2037,8 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.pressed:
 		if event.button_index == MOUSE_BUTTON_RIGHT and weapon == "riot_shield":
 			_trigger_shield_boomerang()
+		elif event.button_index == MOUSE_BUTTON_RIGHT and weapon == "mjolnir" and not require_fire_release:
+			_throw_left_mjolnir()
 		elif event.button_index == MOUSE_BUTTON_MIDDLE:
 			_trigger_quick_melee()
 		elif event.button_index == MOUSE_BUTTON_WHEEL_UP:
@@ -2023,11 +2207,14 @@ func _start_jump_roll() -> void:
 		main_ref.spawn_smoke_puff(global_position + Vector3(0, 0.25, 0), 0.32, Color(0.85, 0.9, 0.88, 0.12))
 
 func trigger_sword_deflect() -> void:
+	var is_swinging_sword: bool = (melee_windup_timer > 0.0 or melee_active_timer > 0.0 or melee_active_clip.begins_with("sword_"))
 	sword_deflect_timer = 0.24
 	sword_deflect_side *= -1.0 # Alternate left/right diagonal cross-slashes on rapid deflects!
-	play_action_anim("sword_parry")
+	# Block incoming bullets during a swing WITHOUT interrupting the running swing animation!
+	if not is_swinging_sword:
+		play_action_anim("sword_parry")
 	shake = minf(MAX_TRAUMA, shake + 0.08)
-	recoil = maxf(recoil, 0.26)
+	recoil = maxf(recoil, 0.18 if is_swinging_sword else 0.26)
 	if muzzle_light != null:
 		muzzle_light.light_color = Color(0.28, 1.0, 0.78)
 		muzzle_light.position = Vector3(0.22 * sword_deflect_side, 1.4, -0.95)
@@ -2206,6 +2393,160 @@ func _trigger_gunfu() -> void:
 	melee_hit_enemies.clear()
 	main_ref.play_sfx("claw")
 
+func _throw_left_mjolnir() -> void:
+	var is_thor: bool = (main_ref != null and "game_mode" in main_ref and main_ref.game_mode == "thor_experience")
+	if not is_thor or mjolnir_l_state != 0 or weapon != "mjolnir":
+		return
+	mjolnir_l_state = 1
+	mjolnir_l_hit_out.clear()
+	mjolnir_l_hit_back.clear()
+	mjolnir_l_pos = left_hand_attach.global_position if (left_hand_attach != null and is_instance_valid(left_hand_attach)) else (global_position + Vector3(-0.35, 1.32, 0.0))
+	var aim_pt: Vector3 = _get_aim_point()
+	var dir_l: Vector3 = aim_pt - mjolnir_l_pos
+	mjolnir_l_throw_dir = dir_l.normalized() if dir_l.length_squared() > 0.001 else (-global_transform.basis.z)
+	mjolnir_l_throw_spin = 0.0
+	play_action_anim("overhand_throw")
+	if main_ref != null:
+		main_ref.play_sfx("claw")
+		main_ref.show_banner("DUAL MJÖLNIR!", Color(0.32, 0.92, 1.0))
+
+func _tick_left_mjolnir(raw_dt: float) -> void:
+	if mjolnir_l_mesh == null:
+		return
+	var is_thor: bool = (main_ref != null and "game_mode" in main_ref and main_ref.game_mode == "thor_experience")
+	mjolnir_l_mesh.visible = (is_thor and weapon == "mjolnir") or mjolnir_l_state != 0
+	var m_home: Vector3 = left_hand_attach.global_position if (left_hand_attach != null and is_instance_valid(left_hand_attach)) else (global_position + Vector3(-0.35, 1.32, 0.0))
+	if (mjolnir_l_state == 1 or mjolnir_l_state == 2) and (not _is_alt_held() or weapon != "mjolnir"):
+		mjolnir_l_state = 3
+		mjolnir_l_hit_back.clear()
+		mjolnir_l_recall_total_dist = maxf(0.5, mjolnir_l_pos.distance_to(m_home))
+		_trigger_mjolnir_blast(mjolnir_l_pos)
+	if mjolnir_l_state == 1:
+		var prev_p := mjolnir_l_pos
+		var next_p := prev_p + mjolnir_l_throw_dir * (26.0 * raw_dt)
+		var hit_wall := false
+		var space := get_world_3d().direct_space_state
+		if space != null:
+			var excludes: Array = [get_rid()]
+			for _step in range(4):
+				var q := PhysicsRayQueryParameters3D.create(prev_p, next_p, 1, excludes)
+				var res := space.intersect_ray(q)
+				if res.is_empty():
+					break
+				var col: Object = res["collider"]
+				var hpos_w: Vector3 = res["position"]
+				var hnorm_w: Vector3 = res["normal"]
+				if col != null and col.has_method("shatter_complete"):
+					col.shatter_complete(hpos_w, mjolnir_l_throw_dir)
+					if col is CollisionObject3D:
+						excludes.append((col as CollisionObject3D).get_rid())
+					continue
+				if col != null and col.has_method("take_wall_damage"):
+					col.take_wall_damage(9999.0, hpos_w, hnorm_w)
+					if col is DestructibleLight and col is CollisionObject3D:
+						excludes.append((col as CollisionObject3D).get_rid())
+						continue
+				next_p = hpos_w
+				hit_wall = true
+				break
+		mjolnir_l_pos = next_p
+		mjolnir_l_mesh.global_position = mjolnir_l_pos
+		mjolnir_l_mesh.global_basis = (Basis(Vector3.UP, atan2(-mjolnir_l_throw_dir.x, -mjolnir_l_throw_dir.z)) * Basis(Vector3.RIGHT, deg_to_rad(-90.0))).scaled(Vector3.ONE * 0.70)
+		if main_ref != null and "enemies" in main_ref:
+			for e in main_ref.enemies:
+				if not is_instance_valid(e) or e.dying or (e in mjolnir_l_hit_out):
+					continue
+				var ep: Vector3 = e.global_position
+				var closest := Vector3(ep.x, clampf(mjolnir_l_pos.y, ep.y + 0.15, ep.y + 1.75), ep.z)
+				if mjolnir_l_pos.distance_to(closest) <= 0.55:
+					mjolnir_l_hit_out.append(e)
+					e.stun_timer = maxf(e.stun_timer, 0.8)
+					e.velocity += mjolnir_l_throw_dir * 9.0 + Vector3(0.0, 1.4, 0.0)
+					main_ref.spawn_shockwave(mjolnir_l_pos, Color(0.32, 0.90, 1.0), 1.5)
+					main_ref.play_sfx("mjolnir_hit")
+					var head_pt_out: Vector3 = e.head_node.global_position + Vector3(0.0, 0.08, 0.0) if ("head_node" in e and e.head_node != null) else (ep + Vector3(0.0, 1.58, 0.0))
+					var seg_out := next_p - prev_p
+					var proj_out := clampf((head_pt_out - prev_p).dot(seg_out) / maxf(0.0001, seg_out.length_squared()), 0.0, 1.0)
+					var near_head_out := prev_p + seg_out * proj_out
+					var is_hs_out: bool = (near_head_out.distance_to(head_pt_out) <= 0.42) or (e.has_method("is_headshot_pos") and e.is_headshot_pos(mjolnir_l_pos))
+					e.last_hit_kind = "mjolnir"
+					if is_hs_out:
+						var hpos: Vector3 = head_pt_out
+						main_ref.kill_cam_timer = maxf(main_ref.kill_cam_timer, 1.05)
+						_trigger_mjolnir_blast(hpos, 0.50, 7.00, 195.0, 45.0, 0.65, "MJÖLNIR HEADSHOT!")
+						e.take_damage(170.0, true, hpos, mjolnir_l_throw_dir)
+					else:
+						e.take_damage(85.0, false, Vector3(mjolnir_l_pos.x, ep.y + 1.25, mjolnir_l_pos.z), mjolnir_l_throw_dir)
+		if hit_wall:
+			mjolnir_l_state = 2
+			if main_ref != null:
+				main_ref.play_sfx("mjolnir_hit")
+	elif mjolnir_l_state == 2:
+		mjolnir_l_mesh.global_position = mjolnir_l_pos
+	elif mjolnir_l_state == 3:
+		var to_hand := m_home - mjolnir_l_pos
+		var rem := to_hand.length()
+		if rem <= 1.15:
+			mjolnir_l_state = 0
+			mjolnir_l_mesh.global_position = m_home
+		else:
+			var rdir := to_hand / rem
+			var prev_r := mjolnir_l_pos
+			var next_r := mjolnir_l_pos + rdir * minf(rem, 32.0 * raw_dt)
+			var space_r := get_world_3d().direct_space_state
+			if space_r != null:
+				var excludes_r: Array = [get_rid()]
+				for _step_r in range(4):
+					var qr := PhysicsRayQueryParameters3D.create(prev_r, next_r, 1, excludes_r)
+					var res_r := space_r.intersect_ray(qr)
+					if res_r.is_empty():
+						break
+					var col_r: Object = res_r["collider"]
+					var hpos_r: Vector3 = res_r["position"]
+					if col_r != null and col_r.has_method("shatter_complete"):
+						col_r.shatter_complete(hpos_r, rdir)
+						if col_r is CollisionObject3D:
+							excludes_r.append((col_r as CollisionObject3D).get_rid())
+						continue
+					if col_r != null and col_r is DestructibleLight:
+						col_r.take_wall_damage(9999.0, hpos_r, res_r["normal"])
+						if col_r is CollisionObject3D:
+							excludes_r.append((col_r as CollisionObject3D).get_rid())
+						continue
+					break
+			mjolnir_l_pos = next_r
+			var ru: float = clampf(1.0 - (mjolnir_l_pos.distance_to(m_home) / maxf(0.5, mjolnir_l_recall_total_dist)), 0.0, 1.0)
+			mjolnir_l_throw_spin = ru * TAU * 2.0
+			mjolnir_l_mesh.global_position = mjolnir_l_pos
+			mjolnir_l_mesh.global_basis = (Basis(Vector3.UP, atan2(-rdir.x, -rdir.z)) * Basis(Vector3.RIGHT, mjolnir_l_throw_spin)).scaled(Vector3.ONE * 0.70)
+			if main_ref != null and "enemies" in main_ref:
+				for e in main_ref.enemies:
+					if not is_instance_valid(e) or e.dying or (e in mjolnir_l_hit_back):
+						continue
+					var ep: Vector3 = e.global_position
+					var closest := Vector3(ep.x, clampf(mjolnir_l_pos.y, ep.y + 0.15, ep.y + 1.75), ep.z)
+					if mjolnir_l_pos.distance_to(closest) <= 0.55:
+						mjolnir_l_hit_back.append(e)
+						e.stun_timer = maxf(e.stun_timer, 0.8)
+						e.velocity += rdir * 9.0 + Vector3(0.0, 1.4, 0.0)
+						main_ref.spawn_shockwave(mjolnir_l_pos, Color(0.32, 0.90, 1.0), 1.5)
+						main_ref.play_sfx("mjolnir_hit")
+						var head_pt_b: Vector3 = e.head_node.global_position + Vector3(0.0, 0.08, 0.0) if ("head_node" in e and e.head_node != null) else (ep + Vector3(0.0, 1.58, 0.0))
+						var is_hs_back: bool = (mjolnir_l_pos.distance_to(head_pt_b) <= 0.45) or (e.has_method("is_headshot_pos") and e.is_headshot_pos(mjolnir_l_pos))
+						e.last_hit_kind = "mjolnir"
+						if is_hs_back:
+							var hpos_b: Vector3 = head_pt_b
+							main_ref.kill_cam_timer = maxf(main_ref.kill_cam_timer, 1.05)
+							_trigger_mjolnir_blast(hpos_b, 0.50, 7.00, 195.0, 45.0, 0.65, "MJÖLNIR HEADSHOT!")
+							e.take_damage(170.0, true, hpos_b, rdir)
+						else:
+							e.take_damage(85.0, false, Vector3(mjolnir_l_pos.x, ep.y + 1.25, mjolnir_l_pos.z), rdir)
+	elif mjolnir_l_mesh.visible and left_hand_attach != null and is_instance_valid(left_hand_attach):
+		var lh_b := left_hand_attach.global_transform.basis.orthonormalized()
+		var held_bl := (lh_b * Basis(Vector3.RIGHT, deg_to_rad(90.0))).scaled(Vector3.ONE * 0.70)
+		mjolnir_l_mesh.global_basis = held_bl
+		mjolnir_l_mesh.global_position = m_home - held_bl.y.normalized() * 0.11
+
 func _trigger_shield_boomerang() -> void:
 	if shield_throw_active or weapon != "riot_shield":
 		return
@@ -2213,10 +2554,12 @@ func _trigger_shield_boomerang() -> void:
 	shield_throw_t = 0.0
 	shield_throw_spin = 0.0
 	shield_throw_start = global_position + Vector3(0.0, 1.22, 0.0)
-	var aim_fwd := -global_transform.basis.z
-	aim_fwd.y = 0.0
+	var aim_fwd: Vector3 = (-camera.global_transform.basis.z) if camera != null else (-global_transform.basis.z)
 	shield_throw_dir = aim_fwd.normalized() if aim_fwd.length_squared() > 0.001 else Vector3(0.0, 0.0, -1.0)
-	shield_throw_right = shield_throw_dir.cross(Vector3.UP).normalized()
+	var r_vec := shield_throw_dir.cross(Vector3.UP)
+	if r_vec.length_squared() < 0.001:
+		r_vec = global_transform.basis.x
+	shield_throw_right = r_vec.normalized()
 	shield_throw_hit_out.clear()
 	shield_throw_hit_back.clear()
 	play_action_anim("overhand_throw")
@@ -2879,26 +3222,28 @@ func _physics_process(delta: float) -> void:
 		shake = maxf(shake, 0.06)
 		main_ref.spawn_attack_dog(origin, dir, aim)
 	elif weapon == "dualswords":
-		recoil = 0.48
-		shake = maxf(shake, 0.12)
-		var combo_clips := ["sword_slash_l", "sword_slash_r", "sword_slash_c", "sword_combo"]
+		recoil = 0.32
+		shake = maxf(shake, 0.10)
+		# Use snappy, matched-length sword clips only (sword_slash_l=0.433s, sword_slash_r=0.533s)
+		var combo_clips := ["sword_slash_l", "sword_slash_r"]
 		var chosen_sw: String = combo_clips[sword_combo_idx % combo_clips.size()]
-		# Step 1: Play sword animation FIRST; attack hitbox activates after windup!
 		play_action_anim(chosen_sw)
 		sword_combo_idx += 1
-		var sw_len := 1.05
+		var clip_len: float = 0.433 if chosen_sw == "sword_slash_l" else 0.533
 		if anim_player != null and anim_player.has_animation("schwarz/" + chosen_sw):
-			sw_len = minf(anim_player.get_animation("schwarz/" + chosen_sw).length, 1.05)
-		fire_cooldown = maxf(0.55, sw_len * 0.78)
+			clip_len = anim_player.get_animation("schwarz/" + chosen_sw).length
+		fire_cooldown = maxf(0.38, clip_len * 0.95)
 		melee_active_clip = chosen_sw
 		melee_active_dmg = 95.0
-		melee_active_radius = 0.60
-		melee_windup_timer = 0.18 # Animation plays FIRST before blade hitbox activates
-		melee_active_duration = 0.42
+		melee_active_radius = 0.42
+		# Synchronized with real clip progress (ticked in player_dt so Slow-Mo stays locked!)
+		melee_windup_timer = clip_len * 0.14
+		melee_active_duration = clip_len * 0.78
 		melee_active_timer = 0.0
+		blade_tips_valid = false
 		melee_hit_enemies.clear()
 		var fwd := -global_transform.basis.z
-		velocity += fwd * 2.5
+		velocity += fwd * 2.2
 		main_ref.play_sfx("claw")
 	elif weapon == "melee_fists":
 		_trigger_quick_melee()
@@ -3107,20 +3452,58 @@ func _physics_process(delta: float) -> void:
 	shake = maxf(0.0, shake - raw_dt * 1.8)
 	wall_kick_lock = maxf(0.0, wall_kick_lock - raw_dt)
 	gunfu_cooldown = maxf(0.0, gunfu_cooldown - raw_dt)
-	# Dynamic windup -> active window for Martial Arts, Dual Swords & Gun-Fu!
+	# Dynamic windup -> active window ticked in player_dt so animation & hitbox stay 100% locked even in Slow-Mo!
 	if melee_windup_timer > 0.0:
-		melee_windup_timer = maxf(0.0, melee_windup_timer - raw_dt)
+		melee_windup_timer = maxf(0.0, melee_windup_timer - player_dt)
 		if melee_windup_timer <= 0.0:
 			melee_active_timer = melee_active_duration
+			blade_tips_valid = false
 	var strike_pos: Vector3 = _get_active_melee_limb_pos()
 	if melee_active_timer > 0.0:
-		melee_active_timer = maxf(0.0, melee_active_timer - raw_dt)
+		melee_active_timer = maxf(0.0, melee_active_timer - player_dt)
 		var m_fwd := -global_transform.basis.z
 		m_fwd.y = 0.0
 		m_fwd = m_fwd.normalized() if m_fwd.length_squared() > 0.001 else Vector3(0.0, 0.0, -1.0)
-		main_ref.melee_damage_dynamic(strike_pos, melee_active_radius, melee_active_dmg, m_fwd, melee_hit_enemies)
+		if melee_active_clip.begins_with("sword_") and left_sword_mesh != null and right_sword_mesh != null:
+			var r_hilt := right_sword_mesh.to_global(Vector3(0.0, 0.0, -0.05))
+			var r_tip := right_sword_mesh.to_global(Vector3(0.0, 0.0, -0.99))
+			var l_hilt := left_sword_mesh.to_global(Vector3(0.0, 0.0, -0.05))
+			var l_tip := left_sword_mesh.to_global(Vector3(0.0, 0.0, -0.99))
+			if not blade_tips_valid:
+				prev_right_tip = r_tip
+				prev_left_tip = l_tip
+				blade_tips_valid = true
+			if main_ref != null and main_ref.has_method("melee_blade_sweep"):
+				main_ref.melee_blade_sweep(r_hilt, r_tip, prev_right_tip, melee_active_dmg, m_fwd, melee_hit_enemies)
+				main_ref.melee_blade_sweep(l_hilt, l_tip, prev_left_tip, melee_active_dmg, m_fwd, melee_hit_enemies)
+			sword_trail_points.append([r_hilt, r_tip, 0.16])
+			sword_trail_points.append([l_hilt, l_tip, 0.16])
+			prev_right_tip = r_tip
+			prev_left_tip = l_tip
+			strike_pos = r_tip
+		else:
+			main_ref.melee_damage_dynamic(strike_pos, melee_active_radius, melee_active_dmg, m_fwd, melee_hit_enemies)
 		if melee_active_timer <= 0.0:
 			melee_active_clip = ""
+			blade_tips_valid = false
+	# Update glowing cyan sword slash trail ribbon
+	if sword_trail_im != null and sword_trail_mesh != null:
+		sword_trail_im.clear_surfaces()
+		var kept: Array = []
+		for tp in sword_trail_points:
+			tp[2] = float(tp[2]) - player_dt
+			if float(tp[2]) > 0.0:
+				kept.append(tp)
+		sword_trail_points = kept
+		if sword_trail_points.size() >= 2:
+			sword_trail_im.surface_begin(Mesh.PRIMITIVE_LINES)
+			for tp in sword_trail_points:
+				sword_trail_im.surface_add_vertex(tp[0] as Vector3)
+				sword_trail_im.surface_add_vertex(tp[1] as Vector3)
+			sword_trail_im.surface_end()
+			sword_trail_mesh.visible = true
+		else:
+			sword_trail_mesh.visible = false
 	# Live Riot Shield dash impact -> direct limb dismemberment!
 	if shield_dash_timer > 0.0:
 		var sh_fwd := shield_dash_dir.normalized() if shield_dash_dir.length_squared() > 0.001 else (-global_transform.basis.z)
@@ -3524,8 +3907,15 @@ func _physics_process(delta: float) -> void:
 		elif bt_active or sniper_scoped:
 			target_state = "strafe"
 		if target_state != current_anim_state:
+			var prev_state := current_anim_state
 			current_anim_state = target_state
 			anim_tree.set("parameters/state/transition_request", target_state)
+			# Play crisp crouch_enter / crouch_exit transitions when entering or leaving crouch on the ground
+			if not is_airborne and melee_active_timer <= 0.0 and melee_windup_timer <= 0.0:
+				if target_state == "crouch" and prev_state in ["walk", "strafe"]:
+					play_action_anim("crouch_enter")
+				elif prev_state == "crouch" and target_state in ["walk", "strafe"]:
+					play_action_anim("crouch_exit")
 
 		# Ground the visual rig cleanly during slide/crouch (applied below after roll_timer check!)
 		if roll_timer <= 0.0 and target_state == "slide":
@@ -3539,6 +3929,7 @@ func _physics_process(delta: float) -> void:
 		current_blend_pos = current_blend_pos.lerp(blend_vec, minf(1.0, raw_dt * 9.5))
 		anim_tree.set("parameters/movement_blend/blend_position", current_blend_pos)
 		anim_tree.set("parameters/strafe_blend/blend_position", current_blend_pos)
+		anim_tree.set("parameters/crouch_blend/blend_position", current_blend_pos)
 		# Grounding is now baked directly into schwarz_anim_lib.tres Hips POSITION_3D tracks (zero double-offset!)
 		if rig_root != null:
 			rig_root.position.y = lerpf(rig_root.position.y, 0.0, minf(1.0, raw_dt * 14.0))
@@ -3581,10 +3972,10 @@ func _physics_process(delta: float) -> void:
 		var base_rx := deg_to_rad(-52.0) if shootdodge_timer > 0.0 else (deg_to_rad(-36.0) if slide_timer > 0.0 else (deg_to_rad(-12.0) if wall_running else lean_x))
 		var target_q := Quaternion.from_euler(Vector3(base_rx, 0.0, lean_z))
 		rig_root.quaternion = rig_root.quaternion.slerp(target_q, minf(1.0, raw_dt * 11.0))
-		var rest_y: float = -0.68 if current_anim_state == "slide" else (-0.28 if current_anim_state == "crouch" else 0.0)
+		var rest_y: float = -0.68 if current_anim_state == "slide" else 0.0
 		rig_root.position.y = lerpf(rig_root.position.y, rest_y, minf(1.0, raw_dt * 14.0))
-		# Runtime anti-clip floor clamp during standing BlendSpace2D transitions
-		if is_on_floor() and player_skel != null and current_anim_state not in ["crouch", "slide", "roll"] and shootdodge_timer <= 0.0:
+		# Runtime anti-clip floor clamp during standing & crouch BlendSpace2D transitions
+		if is_on_floor() and player_skel != null and current_anim_state not in ["slide", "roll"] and shootdodge_timer <= 0.0:
 			var min_fy: float = 999.0
 			for fbn in ["mixamorig_LeftFoot", "mixamorig_RightFoot", "mixamorig_LeftToeBase", "mixamorig_RightToeBase", "mixamorig_LeftToe_End", "mixamorig_RightToe_End"]:
 				var fbi: int = player_skel.find_bone(fbn)
@@ -3592,8 +3983,8 @@ func _physics_process(delta: float) -> void:
 					var fwy: float = (player_skel.global_transform * player_skel.get_bone_global_pose(fbi).origin).y
 					if fwy < min_fy:
 						min_fy = fwy
-			if min_fy < global_position.y:
-				rig_root.position.y += (global_position.y - min_fy)
+			if min_fy < global_position.y + 0.045:
+				rig_root.position.y += (global_position.y + 0.045 - min_fy)
 	# Riot Shield is always raised/blocking by default whenever equipped (unless currently thrown!)
 	shield_raised = (weapon == "riot_shield" and not shield_throw_active)
 	# Snap active world-scale weapons directly into the animated hand bones (position + full hand rotation, true 1.0m scale!)
@@ -3746,8 +4137,7 @@ func _physics_process(delta: float) -> void:
 						e.last_hit_kind = "mjolnir"
 						if is_hs_out:
 							var hpos: Vector3 = head_pt_out
-							mjolnir_pos = hpos
-							main_ref.kill_cam_timer = maxf(main_ref.kill_cam_timer, 1.05) # Slow-mo from player's own perspective (no camera cut!)
+							main_ref.kill_cam_timer = maxf(main_ref.kill_cam_timer, 1.05) # Slow-mo from player's own perspective (hammer keeps flying straight through!)
 							_trigger_mjolnir_blast(hpos, 0.50, 7.00, 195.0, 45.0, 0.65, "MJÖLNIR HEADSHOT!")
 							e.take_damage(170.0, true, hpos, mjolnir_throw_dir)
 						else:
@@ -3814,16 +4204,19 @@ func _physics_process(delta: float) -> void:
 							e.last_hit_kind = "mjolnir"
 							if is_hs_back:
 								var hpos_b: Vector3 = head_pt_b
-								mjolnir_pos = hpos_b
-								main_ref.kill_cam_timer = maxf(main_ref.kill_cam_timer, 1.05) # Slow-mo from player's own perspective (no camera cut!)
+								main_ref.kill_cam_timer = maxf(main_ref.kill_cam_timer, 1.05) # Slow-mo from player's own perspective (hammer keeps flying straight through!)
 								_trigger_mjolnir_blast(hpos_b, 0.50, 7.00, 195.0, 45.0, 0.65, "MJÖLNIR HEADSHOT!")
 								e.take_damage(170.0, true, hpos_b, rdir)
 							else:
 								e.take_damage(85.0, false, Vector3(mjolnir_pos.x, ep.y + 1.25, mjolnir_pos.z), rdir)
 		elif mjolnir_mesh.visible and right_hand_attach != null and is_instance_valid(right_hand_attach):
-			mjolnir_mesh.global_position = m_home
-			mjolnir_mesh.global_basis = (global_transform.basis.orthonormalized() * Basis(Vector3.RIGHT, deg_to_rad(-18.0))).scaled(Vector3.ONE * 0.70)
+			var rh_b := right_hand_attach.global_transform.basis.orthonormalized()
+			var held_b := (rh_b * Basis(Vector3.RIGHT, deg_to_rad(90.0))).scaled(Vector3.ONE * 0.70)
+			mjolnir_mesh.global_basis = held_b
+			mjolnir_mesh.global_position = m_home - held_b.y.normalized() * 0.11
+	_tick_left_mjolnir(raw_dt)
 	if shield_dash_timer > 0.0:
+		# Stop on first enemy hit; severed parts / lethal force blast shrapnel forward into other enemies!
 		var hit_enemy_dash := false
 		if main_ref != null and "enemies" in main_ref:
 			for e in main_ref.enemies:
@@ -3834,18 +4227,24 @@ func _physics_process(delta: float) -> void:
 						var h_dir := Vector3(to_e.x, 0.0, to_e.z).normalized() if h_dist > 0.01 else shield_dash_dir
 						if h_dir.dot(shield_dash_dir) > 0.25:
 							e.velocity += shield_dash_dir * 14.0
-							e.stun_timer = maxf(e.stun_timer, 0.55)
+							e.stun_timer = maxf(e.stun_timer, 0.65)
 							hit_enemy_dash = true
+							break
 		if hit_enemy_dash:
+			# Ensure shield_dash_hit runs on impact before clearing timer
+			var sh_fwd_i := shield_dash_dir.normalized() if shield_dash_dir.length_squared() > 0.001 else (-global_transform.basis.z)
+			if main_ref != null:
+				main_ref.shield_dash_hit(global_position + sh_fwd_i * 0.85 + Vector3(0.0, 1.15, 0.0), 0.95, 95.0, sh_fwd_i, shield_hit_enemies)
 			shield_dash_timer = 0.0
 			velocity.x = 0.0
 			velocity.z = 0.0
-			shake = maxf(shake, 0.14)
+			shake = maxf(shake, 0.16)
 		else:
 			shield_dash_timer = maxf(0.0, shield_dash_timer - player_dt)
 			velocity.x = shield_dash_dir.x * 16.7
 			velocity.z = shield_dash_dir.z * 16.7
 
+	# Swords remain rigidly locked to their animated hand sockets so 100% of swing motion comes from the clip!
 	if sword_deflect_timer > 0.0:
 		sword_deflect_timer = maxf(0.0, sword_deflect_timer - raw_dt)
 		var su := clampf(1.0 - (sword_deflect_timer / 0.24), 0.0, 1.0)

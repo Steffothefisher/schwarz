@@ -219,7 +219,7 @@ func setup(p_type: String, p_wave: int, p_main: Node, p_player: CharacterBody3D)
 	fire_timer = 0.4 + randf() * 0.7 # 2x faster initial engagement!
 
 	collision_layer = 4 # Enemy
-	collision_mask = 1 | 4 # Collides with Schwarz Lobby walls/columns & other enemies!
+	collision_mask = 1 | 2 | 4 # Collides with walls/columns, Player & other enemies!
 
 	if enemy_type == "super_heavy":
 		max_hp = 220.0 + float(maxi(0, p_wave - 15)) * 12.0

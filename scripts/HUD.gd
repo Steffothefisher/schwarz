@@ -877,6 +877,7 @@ func _make_overlay(title: String, desc: String, btn_text: String, cb: Callable, 
 			["random", "RANDOM MAP", "Switch Every Wave"],
 			["ai_arena", "AI ARENA 20v20", "(Alpha) · Blue vs Red"],
 			["monster_test", "MONSTER-TEST", "All 14 New Skins"],
+			["melee_test", "MELEE TEST", "Small Room · 10 Dummies"],
 		]
 		for m in maps:
 			var mid: String = m[0]
@@ -972,10 +973,12 @@ func _make_overlay(title: String, desc: String, btn_text: String, cb: Callable, 
 		mus_opt.custom_minimum_size = Vector2(105, 30)
 		mus_opt.add_item("Techno", 0)
 		mus_opt.add_item("Metal", 1)
+		mus_opt.add_item("Viking Rave", 2)
 		mus_opt.selected = 1
 		mus_opt.item_selected.connect(func(idx: int):
 			if main_ref != null and "sfx" in main_ref and main_ref.sfx != null:
-				var info_txt: String = main_ref.sfx.set_music_genre("metal" if idx == 1 else "techno")
+				var genre_id := "viking" if idx == 2 else ("metal" if idx == 1 else "techno")
+				var info_txt: String = main_ref.sfx.set_music_genre(genre_id)
 				if info_txt != "" and main_ref.has_method("show_banner"):
 					main_ref.show_banner("MUSIC: " + info_txt, Color(0.28, 0.92, 1.0))
 		)

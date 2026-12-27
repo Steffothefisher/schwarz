@@ -32,31 +32,48 @@ const METAL_TRACKS := [
 	{"name": "Neon Foundry", "file": "res://assets/audio/music/metal/39-neon-foundry.mp3"},
 	{"name": "Black Anvil Bass", "file": "res://assets/audio/music/metal/40-black-anvil-bass.mp3"},
 ]
+
+const VIKING_TRACKS := [
+	{"name": "Frostfang Raid", "file": "res://assets/audio/music/viking/51-frostfang-raid.mp3"},
+	{"name": "Valhalla Drop", "file": "res://assets/audio/music/viking/52-valhalla-drop.mp3"},
+	{"name": "Longship Overdrive", "file": "res://assets/audio/music/viking/53-longship-overdrive.mp3"},
+	{"name": "Runehammer Rave", "file": "res://assets/audio/music/viking/54-runehammer-rave.mp3"},
+	{"name": "Thunder Oak Anthem", "file": "res://assets/audio/music/viking/55-thunder-oak-anthem.mp3"},
+]
 var music_genre: String = "metal"
 
 func _ready() -> void:
-	# Add Schwarz Marble Hall Reverb + Bullet-Time LowPass Filter to Master bus!
-	# Clear any previously added effects first so F5 / scene reloads never stack duplicate reverb!
-	var bus_idx := AudioServer.get_bus_index("Master")
-	while AudioServer.get_bus_effect_count(bus_idx) > 0:
-		AudioServer.remove_bus_effect(bus_idx, 0)
+	# Put Schwarz Marble Hall Reverb + Bullet-Time LowPass Filter on SFX bus ONLY,
+	# so background Music stays crisp, full-range & unaffected during slow-mo and headshots!
+	# Clear previously added effects first so F5 / scene reloads never stack duplicate reverb!
+	var master_idx := AudioServer.get_bus_index("Master")
+	while AudioServer.get_bus_effect_count(master_idx) > 0:
+		AudioServer.remove_bus_effect(master_idx, 0)
+
+	var sfx_idx := AudioServer.get_bus_index("SFX")
+	if sfx_idx < 0:
+		sfx_idx = master_idx
+	else:
+		while AudioServer.get_bus_effect_count(sfx_idx) > 0:
+			AudioServer.remove_bus_effect(sfx_idx, 0)
+
 	lowpass_fx = AudioEffectLowPassFilter.new()
 	lowpass_fx.cutoff_hz = 20000.0
 	lowpass_fx.resonance = 0.45
-	AudioServer.add_bus_effect(bus_idx, lowpass_fx)
+	AudioServer.add_bus_effect(sfx_idx, lowpass_fx)
 
 	reverb_fx = AudioEffectReverb.new()
 	reverb_fx.room_size = 0.72
 	reverb_fx.damping = 0.42
 	reverb_fx.wet = 0.22
 	reverb_fx.dry = 0.9
-	AudioServer.add_bus_effect(bus_idx, reverb_fx)
+	AudioServer.add_bus_effect(sfx_idx, reverb_fx)
 
 	# Master Hard Limiter so rapid-fire heavy_mg / stacked explosions NEVER clip or distort!
 	var limiter := AudioEffectHardLimiter.new()
 	limiter.ceiling_db = -2.0
 	limiter.pre_gain_db = -3.0
-	AudioServer.add_bus_effect(bus_idx, limiter)
+	AudioServer.add_bus_effect(master_idx, limiter)
 
 	for i in 12:
 		var p := AudioStreamPlayer.new()
@@ -183,14 +200,17 @@ func _load_mp3_stream(res_path: String) -> AudioStream:
 	return null
 
 func _active_tracks() -> Array:
+	if music_genre == "viking":
+		return VIKING_TRACKS
 	return METAL_TRACKS if music_genre == "metal" else TRACKS
 
 func set_music_genre(genre: String) -> String:
-	var g := "metal" if genre.to_lower() == "metal" else "techno"
+	var gl := genre.to_lower()
+	var g := "viking" if (gl == "viking" or gl == "viking_rave") else ("metal" if gl == "metal" else "techno")
 	if music_genre == g:
 		return ""
 	music_genre = g
-	return play_track(0 if music_genre == "metal" else 3)
+	return play_track(3 if music_genre == "techno" else 0)
 
 func play_track(idx: int) -> String:
 	var pool: Array = _active_tracks()

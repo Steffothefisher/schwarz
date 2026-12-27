@@ -670,6 +670,8 @@ func _add_static_box(pos: Vector3, sz: Vector3, mat: Material, collide: bool = t
 func _get_player_spawn_pos(lvl: String) -> Vector3:
 	if lvl == "monster_test":
 		return Vector3(0.0, 0.2, 16.0)
+	if lvl == "melee_test":
+		return Vector3(0.0, 0.2, 5.5)
 	if lvl == "alpine":
 		var av := level_root.get_node_or_null("AlpineValleyMap") if level_root != null else null
 		var ay := float(av.call("_height_at", -2.0, 22.0)) + 0.18 if (av != null and av.has_method("_height_at")) else 1.5
@@ -706,13 +708,15 @@ func _load_level_geometry(lvl: String) -> void:
 	disco_ball = null
 	flicker_light = null
 	if level_root != null:
-		level_root.scale = Vector3.ONE if lvl in ["spiral", "disco", "dust2", "ai_arena", "monster_test", "alpine"] else Vector3(MAP_SCALE_X, 1.0, MAP_SCALE_Z)
+		level_root.scale = Vector3.ONE if lvl in ["spiral", "disco", "dust2", "ai_arena", "monster_test", "melee_test", "alpine"] else Vector3(MAP_SCALE_X, 1.0, MAP_SCALE_Z)
 	if sfx != null and sfx.has_method("set_map_reverb"):
 		sfx.set_map_reverb(lvl)
 	if lvl == "warehouse":
 		_build_warehouse_level()
 	elif lvl == "monster_test":
 		_build_monster_test_level()
+	elif lvl == "melee_test":
+		_build_melee_test_level()
 	elif lvl == "castle":
 		_build_castle_level()
 	elif lvl in ["cave", "forest", "alpine", "city", "cellar", "subway", "spiral", "disco", "dust2", "ai_arena"]:
@@ -722,11 +726,11 @@ func _load_level_geometry(lvl: String) -> void:
 		_build_schwarz_lobby()
 	var lb_det: GDScript = load("res://scripts/LevelBuilder.gd")
 	lb_det.call("add_map_details", self, lvl)
-	if not (lvl in ["spiral", "disco", "dust2", "ai_arena", "monster_test", "alpine"]):
+	if not (lvl in ["spiral", "disco", "dust2", "ai_arena", "monster_test", "melee_test", "alpine"]):
 		_scale_hook_anchors()
-	if lvl != "spiral" and lvl != "ai_arena" and lvl != "monster_test" and lvl != "alpine":
+	if lvl != "spiral" and lvl != "ai_arena" and lvl != "monster_test" and lvl != "melee_test" and lvl != "alpine":
 		_add_north_enemy_balcony(lvl)
-	if lvl != "ai_arena" and lvl != "alpine":
+	if lvl != "ai_arena" and lvl != "alpine" and lvl != "melee_test":
 		_add_corner_spiral_ramps(lvl)
 		_spawn_physics_props(lvl)
 		for b in arena_blue:
@@ -961,30 +965,22 @@ func _add_north_enemy_balcony(lvl: String) -> void:
 	rail_mat.roughness = 0.38
 	rail_mat.metallic = 0.75
 
-	# Deck slab (top surface sits at y = 5.0m, 4.0m deep)
+	# Destructible deck slab (top surface sits at y = 5.0m, 4.0m deep)
 	var deck_sz := Vector3(bw, 0.45, bd)
 	var deck_pos := Vector3(0.0, by - 0.225, bz)
-	var dm := MeshInstance3D.new()
-	var dbm := BoxMesh.new(); dbm.size = deck_sz
-	dm.mesh = dbm; dm.position = deck_pos; dm.material_override = deck_mat
-	holder.add_child(dm)
-	var sb := StaticBody3D.new()
-	sb.collision_layer = 1; sb.collision_mask = 0; sb.position = deck_pos
-	var cs := CollisionShape3D.new(); var bs := BoxShape3D.new(); bs.size = deck_sz; cs.shape = bs
-	sb.add_child(cs); holder.add_child(sb)
+	var deck_dp := DestructiblePillar.new()
+	holder.add_child(deck_dp)
+	deck_dp.setup_prop(deck_pos, deck_sz, deck_mat, self, 180.0)
+	pillars.append(deck_dp)
 
-	# Low front chest-high rail (with side openings left & right for the ramps!)
+	# Destructible low front chest-high rail (with side openings left & right for the ramps!)
 	var rail_w: float = maxf(4.0, bw - 7.6)
 	var rail_sz := Vector3(rail_w, 0.95, 0.22)
 	var rail_pos := Vector3(0.0, by + 0.475, bz + bd * 0.5 - 0.11)
-	var rm := MeshInstance3D.new()
-	var rbm := BoxMesh.new(); rbm.size = rail_sz
-	rm.mesh = rbm; rm.position = rail_pos; rm.material_override = rail_mat
-	holder.add_child(rm)
-	var rsb := StaticBody3D.new()
-	rsb.collision_layer = 1; rsb.collision_mask = 0; rsb.position = rail_pos
-	var rcs := CollisionShape3D.new(); var rbs := BoxShape3D.new(); rbs.size = rail_sz; rcs.shape = rbs
-	rsb.add_child(rcs); holder.add_child(rsb)
+	var rail_dp := DestructiblePillar.new()
+	holder.add_child(rail_dp)
+	rail_dp.setup_prop(rail_pos, rail_sz, rail_mat, self, 95.0)
+	pillars.append(rail_dp)
 
 	# Smooth walkable ramps on BOTH left & right sides climbing from floor (y=0) up to balcony (y=5m)!
 	var ramp_run: float = 12.0
@@ -1488,15 +1484,15 @@ func _build_warehouse_level() -> void:
 	level_root.add_child(bay_door)
 	bay_door.setup(Vector3(0.0, 0.0, -53.8), Vector3(10.0, 6.2, 0.45), "slide_up", steel_mat, 10.0, Color(0.95, 0.68, 0.18))
 
-	# Elevated catwalk shelf at far north wall for sniper/zipline testing
-	_add_static_box(Vector3(0, 6.0, -48.0), Vector3(68.0, 0.8, 5.5), steel_mat)
-	_add_static_box(Vector3(0, 6.95, -45.4), Vector3(48.0, 1.1, 0.28), steel_mat)
+	# Destructible elevated catwalk shelf at far north wall for sniper/zipline testing
+	_add_destructible_box(Vector3(0, 6.0, -48.0), Vector3(68.0, 0.8, 5.5), steel_mat, 180.0)
+	_add_destructible_box(Vector3(0, 6.95, -45.4), Vector3(48.0, 1.1, 0.28), steel_mat, 95.0)
 
-	# Left & Right Warehouse Side Balconies (y = 6.0m top surface = 6.4m deck center at 6.0)
+	# Destructible Left & Right Warehouse Side Balconies (y = 6.0m top surface = 6.4m deck center at 6.0)
 	for sgn in [-1.0, 1.0]:
 		var wx: float = sgn * 31.5
-		_add_static_box(Vector3(wx, 5.6, -2.0), Vector3(5.5, 0.8, 92.0), steel_mat)
-		_add_static_box(Vector3(sgn * 28.9, 6.55, -2.0), Vector3(0.26, 1.1, 76.0), steel_mat)
+		_add_destructible_box(Vector3(wx, 5.6, -2.0), Vector3(5.5, 0.8, 92.0), steel_mat, 180.0)
+		_add_destructible_box(Vector3(sgn * 28.9, 6.55, -2.0), Vector3(0.26, 1.1, 76.0), steel_mat, 95.0)
 
 func _build_schwarz_lobby() -> void:
 	if world_env != null:
@@ -1587,11 +1583,11 @@ func _build_schwarz_lobby() -> void:
 			_add_static_box(Vector3(cx, HALL_H - 1.0, cz), Vector3(4.4, 1.6, 4.4), plinth_mat, false)
 			_add_static_box(Vector3(cx, HALL_H - 1.85, cz), Vector3(4.5, 0.14, 4.5), rail_mat, false)
 
-	# Left & Right Mezzanine Balconies (75% narrower: 13.5m -> 3.4m sleek catwalks!)
-	_add_static_box(Vector3(-36.4, 6.2, -6), Vector3(3.4, 0.9, 102), plinth_mat)
-	_add_static_box(Vector3(36.4, 6.2, -6), Vector3(3.4, 0.9, 102), plinth_mat)
-	_add_static_box(Vector3(-34.75, 7.2, -6), Vector3(0.3, 1.1, 102), rail_mat)
-	_add_static_box(Vector3(34.75, 7.2, -6), Vector3(0.3, 1.1, 102), rail_mat)
+	# Destructible Left & Right Mezzanine Balconies (75% narrower: 13.5m -> 3.4m sleek catwalks!)
+	_add_destructible_box(Vector3(-36.4, 6.2, -6), Vector3(3.4, 0.9, 102), plinth_mat, 180.0)
+	_add_destructible_box(Vector3(36.4, 6.2, -6), Vector3(3.4, 0.9, 102), plinth_mat, 180.0)
+	_add_destructible_box(Vector3(-34.75, 7.2, -6), Vector3(0.3, 1.1, 102), rail_mat, 95.0)
+	_add_destructible_box(Vector3(34.75, 7.2, -6), Vector3(0.3, 1.1, 102), rail_mat, 95.0)
 
 	# Upper-floor mezzanine lights (+50% more lobby lights illuminating both balconies cleanly!)
 	for bz in [-38.0, -14.0, 10.0, 34.0]:
@@ -1844,6 +1840,10 @@ func start_game() -> void:
 		player.anim_tree.set("parameters/movement_blend/blend_position", Vector2.ZERO)
 		player.anim_tree.set("parameters/strafe_blend/blend_position", Vector2.ZERO)
 	player.hp = player.max_hp
+	if game_mode != "thor_experience":
+		Player.pending_player_model_path = ""
+		if player.has_method("apply_mode_model"):
+			player.apply_mode_model("")
 	if game_mode == "schwarz_experience":
 		reload_speed_mult = 1.0
 		set_gravity_scale(1.0)
@@ -1869,9 +1869,11 @@ func start_game() -> void:
 		player.weapon_ammo_cache["silenced_pistol"] = 12
 		show_banner("SCHWARZ EXPERIENCE — SILENCED (12) · KNIFE ∞ · 10s BT · 1 GRN · 5 ZIP/W", Color(0.28, 1.0, 0.72))
 	elif game_mode == "thor_experience":
-		# Isolated Thor player model slot (automatically uses THOR_PLAYER_MODEL_PATH when set, falls back to Soldier.glb)
+		# Isolated Thor player model (uses thor_player.glb live; all other modes stay untouched!)
 		var desired_thor_model: String = Player.get_model_path_for_mode("thor_experience")
 		Player.pending_player_model_path = desired_thor_model
+		if player.has_method("apply_mode_model"):
+			player.apply_mode_model(desired_thor_model)
 		reload_speed_mult = 1.0
 		set_gravity_scale(1.0)
 		base_time_scale = 0.8
@@ -1889,6 +1891,8 @@ func start_game() -> void:
 		player.biomass = 0.0
 		player.painkillers = 2
 		player.select_weapon("mjolnir")
+		if sfx != null:
+			sfx.set_music_genre("viking")
 		show_banner("THOR EXPERIENCE — ONLY MJÖLNIR · ∞ ZIPLINE" + (" · ∞ BT" if unlimited_bt_mode else ""), Color(0.32, 0.90, 1.0))
 	else:
 		player.max_bullet_time = 8.0
@@ -2281,7 +2285,62 @@ func _build_monster_test_level() -> void:
 		world_env.fog_enabled = false
 		world_env.volumetric_fog_enabled = false
 
+func _build_melee_test_level() -> void:
+	# Compact bright 24x24x8m Melee Test room with 10 stationary enemies!
+	var floor_m := StandardMaterial3D.new()
+	floor_m.albedo_color = Color(0.16, 0.17, 0.20)
+	floor_m.roughness = 0.68
+	var wall_m := StandardMaterial3D.new()
+	wall_m.albedo_color = Color(0.24, 0.26, 0.30)
+	wall_m.roughness = 0.76
+	var line_m := StandardMaterial3D.new()
+	line_m.albedo_color = Color(0.24, 0.88, 0.96)
+	line_m.emission_enabled = true
+	line_m.emission = Color(0.24, 0.88, 0.96)
+	line_m.emission_energy_multiplier = 0.9
+
+	_add_static_box(Vector3(0.0, -1.0, 0.0), Vector3(24.0, 2.0, 24.0), floor_m)
+	_add_static_box(Vector3(0.0, 8.5, 0.0), Vector3(24.0, 1.0, 24.0), wall_m)
+	_add_static_box(Vector3(-12.0, 4.0, 0.0), Vector3(1.0, 8.0, 24.0), wall_m)
+	_add_static_box(Vector3(12.0, 4.0, 0.0), Vector3(1.0, 8.0, 24.0), wall_m)
+	_add_static_box(Vector3(0.0, 4.0, -12.0), Vector3(24.0, 8.0, 1.0), wall_m)
+	_add_static_box(Vector3(0.0, 4.0, 12.0), Vector3(24.0, 8.0, 1.0), wall_m)
+	# Distance grid markers at 2m, 4m, 7m, 10m in front of player spawn (z=5.5)
+	for gz in [3.5, 1.5, -1.5, -4.5]:
+		_add_static_box(Vector3(0.0, 0.01, gz), Vector3(14.0, 0.02, 0.08), line_m, false)
+	for lx in [-6.0, 0.0, 6.0]:
+		var ol := OmniLight3D.new()
+		ol.position = Vector3(lx, 6.8, 0.0)
+		ol.light_color = Color(0.96, 0.98, 1.0)
+		ol.light_energy = 8.5
+		ol.omni_range = 28.0
+		level_root.add_child(ol)
+	if world_env != null:
+		world_env.ambient_light_color = Color(0.76, 0.80, 0.86)
+		world_env.ambient_light_energy = 0.90
+		world_env.fog_enabled = false
+		world_env.volumetric_fog_enabled = false
+
 func spawn_wave(w: int) -> void:
+	if current_level == "melee_test":
+		# 10 stationary target dummies in 2 crisp rows of 5 (do not move or shoot!)
+		for i in range(10):
+			var col := i % 5
+			var row := int(i / 5)
+			var gx := (float(col) - 2.0) * 2.2
+			var gz := -0.5 - float(row) * 3.0
+			var e := Enemy.new()
+			add_child(e)
+			e.setup("trooper", 1, self, player)
+			e.max_hp = 240.0
+			e.hp = 240.0
+			e.global_position = Vector3(gx, 0.05, gz)
+			e.rotation.y = PI
+			e.fire_timer = 999999.0
+			e.stun_timer = 999999.0
+			enemies.append(e)
+		show_banner("MELEE TEST — 10 STATIONARY DUMMIES (240 HP)", Color(0.28, 0.92, 1.0))
+		return
 	if current_level == "monster_test":
 		# Showcase: spawn 1 of each of the 14 Killer & Monster skins!
 		# Killers = armed shooters; Monsters = melee rushers (Roadmap 1.3)
@@ -2539,17 +2598,29 @@ func spawn_wave(w: int) -> void:
 		var unlocked_name: String = str(SCHWARZ_EXPERIENCE_LADDER[max_idx - 1]).to_upper()
 		show_banner("WAVE %d — FULL HP · ZIP 5/5 · +2 MAGS UP TO %s" % [w, unlocked_name], Color(0.98, 0.84, 0.25))
 
-	# Snap all Alpine Valley wave enemies onto solid terrain using boulder avoidance + real downward raycast!
+	# Snap all Alpine Valley wave enemies onto solid dry terrain across the full valley (no boulder/river/overlap stacking!)
 	if current_level == "alpine":
 		var av := level_root.get_node_or_null("AlpineValleyMap") if level_root != null else null
 		if av != null and av.has_method("find_safe_spawn"):
+			var used_spawns: Array = []
+			var cols := 10
+			var total_e := maxi(1, enemies.size())
+			var rows := maxi(1, int(ceil(float(total_e) / float(cols))))
 			for ei in range(enemies.size()):
 				var en := enemies[ei] as Node3D
 				if en == null or not is_instance_valid(en):
 					continue
-				var ex := clampf(-10.5 + float(ei % 6) * 4.2 + randf_range(-1.0, 1.0), -12.5, 12.5)
-				var ez := clampf(-9.5 + float(int(ei / 6)) * 4.8 + randf_range(-1.0, 1.0), -10.5, 10.5)
-				en.global_position = av.call("find_safe_spawn", ex, ez)
+				if "dying" in en and bool(en.dying):
+					continue
+				var c := ei % cols
+				var r := int(ei / cols)
+				var u_x := (float(c) + 0.5) / float(cols)
+				var u_z := (float(r) + 0.5) / float(rows)
+				var ex := lerpf(-16.5, 16.5, u_x) + randf_range(-0.9, 0.9)
+				var ez := lerpf(-24.0, 10.0, u_z) + randf_range(-0.9, 0.9)
+				var sp: Vector3 = av.call("find_safe_spawn", ex, ez, used_spawns)
+				used_spawns.append(sp)
+				en.global_position = sp
 				if "velocity" in en:
 					en.velocity = Vector3.ZERO
 
@@ -3067,6 +3138,71 @@ func melee_damage(pos: Vector3, radius: float, dmg: float) -> void:
 				e.stun_timer = 1.2
 				e.take_damage(dmg, false, e.global_position + Vector3(0, 1.2, 0))
 
+func melee_blade_sweep(hilt_pos: Vector3, tip_pos: Vector3, prev_tip_pos: Vector3, dmg: float, fwd: Vector3, already_hit: Array) -> int:
+	## Exact 3D katana blade segment collision against enemy torso capsules (feet..head).
+	var hits := 0
+	var seg_blade := tip_pos - hilt_pos
+	var len_b_sq := maxf(0.0001, seg_blade.length_squared())
+	var seg_sweep := tip_pos - prev_tip_pos
+	var len_s_sq := maxf(0.0001, seg_sweep.length_squared())
+	for e in enemies:
+		if is_instance_valid(e) and not e.dying:
+			var e_pos := e.global_position
+			var mid_blade := hilt_pos.lerp(tip_pos, 0.5)
+			var sample_y := clampf(mid_blade.y, e_pos.y + 0.15, e_pos.y + 1.75)
+			var capsule_pt := Vector3(e_pos.x, sample_y, e_pos.z)
+			var tb := clampf((capsule_pt - hilt_pos).dot(seg_blade) / len_b_sq, 0.0, 1.0)
+			var closest_b := hilt_pos + seg_blade * tb
+			var ts := clampf((capsule_pt - prev_tip_pos).dot(seg_sweep) / len_s_sq, 0.0, 1.0)
+			var closest_s := prev_tip_pos + seg_sweep * ts
+			var best_pt := closest_b if closest_b.distance_squared_to(capsule_pt) <= closest_s.distance_squared_to(capsule_pt) else closest_s
+			var horiz_d := Vector2(best_pt.x - e_pos.x, best_pt.z - e_pos.z).length()
+			var dy_ok := (best_pt.y >= e_pos.y - 0.10 and best_pt.y <= e_pos.y + 1.95)
+			if dy_ok and horiz_d <= 0.42:
+				var head_pt: Vector3 = e.head_node.global_position if ("head_node" in e and e.head_node != null) else (e_pos + Vector3(0.0, 1.60, 0.0))
+				var thb := clampf((head_pt - hilt_pos).dot(seg_blade) / len_b_sq, 0.0, 1.0)
+				var ths := clampf((head_pt - prev_tip_pos).dot(seg_sweep) / len_s_sq, 0.0, 1.0)
+				var hd_b := (hilt_pos + seg_blade * thb).distance_to(head_pt)
+				var hd_s := (prev_tip_pos + seg_sweep * ths).distance_to(head_pt)
+				var is_hs: bool = minf(hd_b, hd_s) <= 0.35
+				var already_body: bool = (e in already_hit)
+				if already_body:
+					# Upgrade earlier torso graze from this same swing to a full Headshot when blade cuts through head!
+					if not is_hs or e.last_hit_kind == "sword_hs":
+						continue
+					e.last_hit_kind = "sword_hs"
+					spawn_shockwave(head_pt, Color(1.0, 0.36, 0.28), 1.45)
+					spawn_blood_spray(head_pt, true, fwd)
+					if e.enemy_type != "drone" and e.has_method("_sever_limb"):
+						e._sever_limb("head", "mixamorig_Head", head_pt, fwd, Vector3(0.28, 0.28, 0.28), "SWORD DECAP!")
+					show_banner("SWORD HEADSHOT!", Color(1.0, 0.38, 0.28))
+					if player != null:
+						player.shake = maxf(player.shake, 0.22)
+					e.take_damage(dmg, true, head_pt, fwd)
+					continue
+				already_hit.append(e)
+				hits += 1
+				e.stun_timer = maxf(e.stun_timer, 0.70)
+				e.velocity += fwd * 8.5 + Vector3(0.0, 1.2, 0.0)
+				if "stumble_timer" in e:
+					e.stumble_timer = maxf(e.stumble_timer, 0.48)
+				if "stumble_side" in e:
+					e.stumble_side = -1.0 if randf() < 0.5 else 1.0
+				var hit_y := head_pt.y if is_hs else clampf(best_pt.y, e_pos.y + 0.90, e_pos.y + 1.65)
+				var dmg_pos := head_pt if is_hs else Vector3(best_pt.x, hit_y, best_pt.z)
+				var final_dmg := (dmg * 2.0) if is_hs else dmg
+				spawn_shockwave(dmg_pos, Color(1.0, 0.36, 0.28) if is_hs else Color(0.28, 0.92, 1.0), 1.45 if is_hs else 1.15)
+				if is_hs:
+					e.last_hit_kind = "sword_hs"
+					spawn_blood_spray(head_pt, true, fwd)
+					if e.enemy_type != "drone" and e.has_method("_sever_limb"):
+						e._sever_limb("head", "mixamorig_Head", head_pt, fwd, Vector3(0.28, 0.28, 0.28), "SWORD DECAP!")
+					show_banner("SWORD HEADSHOT!", Color(1.0, 0.38, 0.28))
+				if player != null:
+					player.shake = maxf(player.shake, 0.22 if is_hs else 0.14)
+				e.take_damage(final_dmg, is_hs, dmg_pos, fwd)
+	return hits
+
 func melee_damage_dynamic(limb_pos: Vector3, radius: float, dmg: float, fwd: Vector3, already_hit: Array) -> void:
 	for e in enemies:
 		if not is_instance_valid(e) or e.dying or (e in already_hit):
@@ -3089,7 +3225,8 @@ func melee_damage_dynamic(limb_pos: Vector3, radius: float, dmg: float, fwd: Vec
 			spawn_shockwave(limb_pos, Color(0.28, 0.78, 1.0), 1.4 if dmg >= 60.0 else 1.0)
 			if player != null:
 				player.shake = maxf(player.shake, 0.16 if dmg >= 60.0 else 0.10)
-			var dmg_pos := Vector3(limb_pos.x, maxf(limb_pos.y, e_pos.y + 1.05), limb_pos.z)
+			var blade_hit_y: float = clampf(limb_pos.y, e_pos.y + 1.22, e_pos.y + 1.56)
+			var dmg_pos := Vector3(limb_pos.x, blade_hit_y, limb_pos.z)
 			e.take_damage(dmg, false, dmg_pos, fwd)
 
 func shield_dash_hit(pos: Vector3, radius: float, dmg: float, fwd: Vector3, already_hit: Array) -> void:
@@ -3110,6 +3247,8 @@ func shield_dash_hit(pos: Vector3, radius: float, dmg: float, fwd: Vector3, alre
 			if player != null:
 				player.shake = maxf(player.shake, 0.24)
 			# Direct limb dismemberment on shield dash impact!
+			var did_dismember := false
+			var banner_txt := ""
 			if e.enemy_type != "drone" and e.has_method("_sever_limb"):
 				var choices := [
 					["left_arm", "mixamorig_LeftForeArm", Vector3(0.14, 0.24, 0.14), "SHIELD SEVER: ARM!"],
@@ -3119,8 +3258,34 @@ func shield_dash_hit(pos: Vector3, radius: float, dmg: float, fwd: Vector3, alre
 				]
 				var pick: Array = choices[randi() % choices.size()]
 				e._sever_limb(str(pick[0]), str(pick[1]), pos, fwd, pick[2], str(pick[3]))
-				show_banner(str(pick[3]), Color(0.28, 0.82, 1.0))
+				banner_txt = str(pick[3])
+				show_banner(banner_txt, Color(0.28, 0.82, 1.0))
+				did_dismember = true
+			var lethal_or_heavy: bool = (e.hp - dmg <= 0.0) or (dmg >= 60.0)
 			e.take_damage(dmg, false, pos, fwd)
+			# Flying severed parts / shrapnel blast forward into enemies behind the first target!
+			if did_dismember or lethal_or_heavy:
+				var shrapnel_hits := 0
+				for e2 in enemies:
+					if not is_instance_valid(e2) or e2 == e or e2.dying or (e2 in already_hit):
+						continue
+					var to_e2: Vector3 = e2.global_position - e_pos
+					var d2 := Vector2(to_e2.x, to_e2.z).length()
+					if d2 > 0.15 and d2 <= 6.5 and absf(to_e2.y) < 2.2:
+						var dir2 := Vector3(to_e2.x, 0.0, to_e2.z).normalized()
+						if dir2.dot(fwd) > 0.42:
+							already_hit.append(e2)
+							var fall_u := clampf(d2 / 6.5, 0.0, 1.0)
+							var sh_dmg := lerpf(55.0, 25.0, fall_u)
+							e2.stun_timer = maxf(e2.stun_timer, 0.75)
+							e2.velocity += dir2 * 10.5 + Vector3(0.0, 2.0, 0.0)
+							spawn_blood_spray(e2.global_position + Vector3(0.0, 1.25, 0.0), false, dir2)
+							e2.take_damage(sh_dmg, false, e2.global_position + Vector3(0.0, 1.25, 0.0), dir2)
+							shrapnel_hits += 1
+				if shrapnel_hits > 0:
+					spawn_physics_debris(pos + fwd * 0.6, fwd, 6, true)
+					show_banner("SHIELD SHRAPNEL x%d!" % shrapnel_hits, Color(1.0, 0.58, 0.22))
+			break # Stop processing after the first enemy hit!
 
 func trigger_explosion(pos: Vector3, radius: float, max_dmg: float, label: String) -> void:
 	play_sfx("explosion")

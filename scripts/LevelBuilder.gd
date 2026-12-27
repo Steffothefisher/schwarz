@@ -137,9 +137,8 @@ static func _add_pillar(main: Node, pos: Vector3, sz: Vector3, mat: StandardMate
 	dp.setup(pos, sz, mat, main)
 	main.pillars.append(dp)
 
-static func _add_cover(main: Node, pos: Vector3, sz: Vector3, body_mat: Material, cap_mat: Material) -> void:
-	main._add_static_box(pos, sz, body_mat)
-	main._add_static_box(pos + Vector3(0, sz.y * 0.5 + 0.08, 0), Vector3(sz.x + 0.16, 0.16, sz.z + 0.16), cap_mat, false)
+static func _add_cover(main: Node, pos: Vector3, sz: Vector3, body_mat: Material, _cap_mat: Material) -> void:
+	main._add_destructible_box(pos, sz, body_mat, 120.0)
 
 static func _add_hook_anchor(main: Node, pos: Vector3, glow_col: Color = Color(0.28, 0.98, 0.72)) -> void:
 	# Register world position for magnetic hook snapping (Ctrl/Strg)
@@ -213,16 +212,16 @@ static func _build_cave(main: Node) -> void:
 	main._add_static_box(Vector3(0, h * 0.5, -l * 0.5), Vector3(w, h, 3.0), rock_mat)
 	main._add_static_box(Vector3(0, h * 0.5, l * 0.5), Vector3(w, h, 3.0), rock_mat)
 
-	# Tier 2 (y = 7.5m): wide natural rock ledges + central bridge
-	main._add_static_box(Vector3(-28, 7.0, 0), Vector3(16, 1.0, 88), rock_mat)
-	main._add_static_box(Vector3(28, 7.0, 0), Vector3(16, 1.0, 88), rock_mat)
-	main._add_static_box(Vector3(0, 7.0, -10), Vector3(42, 0.9, 9.0), rock_mat)
-	main._add_static_box(Vector3(0, 7.0, 22), Vector3(42, 0.9, 7.5), rock_mat)
+	# Tier 2 (y = 7.5m): wide destructible rock ledges + central bridge
+	main._add_destructible_box(Vector3(-28, 7.0, 0), Vector3(16, 1.0, 88), rock_mat, 180.0)
+	main._add_destructible_box(Vector3(28, 7.0, 0), Vector3(16, 1.0, 88), rock_mat, 180.0)
+	main._add_destructible_box(Vector3(0, 7.0, -10), Vector3(42, 0.9, 9.0), rock_mat, 180.0)
+	main._add_destructible_box(Vector3(0, 7.0, 22), Vector3(42, 0.9, 7.5), rock_mat, 180.0)
 
-	# Tier 3 (y = 15.0m): high upper crystal ridge ledges
-	main._add_static_box(Vector3(-34, 14.5, -16), Vector3(14, 1.0, 72), rock_mat)
-	main._add_static_box(Vector3(34, 14.5, -16), Vector3(14, 1.0, 72), rock_mat)
-	main._add_static_box(Vector3(0, 14.5, -42), Vector3(56, 1.0, 12), rock_mat)
+	# Tier 3 (y = 15.0m): high upper destructible crystal ridge ledges
+	main._add_destructible_box(Vector3(-34, 14.5, -16), Vector3(14, 1.0, 72), rock_mat, 180.0)
+	main._add_destructible_box(Vector3(34, 14.5, -16), Vector3(14, 1.0, 72), rock_mat, 180.0)
+	main._add_destructible_box(Vector3(0, 14.5, -42), Vector3(56, 1.0, 12), rock_mat, 180.0)
 
 	# Destructible stalagmite/rock pillars
 	for cz in [-36.0, -18.0, 0.0, 18.0, 36.0]:
@@ -242,7 +241,7 @@ static func _build_cave(main: Node) -> void:
 	for cz in [-40.0, -16.0, 8.0, 32.0]:
 		for side in [-1.0, 1.0]:
 			var x: float = float(side) * 22.0
-			_add_mesh(main, PrismMesh.new(), Vector3(x, 1.6, cz), Vector3(12, 22 * side, 0), crystal_mat).scale = Vector3(2.4, 4.0, 2.4)
+			main._add_destructible_box(Vector3(x, 2.0, cz), Vector3(2.4, 4.0, 2.4), crystal_mat, 60.0)
 			_add_light(main, Vector3(x, 3.4, cz), Color(0.28, 0.92, 1.0), 4.6, 28.0)
 			_add_light(main, Vector3(side * 30.0, 17.5, cz - 8.0), Color(1.0, 0.62, 0.24), 4.0, 26.0)
 			_add_mesh(main, SphereMesh.new(), Vector3(side * 30.0, 16.0, cz - 8.0), Vector3.ZERO, torch_mat).scale = Vector3.ONE * 0.5
@@ -288,16 +287,16 @@ static func _build_forest(main: Node) -> void:
 		canopy.height = 8.4
 		_add_mesh(main, canopy, tp + Vector3(0, 22.0, 0), Vector3.ZERO, leaf_mat)
 
-	# Tier 2 (y = 7.2m): Wooden treehouse platforms & catwalk bridges
+	# Tier 2 (y = 7.2m): Destructible wooden treehouse platforms & catwalk bridges
 	for z in [-34.0, -6.0, 22.0]:
-		main._add_static_box(Vector3(-24, 6.8, z), Vector3(11.0, 0.7, 11.0), wood_mat)
-		main._add_static_box(Vector3(24, 6.8, z), Vector3(11.0, 0.7, 11.0), wood_mat)
-		main._add_static_box(Vector3(0, 6.8, z), Vector3(38.0, 0.55, 4.2), wood_mat)
+		main._add_destructible_box(Vector3(-24, 6.8, z), Vector3(11.0, 0.7, 11.0), wood_mat, 160.0)
+		main._add_destructible_box(Vector3(24, 6.8, z), Vector3(11.0, 0.7, 11.0), wood_mat, 160.0)
+		main._add_destructible_box(Vector3(0, 6.8, z), Vector3(38.0, 0.55, 4.2), wood_mat, 160.0)
 
-	# Tier 3 (y = 14.5m): High canopy sniper walkways
-	main._add_static_box(Vector3(-24, 14.1, -6), Vector3(7.5, 0.65, 68.0), wood_mat)
-	main._add_static_box(Vector3(24, 14.1, -6), Vector3(7.5, 0.65, 68.0), wood_mat)
-	main._add_static_box(Vector3(0, 14.1, -34), Vector3(44.0, 0.65, 5.5), wood_mat)
+	# Tier 3 (y = 14.5m): High destructible canopy sniper walkways
+	main._add_destructible_box(Vector3(-24, 14.1, -6), Vector3(7.5, 0.65, 68.0), wood_mat, 160.0)
+	main._add_destructible_box(Vector3(24, 14.1, -6), Vector3(7.5, 0.65, 68.0), wood_mat, 160.0)
+	main._add_destructible_box(Vector3(0, 14.1, -34), Vector3(44.0, 0.65, 5.5), wood_mat, 160.0)
 
 	# Destructible timber/rock cover pillars
 	for cz in [-20.0, 8.0, 32.0]:
@@ -355,20 +354,20 @@ static func _build_city(main: Node) -> void:
 	# Flanked buildings forming a multi-tier urban canyon!
 	for side in [-1.0, 1.0]:
 		var bx: float = float(side) * 34.0
-		# Tier 2 balconies / fire escapes (y = 8.0m) — smooth curved corner ramps added by Main._add_corner_spiral_ramps()
-		main._add_static_box(Vector3(side * 22.0, 7.6, 0), Vector3(7.5, 0.8, 104.0), tower_mat)
+		# Tier 2 destructible balconies / fire escapes (y = 8.0m) — smooth curved corner ramps added by Main._add_corner_spiral_ramps()
+		main._add_destructible_box(Vector3(side * 22.0, 7.6, 0), Vector3(7.5, 0.8, 104.0), tower_mat, 180.0)
 		main._add_static_box(Vector3(side * 18.4, 8.6, 0), Vector3(0.35, 1.2, 104.0), neon_c if side < 0 else neon_m, false)
-		# Tier 3 rooftops (y = 16.0m)
-		main._add_static_box(Vector3(bx, 15.5, -12.0), Vector3(24.0, 1.0, 98.0), tower_mat)
+		# Tier 3 destructible rooftops (y = 16.0m)
+		main._add_destructible_box(Vector3(bx, 15.5, -12.0), Vector3(24.0, 1.0, 98.0), tower_mat, 180.0)
 		main._add_static_box(Vector3(side * 22.2, 16.6, -12.0), Vector3(0.4, 1.2, 98.0), glass_mat, false)
 		# Glowing neon signs
 		for nz in [-42.0, -14.0, 14.0, 42.0]:
 			main._add_static_box(Vector3(side * 46.0, 18.5, nz), Vector3(0.4, 3.2, 12.0), neon_m if side < 0 else neon_c, false)
 			_add_light(main, Vector3(side * 20.0, 11.5, nz), Color(0.24, 0.85, 1.0) if side < 0 else Color(1.0, 0.32, 0.65), 4.2, 32.0)
 
-	# Skybridges crossing the street on Tier 2 & Tier 3!
-	main._add_static_box(Vector3(0, 7.6, -18), Vector3(38.0, 0.8, 7.0), glass_mat)
-	main._add_static_box(Vector3(0, 15.6, 8), Vector3(46.0, 0.8, 6.5), tower_mat)
+	# Destructible skybridges crossing the street on Tier 2 & Tier 3!
+	main._add_destructible_box(Vector3(0, 7.6, -18), Vector3(38.0, 0.8, 7.0), glass_mat, 120.0)
+	main._add_destructible_box(Vector3(0, 15.6, 8), Vector3(46.0, 0.8, 6.5), tower_mat, 180.0)
 
 	# Destructible concrete street columns
 	for cz in [-36.0, -12.0, 12.0, 36.0]:
@@ -410,16 +409,16 @@ static func _build_cellar(main: Node) -> void:
 	main._add_static_box(Vector3(0, h * 0.5, -l * 0.5), Vector3(w, h, 2.4), brick_mat)
 	main._add_static_box(Vector3(0, h * 0.5, l * 0.5), Vector3(w, h, 2.4), brick_mat)
 
-	# Tier 2 (y = 6.8m): Brick cellar galleries
-	main._add_static_box(Vector3(-28, 6.3, 0), Vector3(14.0, 0.9, 102.0), brick_mat)
-	main._add_static_box(Vector3(28, 6.3, 0), Vector3(14.0, 0.9, 102.0), brick_mat)
-	main._add_static_box(Vector3(0, 6.3, -24), Vector3(44.0, 0.8, 6.5), steel_mat)
-	main._add_static_box(Vector3(0, 6.3, 18), Vector3(44.0, 0.8, 6.5), steel_mat)
+	# Tier 2 (y = 6.8m): Destructible brick cellar galleries
+	main._add_destructible_box(Vector3(-28, 6.3, 0), Vector3(14.0, 0.9, 102.0), brick_mat, 180.0)
+	main._add_destructible_box(Vector3(28, 6.3, 0), Vector3(14.0, 0.9, 102.0), brick_mat, 180.0)
+	main._add_destructible_box(Vector3(0, 6.3, -24), Vector3(44.0, 0.8, 6.5), steel_mat, 180.0)
+	main._add_destructible_box(Vector3(0, 6.3, 18), Vector3(44.0, 0.8, 6.5), steel_mat, 180.0)
 
-	# Tier 3 (y = 13.6m): Suspended iron catwalks
-	main._add_static_box(Vector3(-20, 13.2, -4), Vector3(7.0, 0.65, 86.0), steel_mat)
-	main._add_static_box(Vector3(20, 13.2, -4), Vector3(7.0, 0.65, 86.0), steel_mat)
-	main._add_static_box(Vector3(0, 13.2, -42), Vector3(46.0, 0.7, 7.0), steel_mat)
+	# Tier 3 (y = 13.6m): Destructible suspended iron catwalks
+	main._add_destructible_box(Vector3(-20, 13.2, -4), Vector3(7.0, 0.65, 86.0), steel_mat, 180.0)
+	main._add_destructible_box(Vector3(20, 13.2, -4), Vector3(7.0, 0.65, 86.0), steel_mat, 180.0)
+	main._add_destructible_box(Vector3(0, 13.2, -42), Vector3(46.0, 0.7, 7.0), steel_mat, 180.0)
 
 	# Overhead brick vault ribs + warm cellar lanterns
 	for rz in [-42.0, -21.0, 0.0, 21.0, 42.0]:
@@ -432,9 +431,9 @@ static func _build_cellar(main: Node) -> void:
 		for cx in [-13.0, 13.0]:
 			_add_pillar(main, Vector3(cx, h * 0.5, cz), Vector3(2.8, h, 2.8), brick_mat)
 
-	# Large oak cellar barrel cover stacks
+	# Large destructible oak cellar barrel cover stacks
 	for bp in [Vector3(-6, 1.2, 24), Vector3(7, 1.2, 8), Vector3(-8, 1.2, -10), Vector3(6, 1.2, -28), Vector3(0, 1.2, 0)]:
-		_add_cyl_col(main, bp, 1.6, 2.4, barrel_mat)
+		main._add_destructible_box(bp, Vector3(3.0, 2.4, 3.0), barrel_mat, 100.0)
 
 	# Hook Anchors connecting Floor 1 -> 2 -> 3
 	for az in [-38.0, -14.0, 14.0, 38.0]:
@@ -477,16 +476,16 @@ static func _build_subway(main: Node) -> void:
 	main._add_static_box(Vector3(-6.2, 2.3, -18.0), Vector3(3.55, 0.22, 28.0), stripe_mat, false)
 	main._add_static_box(Vector3(6.2, 2.3, 14.0), Vector3(3.55, 0.22, 28.0), stripe_mat, false)
 
-	# Tier 2 (y = 6.5m): Elevated passenger platforms & yellow safety strips
-	main._add_static_box(Vector3(-28, 6.0, 0), Vector3(18.0, 1.0, 114.0), tile_mat)
-	main._add_static_box(Vector3(28, 6.0, 0), Vector3(18.0, 1.0, 114.0), tile_mat)
+	# Tier 2 (y = 6.5m): Destructible elevated passenger platforms & yellow safety strips
+	main._add_destructible_box(Vector3(-28, 6.0, 0), Vector3(18.0, 1.0, 114.0), tile_mat, 180.0)
+	main._add_destructible_box(Vector3(28, 6.0, 0), Vector3(18.0, 1.0, 114.0), tile_mat, 180.0)
 	main._add_static_box(Vector3(-19.1, 6.56, 0), Vector3(0.55, 0.12, 114.0), stripe_mat, false)
 	main._add_static_box(Vector3(19.1, 6.56, 0), Vector3(0.55, 0.12, 114.0), stripe_mat, false)
 
-	# Tier 3 (y = 13.2m): Overhead steel pedestrian bridges & concourse deck
-	main._add_static_box(Vector3(0, 12.7, -36.0), Vector3(68.0, 0.85, 8.5), steel_mat)
-	main._add_static_box(Vector3(0, 12.7, 0.0), Vector3(68.0, 0.85, 8.5), steel_mat)
-	main._add_static_box(Vector3(0, 12.7, 36.0), Vector3(68.0, 0.85, 8.5), steel_mat)
+	# Tier 3 (y = 13.2m): Destructible overhead steel pedestrian bridges & concourse deck
+	main._add_destructible_box(Vector3(0, 12.7, -36.0), Vector3(68.0, 0.85, 8.5), steel_mat, 180.0)
+	main._add_destructible_box(Vector3(0, 12.7, 0.0), Vector3(68.0, 0.85, 8.5), steel_mat, 180.0)
+	main._add_destructible_box(Vector3(0, 12.7, 36.0), Vector3(68.0, 0.85, 8.5), steel_mat, 180.0)
 
 	# Station lighting strips
 	for sz in [-48.0, -24.0, 0.0, 24.0, 48.0]:
@@ -1094,10 +1093,10 @@ static func add_map_details(main: Node, lvl: String) -> void:
 			for ci in range(10):
 				var cx: float = (-18.0 if ci % 2 == 0 else 18.0) + randf_range(-4, 4)
 				var cz: float = -36.0 + float(ci) * 8.0
-				var c_mesh := CylinderMesh.new(); c_mesh.top_radius = 0.08; c_mesh.bottom_radius = 0.55; c_mesh.height = randf_range(2.2, 3.8); c_mesh.radial_segments = 6
-				_add_mesh(main, c_mesh, Vector3(cx, 1.2, cz), Vector3(randf_range(-18, 18), 0, randf_range(-18, 18)), cry_cyan if ci % 2 == 0 else cry_viol)
-				var st_mesh := CylinderMesh.new(); st_mesh.top_radius = 0.85; st_mesh.bottom_radius = 0.08; st_mesh.height = randf_range(3.5, 6.0); st_mesh.radial_segments = 6
-				_add_mesh(main, st_mesh, Vector3(cx * 0.7, 17.5, cz), Vector3.ZERO, stone_mat)
+				var ch: float = randf_range(2.2, 3.8)
+				main._add_destructible_box(Vector3(cx, ch * 0.5, cz), Vector3(1.1, ch, 1.1), cry_cyan if ci % 2 == 0 else cry_viol, 55.0)
+				var sh: float = randf_range(3.5, 6.0)
+				main._add_destructible_box(Vector3(cx * 0.7, 17.5, cz), Vector3(1.4, sh, 1.4), stone_mat, 75.0)
 
 		"cellar":
 			# Warm candle lanterns & stacked oak wine barrels

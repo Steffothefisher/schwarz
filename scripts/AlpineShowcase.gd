@@ -355,22 +355,43 @@ func is_inside_boulder(wx: float, wz: float, pad: float = 1.4) -> bool:
 			return true
 	return false
 
-func find_safe_spawn(target_x: float, target_z: float) -> Vector3:
-	# Keep enemies in the open walkable valley corridor (clear of the left cliff & central peak!)
-	var x := clampf(target_x, -12.5, 12.5)
-	var z := clampf(target_z, -10.5, 10.5)
-	var tries := 0
-	while is_inside_boulder(x, z, 1.8) and tries < 24:
-		var ang := float(tries) * 1.15
-		x = clampf(target_x + cos(ang) * (2.6 + float(tries) * 0.45), -12.5, 12.5)
-		z = clampf(target_z + sin(ang) * (2.6 + float(tries) * 0.45), -10.5, 10.5)
-		tries += 1
+func find_safe_spawn(target_x: float, target_z: float, used_positions: Array = []) -> Vector3:
+	# Full open walkable valley bounds (perimeter walls at x=±25, z=±34; player spawns at z=22)
+	var x := clampf(target_x, -18.0, 18.0)
+	var z := clampf(target_z, -26.0, 12.0)
+	var ok := false
+	for tries in range(48):
+		var cand_x := x if tries == 0 else clampf(target_x + cos(float(tries) * 1.15) * (2.2 + float(tries) * 0.55), -18.0, 18.0)
+		var cand_z := z if tries == 0 else clampf(target_z + sin(float(tries) * 1.15) * (2.2 + float(tries) * 0.55), -26.0, 12.0)
+		var d_riv := absf(cand_x - _river_center_x(cand_z))
+		if d_riv < 4.2 and cand_z > -36.0:
+			continue
+		if is_inside_boulder(cand_x, cand_z, 1.8):
+			continue
+		var too_close := false
+		for up in used_positions:
+			var uv := up as Vector3
+			if Vector2(cand_x - uv.x, cand_z - uv.z).length() < 1.8:
+				too_close = true
+				break
+		if too_close:
+			continue
+		x = cand_x
+		z = cand_z
+		ok = true
+		break
+	if not ok:
+		x = clampf(target_x, -18.0, 18.0)
+		z = clampf(target_z, -26.0, 12.0)
+		var rcx := _river_center_x(z)
+		if absf(x - rcx) < 4.5:
+			x = clampf(rcx + (5.2 if x >= rcx else -5.2), -18.0, 18.0)
 
-	# Real downward physics raycast starting at y=18 against ValleyGround + Boulders + Mountains
+	# Real downward physics raycast starting at y=24 against ValleyGround + Boulders + Mountains
 	var y := _height_at(x, z) + 0.35
 	if is_inside_tree():
 		var space := get_world_3d().direct_space_state
-		var q := PhysicsRayQueryParameters3D.create(Vector3(x, 18.0, z), Vector3(x, -12.0, z), 1)
+		var q := PhysicsRayQueryParameters3D.create(Vector3(x, 24.0, z), Vector3(x, -12.0, z), 1)
 		var hit := space.intersect_ray(q)
 		if hit:
 			y = float(hit["position"].y) + 0.25
