@@ -814,13 +814,14 @@ func _make_overlay(title: String, desc: String, btn_text: String, cb: Callable, 
 
 		for mpair in [
 			["schwarz_experience", "1. SCHWARZ EXPERIENCE", "Melee start · 10s BT · 1 Grn · 5 Zip/W · Tier ammo"],
-			["all_guns", "2. ALL GUNS", "All 29 weapons unlocked · classic maps"],
-			["spiral_levels", "3. LEVEL SPIRAL", "10-floor spiral · Unlock 1 gun per phase"]
+			["thor_experience", "2. THOR EXPERIENCE", "Only Mjölnir · Infinite Zipline"],
+			["all_guns", "3. ALL GUNS", "All weapons unlocked · classic maps"],
+			["spiral_levels", "4. LEVEL SPIRAL", "10-floor spiral · Unlock 1 gun per phase"]
 		]:
 			var m_id: String = mpair[0]
 			var m_btn := Button.new()
 			m_btn.text = "%s\n%s" % [mpair[1], mpair[2]]
-			m_btn.custom_minimum_size = Vector2(276, 52)
+			m_btn.custom_minimum_size = Vector2(212, 52)
 			m_btn.add_theme_font_size_override("font_size", 11)
 			m_btn.pressed.connect(func():
 				set_game_mode(m_id)
@@ -1691,7 +1692,7 @@ func _process(delta: float) -> void:
 		return
 	var p: Player = main_ref.player
 	if sniper_scope_ctrl != null:
-		var hide_aim: bool = main_ref.bullet_cam_active
+		var hide_aim: bool = main_ref.bullet_cam_active or (("flow_phase" in main_ref) and int(main_ref.flow_phase) == 1)
 		var show_scope: bool = p.sniper_scoped and not hide_aim
 		sniper_scope_ctrl.visible = show_scope
 		if show_scope:

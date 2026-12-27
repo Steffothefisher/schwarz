@@ -11,7 +11,7 @@ const CATEGORIES := [
 		"id": "melee",
 		"label": "MELEE",
 		"short": "MELEE",
-		"weapons": ["melee_fists", "dualswords", "riot_shield"]
+		"weapons": ["melee_fists", "dualswords", "riot_shield", "mjolnir"]
 	},
 	{
 		"id": "sidearms",
@@ -49,6 +49,7 @@ const SHORT_LABELS := {
 	"melee_fists": "MARTIAL\nARTS",
 	"dualswords": "DUAL\nSWORDS",
 	"riot_shield": "RIOT\nSHIELD",
+	"mjolnir": "MJÖLNIR",
 	"pistols": "DUAL\nPISTOLS",
 	"silenced_pistol": "SILENCED\nPISTOL",
 	"revolver": "REVOLVER\n.44",
@@ -138,6 +139,8 @@ func close_wheel(confirm: bool) -> void:
 				main_ref.player.select_weapon(wid)
 			else:
 				main_ref.show_banner("WEAPON LOCKED", Color(0.95, 0.42, 0.32))
+	if main_ref != null and main_ref.player != null:
+		main_ref.player.require_fire_release = true # Prevent the menu-confirm click from firing a shot!
 	if main_ref != null:
 		main_ref.is_paused = false
 		Engine.time_scale = _prev_time_scale if _prev_time_scale > 0.0 else main_ref.base_time_scale

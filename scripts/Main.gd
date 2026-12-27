@@ -1856,7 +1856,7 @@ func start_game() -> void:
 		player.rockets = 0
 		player.zip_charges_left = 5
 		player.exp_pistol_reserve_mags = 0
-		player.exp_unlocked_weapons = ["melee_fists", "dualswords", "riot_shield", "knife", "silenced_pistol"]
+		player.exp_unlocked_weapons = ["melee_fists", "dualswords", "riot_shield", "mjolnir", "knife", "silenced_pistol"]
 		player.weapon_ammo_cache.clear()
 		player.weapon_reserve_cache.clear()
 		player.max_ammo = 12
@@ -1868,6 +1868,25 @@ func start_game() -> void:
 		player.ammo = 12
 		player.weapon_ammo_cache["silenced_pistol"] = 12
 		show_banner("SCHWARZ EXPERIENCE — SILENCED (12) · KNIFE ∞ · 10s BT · 1 GRN · 5 ZIP/W", Color(0.28, 1.0, 0.72))
+	elif game_mode == "thor_experience":
+		reload_speed_mult = 1.0
+		set_gravity_scale(1.0)
+		base_time_scale = 0.8
+		destruction_mult = 1.0
+		player.infinite_bt = false
+		player.max_bullet_time = 10.0
+		player.bullet_time = 10.0
+		player.grenades = 0
+		player.rockets = 0
+		player.zip_charges_left = 999999 # Infinite zipline!
+		player.exp_unlocked_weapons = ["mjolnir"]
+		player.weapon_ammo_cache.clear()
+		player.weapon_reserve_cache.clear()
+		player.reload_timer = 0.0
+		player.biomass = 0.0
+		player.painkillers = 2
+		player.select_weapon("mjolnir")
+		show_banner("THOR EXPERIENCE — ONLY MJÖLNIR · ∞ ZIPLINE", Color(0.32, 0.90, 1.0))
 	else:
 		player.max_bullet_time = 8.0
 		player.infinite_bt = unlimited_bt_mode
@@ -1901,12 +1920,19 @@ func _load_settings() -> void:
 	if cfg.load("user://settings.cfg") != OK:
 		return
 	mouse_sensitivity = float(cfg.get_value("controls", "mouse_sensitivity", mouse_sensitivity))
-	gravity_scale = float(cfg.get_value("gameplay", "gravity_scale", gravity_scale))
-	base_time_scale = float(cfg.get_value("gameplay", "base_time_scale", base_time_scale))
-	reload_speed_mult = clampf(float(cfg.get_value("gameplay", "reload_speed_mult", reload_speed_mult)), 0.5, 2.0)
-	if base_time_scale <= 0.0:
-		base_time_scale = 0.6 # Always start unfrozen; 0.0 is allowed live for screenshots!
-	destruction_mult = float(cfg.get_value("gameplay", "destruction_mult", destruction_mult))
+	if game_mode == "schwarz_experience":
+		# Preserve Schwarz Experience locked gameplay settings even on F5 reload!
+		gravity_scale = 1.0
+		base_time_scale = 0.8
+		reload_speed_mult = 1.0
+		destruction_mult = 1.0
+	else:
+		gravity_scale = float(cfg.get_value("gameplay", "gravity_scale", gravity_scale))
+		base_time_scale = float(cfg.get_value("gameplay", "base_time_scale", base_time_scale))
+		reload_speed_mult = clampf(float(cfg.get_value("gameplay", "reload_speed_mult", reload_speed_mult)), 0.5, 2.0)
+		if base_time_scale <= 0.0:
+			base_time_scale = 0.6 # Always start unfrozen; 0.0 is allowed live for screenshots!
+		destruction_mult = float(cfg.get_value("gameplay", "destruction_mult", destruction_mult))
 	var want_fs := bool(cfg.get_value("display", "fullscreen", false))
 	if want_fs:
 		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
@@ -2136,6 +2162,11 @@ func _unhandled_input(event: InputEvent) -> void:
 				set_paused(not is_paused)
 			return
 	if event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode == KEY_F5:
+			Engine.time_scale = 1.0
+			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+			get_tree().reload_current_scene()
+			return
 		if event.keycode == KEY_F9:
 			var lines: Array[String] = []
 			lines.append("DUMP map=%s wave=%d player=%s" % [current_level, wave, str(player.global_position if player != null else Vector3.ZERO)])
@@ -2828,7 +2859,7 @@ func fire_gravity_gun(origin: Vector3, dir: Vector3) -> void:
 	play_sfx("wall_kick") # Kinetic thump instead of explosion SFX
 	show_banner("GRAVITY BLAST ×%d!" % maxi(1, launched), Color(0.98, 0.65, 0.18))
 
-func start_sniper_bullet_cam(start_pos: Vector3, head_pos: Vector3, dir: Vector3, enemy: Enemy, is_knife: bool = false, is_arrow: bool = false) -> void:
+func start_sniper_bullet_cam(start_pos: Vector3, head_pos: Vector3, dir: Vector3, enemy: Enemy, is_knife: bool = false, is_arrow: bool = false, is_mjolnir: bool = false) -> void:
 	if bullet_cam_active:
 		return
 	bullet_cam_active = true
@@ -2848,7 +2879,13 @@ func start_sniper_bullet_cam(start_pos: Vector3, head_pos: Vector3, dir: Vector3
 	add_child(bullet_cam_node)
 	bullet_cam_node.current = true
 
-	if is_arrow:
+	if is_mjolnir:
+		# No fake bullet mesh & no gunshot sound — just clean cinematic cam tracking the hammer strike!
+		bullet_cam_slug = Node3D.new()
+		bullet_cam_slug.position = start_pos
+		add_child(bullet_cam_slug)
+		show_banner("MJÖLNIR HEADSHOT!", Color(0.32, 0.92, 1.0))
+	elif is_arrow:
 		bullet_cam_slug = Projectile.build_tactical_arrow()
 		bullet_cam_slug.scale = Vector3.ONE * 1.25
 		bullet_cam_slug.position = start_pos

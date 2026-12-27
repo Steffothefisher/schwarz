@@ -245,7 +245,7 @@ func setup(p_type: String, p_wave: int, p_main: Node, p_player: CharacterBody3D)
 	else:
 		max_hp = 65.0 + p_wave * 4.0
 	hp = max_hp
-	if main_ref != null and "game_mode" in main_ref and main_ref.game_mode in ["all_guns", "schwarz_experience"]:
+	if main_ref != null and "game_mode" in main_ref and main_ref.game_mode in ["all_guns", "schwarz_experience", "thor_experience"]:
 		# Smooth damage curve: W1 = 0.45x, W10 = 0.81x, W20 = 1.20x, W30 = 1.60x, W40+ = 2.00x
 		dmg_mult = clampf(0.45 + (float(maxi(1, p_wave) - 1) / 29.0) * 1.15, 0.45, 2.0)
 
@@ -934,16 +934,17 @@ func _attach_enemy_weapon(scn_name: String, sc: float, pos: Vector3, rot_deg: Ve
 	if wnode == null:
 		return
 	_disable_shadows_recursive(wnode) # Huge FPS win: tiny enemy weapons don't need full shadow passes!
-	if custom_model_path != "" and rig_root != null:
+	if rig_root != null:
 		var wskel := _find_skeleton(rig_root)
 		if wskel != null and wskel.find_bone("mixamorig_RightHand") >= 0:
 			var rh := BoneAttachment3D.new()
 			rh.bone_name = "mixamorig_RightHand"
 			wskel.add_child(rh)
-			# Compensate for cmodel scale (~0.42) so weapon is real-world size in hand!
-			var inv_sc := 1.0 / maxf(0.2, float(CUSTOM_MODEL_SCALES.get(custom_model_path.get_file(), 0.42)))
+			# Compensate for cmodel/Soldier rig scale so every enemy weapon sits cleanly in the right hand!
+			var base_sc: float = float(CUSTOM_MODEL_SCALES.get(custom_model_path.get_file(), 0.42)) if custom_model_path != "" else maxf(0.2, rig_root.scale.x)
+			var inv_sc := 1.0 / maxf(0.2, base_sc)
 			wnode.scale = Vector3.ONE * (sc * inv_sc)
-			wnode.position = Vector3(0.0, 0.14, 0.08) * inv_sc
+			wnode.position = Vector3(0.0, 0.12, 0.06) * inv_sc
 			wnode.rotation_degrees = Vector3(-90.0, 0.0, 0.0)
 			rh.add_child(wnode)
 			enemy_weapon_node = wnode
@@ -983,7 +984,7 @@ func _build_archetype_gear() -> void:
 			enemy_shield_mesh.position = Vector3(-0.08, 0.94, -0.78)
 			add_child(enemy_shield_mesh)
 		"katana_ninja":
-			# Real Styloo katana blade held forward!
+			# Real Styloo katana attached directly to RightHand bone so it never floats!
 			var k_res: Mesh = load("res://assets/weapons/styloo/katana.res")
 			if k_res != null:
 				ninja_katana_mesh = MeshInstance3D.new()
@@ -993,10 +994,21 @@ func _build_archetype_gear() -> void:
 				kmat.metallic = 0.96
 				kmat.roughness = 0.14
 				ninja_katana_mesh.material_override = kmat
-				ninja_katana_mesh.scale = Vector3.ONE * 112.5 # 50% smaller than 225.0
-				ninja_katana_mesh.rotation_degrees = Vector3(28.0, 180.0, 0.0)
-				ninja_katana_mesh.position = Vector3(0.32, 1.22, -0.52)
-				add_child(ninja_katana_mesh)
+				var kskel := _find_skeleton(rig_root) if rig_root != null else null
+				if kskel != null and kskel.find_bone("mixamorig_RightHand") >= 0:
+					var krh := BoneAttachment3D.new()
+					krh.bone_name = "mixamorig_RightHand"
+					kskel.add_child(krh)
+					var k_base_sc: float = float(CUSTOM_MODEL_SCALES.get(custom_model_path.get_file(), 0.42)) if custom_model_path != "" else maxf(0.2, rig_root.scale.x)
+					ninja_katana_mesh.scale = Vector3.ONE * (112.5 / maxf(0.2, k_base_sc))
+					ninja_katana_mesh.rotation_degrees = Vector3(-12.0, 180.0, 0.0)
+					ninja_katana_mesh.position = Vector3(0.0, 0.10, 0.0) / maxf(0.2, k_base_sc)
+					krh.add_child(ninja_katana_mesh)
+				else:
+					ninja_katana_mesh.scale = Vector3.ONE * 112.5
+					ninja_katana_mesh.rotation_degrees = Vector3(28.0, 180.0, 0.0)
+					ninja_katana_mesh.position = Vector3(0.32, 1.22, -0.52)
+					add_child(ninja_katana_mesh)
 		"kamikaze":
 			# Bright pulsing red explosive canister backpack!
 			bomb_pack_mesh = MeshInstance3D.new()
@@ -1395,6 +1407,9 @@ func _sever_limb(limb_key: String, bone_name: String, hit_pos: Vector3, hit_dir:
 	# Store bone index in severed_limbs so AnimationPlayer can never regrow a shot-off limb!
 	severed_limbs[limb_key] = bidx
 	skel.set_bone_pose_scale(bidx, Vector3.ONE * 0.001)
+	if main_ref != null:
+		main_ref.play_sfx_at("dismember", hit_pos if hit_pos != Vector3.ZERO else global_position, -2.0, 28.0)
+		main_ref.play_sfx_at("hit", hit_pos if hit_pos != Vector3.ZERO else global_position, -6.0, 24.0)
 	if limb_key == "head" and head_node != null:
 		head_node.visible = false
 	# Ghoul-II Gore Stump Cap attached to the parent bone at the exact severed joint!

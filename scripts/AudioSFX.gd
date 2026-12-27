@@ -36,7 +36,10 @@ var music_genre: String = "metal"
 
 func _ready() -> void:
 	# Add Schwarz Marble Hall Reverb + Bullet-Time LowPass Filter to Master bus!
+	# Clear any previously added effects first so F5 / scene reloads never stack duplicate reverb!
 	var bus_idx := AudioServer.get_bus_index("Master")
+	while AudioServer.get_bus_effect_count(bus_idx) > 0:
+		AudioServer.remove_bus_effect(bus_idx, 0)
 	lowpass_fx = AudioEffectLowPassFilter.new()
 	lowpass_fx.cutoff_hz = 20000.0
 	lowpass_fx.resonance = 0.45
@@ -96,6 +99,9 @@ func _ready() -> void:
 	clips["silenced"] = _make_silenced_shot()
 	clips["knife_impact"] = _make_knife_impact()
 	clips["knife_hit"] = _make_knife_hit()
+	clips["mjolnir_hit"] = _make_mjolnir_hit()
+	clips["mjolnir_thunder"] = _make_mjolnir_thunder()
+	clips["dismember"] = _make_dismember()
 
 	# Real MIT-licensed recorded WAV weapon sounds (JohnnyRouddro/Godot_Third_Person_Shooter)
 	var pf := load("res://assets/audio/Pistol_fire.wav")
@@ -760,6 +766,92 @@ func _make_fire_sizzle() -> AudioStreamWAV:
 		hp_prev = lp * 0.72
 		var crackle := randf_range(-0.30, 0.30) if randf() < 0.006 else 0.0
 		var sample := clampf((bp * 0.95 + crackle * 0.45) * env * 0.42, -1.0, 1.0)
+		data.encode_s16(i * 2, int(sample * 32767.0))
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = SAMPLE_RATE
+	wav.stereo = false
+	wav.data = data
+	return wav
+
+func _make_mjolnir_hit() -> AudioStreamWAV:
+	# Heavy metallic hammer impact: anvil steel ring + deep sub-bass punch + brief electric spark
+	var dur: float = 0.34
+	var count := int(dur * float(SAMPLE_RATE))
+	var data := PackedByteArray()
+	data.resize(count * 2)
+	var ph_sub := 0.0
+	for i in count:
+		var t_sec: float = float(i) / float(SAMPLE_RATE)
+		var t: float = float(i) / float(count)
+		var sub_f := lerpf(155.0, 40.0, clampf(t * 2.4, 0.0, 1.0))
+		ph_sub += TAU * sub_f / float(SAMPLE_RATE)
+		var thud := sin(ph_sub) * exp(-t_sec * 16.0) * 0.72
+		var clang := (
+			sin(TAU * 540.0 * t_sec) * 0.38 +
+			sin(TAU * 890.0 * t_sec) * 0.28 +
+			sin(TAU * 1410.0 * t_sec) * 0.18
+		) * exp(-t_sec * 9.5)
+		var spark := randf_range(-0.32, 0.32) * exp(-t_sec * 24.0)
+		var sample := clampf((thud + clang + spark) * 0.212, -1.0, 1.0) # 25% of original (-12 dB)
+		data.encode_s16(i * 2, int(sample * 32767.0))
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = SAMPLE_RATE
+	wav.stereo = false
+	wav.data = data
+	return wav
+
+func _make_mjolnir_thunder() -> AudioStreamWAV:
+	# Deep rolling thunderclap + high-voltage electric arc crackles for Mjolnir 8m apex orb
+	var dur: float = 0.65
+	var count := int(dur * float(SAMPLE_RATE))
+	var data := PackedByteArray()
+	data.resize(count * 2)
+	var ph_boom := 0.0
+	var lp := 0.0
+	for i in count:
+		var t_sec: float = float(i) / float(SAMPLE_RATE)
+		var t: float = float(i) / float(count)
+		var bf := lerpf(120.0, 30.0, clampf(t * 1.8, 0.0, 1.0))
+		ph_boom += TAU * bf / float(SAMPLE_RATE)
+		var boom := sin(ph_boom) * exp(-t_sec * 5.2) * 0.68
+		var n := randf_range(-1.0, 1.0)
+		lp = lerpf(lp, n, 0.14)
+		var rumble := lp * exp(-t_sec * 3.8) * 0.72
+		var crack := (randf_range(-0.65, 0.65) if (t_sec < 0.12 or (t_sec > 0.19 and t_sec < 0.34)) and randf() < 0.04 else 0.0) * (1.0 - t * 0.6)
+		var sample := clampf((boom + rumble + crack) * 0.22, -1.0, 1.0) # 25% of original (-12 dB)
+		data.encode_s16(i * 2, int(sample * 32767.0))
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = SAMPLE_RATE
+	wav.stereo = false
+	wav.data = data
+	return wav
+
+func _make_dismember() -> AudioStreamWAV:
+	# Visceral limb-sever SFX: crisp bone snap + wet tearing rip + short low thud
+	var dur: float = 0.28
+	var count := int(dur * float(SAMPLE_RATE))
+	var data := PackedByteArray()
+	data.resize(count * 2)
+	var ph_thud := 0.0
+	var lp_wet := 0.0
+	for i in count:
+		var t_sec: float = float(i) / float(SAMPLE_RATE)
+		var t: float = float(i) / float(count)
+		# 1. Dry bone snap crack (first 40ms)
+		var snap := (randf_range(-1.0, 1.0) * 0.72 + sin(TAU * 420.0 * t_sec) * 0.35) * exp(-t_sec * 68.0)
+		# 2. Wet meaty tear (bandpass-filtered squelch sweep)
+		var n := randf_range(-1.0, 1.0)
+		var cut := lerpf(0.28, 0.08, t)
+		lp_wet = lerpf(lp_wet, n, cut)
+		var wet := lp_wet * sin(clampf(t_sec / 0.04, 0.0, 1.0) * PI * 0.5) * exp(-t_sec * 10.5) * 1.15
+		# 3. Short meaty low thud
+		var tf := lerpf(135.0, 48.0, clampf(t * 2.5, 0.0, 1.0))
+		ph_thud += TAU * tf / float(SAMPLE_RATE)
+		var thud := sin(ph_thud) * exp(-t_sec * 20.0) * 0.55
+		var sample := clampf((snap + wet + thud) * 0.85, -1.0, 1.0)
 		data.encode_s16(i * 2, int(sample * 32767.0))
 	var wav := AudioStreamWAV.new()
 	wav.format = AudioStreamWAV.FORMAT_16_BITS
