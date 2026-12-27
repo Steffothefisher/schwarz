@@ -888,7 +888,7 @@ static func _build_spiral(main: Node) -> void:
 	main._add_static_box(Vector3(0.0, 32.6, 78.7), Vector3(40.0, 1.4, 0.8), wall_mat)
 	main._add_static_box(Vector3(-19.6, 32.6, 64.0), Vector3(0.8, 1.4, 30.0), wall_mat)
 	main._add_static_box(Vector3(19.6, 32.6, 64.0), Vector3(0.8, 1.4, 30.0), wall_mat)
-	# 3 Glowing Hero Zipline Hook Anchors along front roof edge (easy [Z] snap from street!)
+	# 3 Glowing Hero Zipline Hook Anchors along front roof edge (easy [F] snap from street!)
 	_add_hook_anchor(main, Vector3(-8.0, 34.8, 77.2), Color(0.98, 0.84, 0.16))
 	_add_hook_anchor(main, Vector3(0.0, 34.8, 77.2), Color(0.28, 1.0, 0.72))
 	_add_hook_anchor(main, Vector3(8.0, 34.8, 77.2), Color(0.98, 0.84, 0.16))
@@ -896,7 +896,7 @@ static func _build_spiral(main: Node) -> void:
 	_add_light(main, Vector3(0.0, 39.0, 64.0), Color(0.85, 0.96, 1.0), 6.0, 46.0)
 	_add_light(main, Vector3(0.0, 35.5, 79.0), Color(0.28, 1.0, 0.72), 4.8, 28.0)
 	var zip_lbl := Label3D.new()
-	zip_lbl.text = "ZIPLINE [Z] — 40 GEGNER (LVL 1)"
+	zip_lbl.text = "ZIPLINE [F] — 40 GEGNER (LVL 1)"
 	zip_lbl.font_size = 64
 	zip_lbl.pixel_size = 0.018
 	zip_lbl.modulate = Color(0.28, 1.0, 0.72)

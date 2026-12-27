@@ -64,7 +64,7 @@ var floor_tier: int = 1 # 1..10 vertical scaling tier (Spiral Tower Onion-Layer 
 var dmg_mult: float = 1.0
 var hp: float = 80.0
 var weapon_boosted: bool = false
-var enemy_shield_mesh: MeshInstance3D = null
+var enemy_shield_mesh: Node3D = null
 var enemy_weapon_node: Node3D = null
 var heal_beam_mesh: MeshInstance3D = null
 var bomb_pack_mesh: MeshInstance3D = null
@@ -975,46 +975,12 @@ func _build_archetype_gear() -> void:
 		"super_heavy":
 			_attach_enemy_weapon("lmg.scn", 0.68, Vector3(0.38, 1.56, -0.58))
 		"shield_breacher":
-			# Tactical armored Riot Shield with ballistic viewport slit (blocks frontal torso shots; head/legs remain exposed!)
+			# Detailed procedural Tactical Ballistic Riot Shield (blocks frontal torso shots; head/legs remain exposed!)
 			_attach_enemy_weapon("pistol_ph.scn", 0.70, Vector3(0.36, 1.22, -0.38))
-			enemy_shield_mesh = MeshInstance3D.new()
-			var sh_plate := BoxMesh.new()
-			sh_plate.size = Vector3(0.76, 1.18, 0.07)
-			enemy_shield_mesh.mesh = sh_plate
-			var sh_mat := StandardMaterial3D.new()
-			sh_mat.albedo_color = Color(0.14, 0.18, 0.24)
-			sh_mat.metallic = 0.65
-			sh_mat.roughness = 0.34
-			sh_mat.emission_enabled = false
-			enemy_shield_mesh.material_override = sh_mat
+			const ShieldBuilder = preload("res://scripts/TacticalShieldBuilder.gd")
+			enemy_shield_mesh = ShieldBuilder.build(false)
 			# Pushed forward & slightly lower so heads/helmets NEVER clip through during walk/run/shield_idle!
 			enemy_shield_mesh.position = Vector3(-0.08, 0.94, -0.78)
-			# Ballistic tinted glass viewport window near the top
-			var vp := MeshInstance3D.new()
-			var vp_m := BoxMesh.new()
-			vp_m.size = Vector3(0.46, 0.18, 0.085)
-			vp.mesh = vp_m
-			var vp_mat := StandardMaterial3D.new()
-			vp_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-			vp_mat.albedo_color = Color(0.18, 0.46, 0.72, 0.55)
-			vp_mat.metallic = 0.4
-			vp_mat.roughness = 0.12
-			vp.material_override = vp_mat
-			vp.position = Vector3(0.0, 0.34, 0.0)
-			enemy_shield_mesh.add_child(vp)
-			# Subtle steel horizontal reinforcement bars
-			var bar_mat := StandardMaterial3D.new()
-			bar_mat.albedo_color = Color(0.28, 0.32, 0.38)
-			bar_mat.metallic = 0.85
-			bar_mat.roughness = 0.28
-			for by in [-0.46, 0.16, 0.50]:
-				var bar := MeshInstance3D.new()
-				var bm := BoxMesh.new()
-				bm.size = Vector3(0.80, 0.055, 0.09)
-				bar.mesh = bm
-				bar.material_override = bar_mat
-				bar.position = Vector3(0.0, by, 0.0)
-				enemy_shield_mesh.add_child(bar)
 			add_child(enemy_shield_mesh)
 		"katana_ninja":
 			# Real Styloo katana blade held forward!
@@ -2823,9 +2789,19 @@ func _physics_process(delta: float) -> void:
 				target_a = "schwarz/pistol_shoot"
 			elif telegraph_timer > 0.0 and move_spd <= 0.8 and anim_player.has_animation(&"schwarz/pistol_idle"):
 				target_a = "schwarz/pistol_idle"
-			# Grounding is now baked directly into schwarz_anim_lib.tres Hips POSITION_3D tracks (zero double-offset!)
+			# Grounding is baked into schwarz_anim_lib.tres Hips POSITION_3D tracks + runtime anti-clip floor clamp
 			if rig_root != null and enemy_type != "drone":
 				rig_root.position.y = lerpf(rig_root.position.y, 0.0, clampf(delta * 14.0, 0.0, 1.0))
+				if is_on_floor() and not dying and not target_a.begins_with("schwarz/crouch_") and cached_skel != null:
+					var min_fy: float = 999.0
+					for fbn in ["mixamorig_LeftFoot", "mixamorig_RightFoot", "mixamorig_LeftToeBase", "mixamorig_RightToeBase", "mixamorig_LeftToe_End", "mixamorig_RightToe_End"]:
+						var fbi: int = cached_skel.find_bone(fbn)
+						if fbi >= 0:
+							var fwy: float = (cached_skel.global_transform * cached_skel.get_bone_global_pose(fbi).origin).y
+							if fwy < min_fy:
+								min_fy = fwy
+					if min_fy < global_position.y:
+						rig_root.position.y += (global_position.y - min_fy)
 			if target_a != current_anim and anim_player.has_animation(target_a):
 				var blend_t := 0.40 if target_a.begins_with("schwarz/crouch_") else 0.10
 				anim_player.play(target_a, blend_t)

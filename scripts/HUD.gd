@@ -78,6 +78,8 @@ var debug_lbl: Label = null
 var weapon_buttons: Dictionary = {}
 var weapon_rotator_labels: Array[Label] = []
 var active_weapon_lbl: Label = null
+var active_weapon_box_style: StyleBoxFlat = null
+var active_weapon_cd_bar: ColorRect = null
 
 var start_overlay: PanelContainer
 var pause_overlay: PanelContainer
@@ -495,8 +497,22 @@ func _draw() -> void:
 			csb.set_border_width_all(1)
 			csb.set_corner_radius_all(5)
 			csb.set_content_margin_all(4)
+			active_weapon_box_style = csb
 			center_box.add_theme_stylebox_override("panel", csb)
-			center_box.add_child(rlbl)
+			var slot_stack := Control.new()
+			slot_stack.custom_minimum_size = Vector2(260, 28)
+			active_weapon_cd_bar = ColorRect.new()
+			active_weapon_cd_bar.color = Color(0.24, 0.88, 0.66, 0.55)
+			active_weapon_cd_bar.anchor_left = 0.0
+			active_weapon_cd_bar.anchor_top = 0.0
+			active_weapon_cd_bar.anchor_bottom = 1.0
+			active_weapon_cd_bar.anchor_right = 0.0
+			active_weapon_cd_bar.visible = false
+			active_weapon_cd_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			slot_stack.add_child(active_weapon_cd_bar)
+			rlbl.set_anchors_preset(Control.PRESET_FULL_RECT)
+			slot_stack.add_child(rlbl)
+			center_box.add_child(slot_stack)
 			dock.add_child(center_box)
 		else:
 			rlbl.custom_minimum_size = Vector2(168 if (si == 2 or si == 4) else (136 if (si == 1 or si == 5) else 112), 26)
@@ -536,7 +552,7 @@ func _draw() -> void:
 
 	pause_overlay = _make_overlay(
 		"PAUSE — MENU",
-		"WASD Move | MMB Zipline | Ctrl Crouch | Space x2 Wallrun | G Dodge\nF Gun-Fu | E Grenade | Shift/RMB BT | P Inf BT | O Auto | N Track | B Cam | H Heal",
+		"WASD Move | F Zipline | MMB Melee | Ctrl Crouch | Space x2 Wallrun | G Dodge\nZ Gun-Fu | E Grenade | Shift BT | P Inf BT | O Auto | N Track | B Cam | H Heal",
 		"RESUME",
 		func(): main_ref.set_paused(false),
 		true
@@ -1723,6 +1739,29 @@ func _process(delta: float) -> void:
 			ammo_lbl.text = "AMMO %d/%d" % [p.ammo, p.max_ammo]
 		ammo_lbl.add_theme_color_override("font_color", Color(0.92, 0.95, 1.0))
 	rockets_lbl.text = "RKT %d" % p.rockets
+	# Visual cooldown bar & bright/dark background on the bottom Throwing Knife slot!
+	if active_weapon_box_style != null and active_weapon_cd_bar != null:
+		if p.weapon == "knife":
+			if p.fire_cooldown <= 0.0:
+				active_weapon_box_style.bg_color = Color(0.24, 0.52, 0.44, 0.94)
+				active_weapon_box_style.border_color = Color(0.42, 1.0, 0.78, 0.95)
+				active_weapon_cd_bar.visible = false
+				if active_weapon_lbl != null:
+					active_weapon_lbl.add_theme_color_override("font_color", Color(0.95, 1.0, 0.98, 1.0))
+			else:
+				var prog: float = clampf(1.0 - (p.fire_cooldown / 0.8), 0.0, 1.0)
+				active_weapon_box_style.bg_color = Color(0.05, 0.06, 0.07, 0.92)
+				active_weapon_box_style.border_color = Color(0.22, 0.34, 0.30, 0.65)
+				active_weapon_cd_bar.visible = true
+				active_weapon_cd_bar.anchor_right = prog
+				if active_weapon_lbl != null:
+					active_weapon_lbl.add_theme_color_override("font_color", Color(0.76, 0.84, 0.82, 0.92))
+		else:
+			active_weapon_box_style.bg_color = Color(0.10, 0.14, 0.14, 0.78)
+			active_weapon_box_style.border_color = Color(0.28, 1.0, 0.72, 0.45)
+			active_weapon_cd_bar.visible = false
+			if active_weapon_lbl != null:
+				active_weapon_lbl.add_theme_color_override("font_color", Color(0.28, 1.0, 0.72, 1.0))
 	grenades_lbl.text = "GRN %d" % p.grenades
 	pk_lbl.text = "MED %d" % p.painkillers
 	wave_lbl.text = "W%d" % main_ref.wave

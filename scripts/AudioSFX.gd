@@ -78,7 +78,8 @@ func _ready() -> void:
 	clips["consume"] = _make_synth(0.28, 160.0, 420.0, 0.24, "sine")
 	clips["reload"] = _make_synth(0.14, 340.0, 490.0, 0.16, "square")
 	clips["heal"] = _make_synth(0.24, 480.0, 740.0, 0.2, "sine")
-	clips["footstep"] = _make_synth(0.055, 145.0, 72.0, 0.1, "noise_mix")
+	clips["footstep"] = _make_boot_footstep(false)
+	clips["footstep_grass"] = _make_boot_footstep(true)
 	clips["ricochet"] = _make_metallic_ricochet()
 	clips["glass_break"] = _make_synth(0.22, 880.0, 240.0, 0.16, "noise_mix")
 	clips["molotov_hit"] = _make_molotov_hit()
@@ -425,6 +426,40 @@ func _make_club_track(info: Dictionary) -> AudioStreamWAV:
 	return wav
 
 
+
+func _make_boot_footstep(is_grass: bool) -> AudioStreamWAV:
+	var rate := 22050
+	var dur := 0.145 if not is_grass else 0.165
+	var samples := int(rate * dur)
+	var data := PackedByteArray()
+	data.resize(samples * 2)
+	var phase := 0.0
+	var lp := 0.0
+	var lp_alpha := 0.18 if is_grass else 0.34
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4049 if is_grass else 2029
+	for i in range(samples):
+		var t := float(i) / float(rate)
+		var u := t / dur
+		# 1. Deep heel thud (boot hitting marble/concrete or earth)
+		var f_thud := lerpf(108.0 if is_grass else 132.0, 44.0, pow(u, 0.55))
+		phase += TAU * f_thud / float(rate)
+		var thud_env := exp(-t * (26.0 if is_grass else 34.0))
+		var thud := sin(phase) * thud_env * (0.48 if is_grass else 0.62)
+		# 2. Filtered sole grit / grass crunch
+		var wn := rng.randf_range(-1.0, 1.0)
+		lp += (wn - lp) * lp_alpha
+		var grit_env := sin(minf(1.0, u * 3.8) * PI * 0.5) * exp(-t * (18.0 if is_grass else 28.0))
+		var grit := lp * grit_env * (0.68 if is_grass else 0.42)
+		var v := clampf((thud + grit) * 0.58, -1.0, 1.0)
+		var s := int(v * 32767.0)
+		data[i * 2] = s & 0xFF
+		data[i * 2 + 1] = (s >> 8) & 0xFF
+	var w := AudioStreamWAV.new()
+	w.format = AudioStreamWAV.FORMAT_16_BITS
+	w.mix_rate = rate
+	w.data = data
+	return w
 
 func _make_silenced_shot() -> AudioStreamWAV:
 	# Authentic muffled silenced pistol "pff-t!" (tight air puff + damped slide thump)

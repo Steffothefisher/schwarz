@@ -107,7 +107,7 @@ const WEAPON_DESC_EN := {
 	"landshark_sticky": "Sticks to any foe or boss and triggers shark panic.",
 	"melee_fists": "Fast martial-arts combo strikes at close range.",
 	"dualswords": "Twin blades with auto-deflect against gunfire.",
-	"riot_shield": "Hold right-click to block; attack to dash 3 meters.",
+	"riot_shield": "Auto-blocks frontal shots; attack to dash & sever.",
 }
 
 func unlock_next_spiral_weapon_info() -> Dictionary:
@@ -186,6 +186,17 @@ var sword_deflect_timer: float = 0.0
 var sword_deflect_side: float = 1.0
 var sword_combo_idx: int = 0
 var melee_combo_idx: int = 0
+var melee_windup_timer: float = 0.0
+var melee_active_timer: float = 0.0
+var melee_active_duration: float = 0.45
+var melee_active_dmg: float = 42.0
+var melee_active_radius: float = 0.5
+var melee_active_clip: String = ""
+var melee_hit_enemies: Array = []
+var shield_hit_enemies: Array = []
+var debug_melee_hitbox: bool = false
+var martial_arts_hitbox_mesh: MeshInstance3D = null
+var martial_arts_hitbox_mat: StandardMaterial3D = null
 var used_ninja_jump: bool = false
 var pending_throw_timer: float = 0.0
 var pending_throw_cb: Callable = Callable()
@@ -301,7 +312,7 @@ var left_pistol_model: Node3D = null
 var right_pistol_model: Node3D = null
 var left_sword_mesh: MeshInstance3D = null
 var right_sword_mesh: MeshInstance3D = null
-var riot_shield_mesh: MeshInstance3D = null
+var riot_shield_mesh: Node3D = null
 var bow_mesh: Node3D = null
 var sticky_mesh: Node3D = null
 var fc_weapon_models: Dictionary = {} # weapon_id -> Node3D (CC0 PBR weapon scenes)
@@ -309,6 +320,15 @@ var fc_weapon_scales: Dictionary = {} # weapon_id -> constant scale (never read 
 var shield_raised: bool = false
 var shield_dash_timer: float = 0.0
 var shield_dash_dir: Vector3 = Vector3.ZERO
+var shield_throw_active: bool = false
+var shield_throw_t: float = 0.0
+var shield_throw_duration: float = 0.34
+var shield_throw_start: Vector3 = Vector3.ZERO
+var shield_throw_dir: Vector3 = Vector3.FORWARD
+var shield_throw_right: Vector3 = Vector3.RIGHT
+var shield_throw_spin: float = 0.0
+var shield_throw_hit_out: Array = []
+var shield_throw_hit_back: Array = []
 var rocket_model: Node3D = null
 var left_leg: Node3D = null
 var right_leg: Node3D = null
@@ -573,25 +593,9 @@ func _build_articulated_rig() -> void:
 			fc_weapon_models[wid] = wnode
 			fc_weapon_scales[wid] = float(spec[1])
 
-	# Iconic blue 5-sided pentagonal Riot Shield (visible when weapon == "riot_shield")
-	riot_shield_mesh = MeshInstance3D.new()
-	var sh_cyl := CylinderMesh.new()
-	sh_cyl.radial_segments = 5 # 5-sided pentagon shield!
-	sh_cyl.top_radius = 0.64
-	sh_cyl.bottom_radius = 0.64
-	sh_cyl.height = 0.08
-	riot_shield_mesh.mesh = sh_cyl
-	var sh_mat := StandardMaterial3D.new()
-	sh_mat.albedo_color = Color(0.14, 0.48, 0.98)
-	sh_mat.metallic = 0.55
-	sh_mat.roughness = 0.22
-	sh_mat.emission_enabled = true
-	sh_mat.emission = Color(0.18, 0.58, 1.0)
-	sh_mat.emission_energy_multiplier = 0.55
-	sh_mat.rim_enabled = true
-	sh_mat.rim = 0.85
-	riot_shield_mesh.material_override = sh_mat
-	riot_shield_mesh.rotation_degrees = Vector3(90.0, 0.0, 18.0) # Pointy pentagon tip upward/downward upright!
+	# Detailed procedural Tactical Ballistic Riot Shield (steel frame, recessed glass viewport, rivets, rear grip/straps)
+	const ShieldBuilder = preload("res://scripts/TacticalShieldBuilder.gd")
+	riot_shield_mesh = ShieldBuilder.build(true)
 	riot_shield_mesh.position = Vector3(-0.38, 1.15, -0.78)
 	riot_shield_mesh.visible = false
 	add_child(riot_shield_mesh)
@@ -750,6 +754,27 @@ void fragment() {
 	zip_hook_mesh = _build_grapple_hook_mesh()
 	zip_hook_mesh.visible = false
 	get_parent().add_child.call_deferred(zip_hook_mesh)
+
+	# Martial Arts ("melee_fists") dynamic limb-tracked hitbox: blue sphere, 90% transparent, radius 0.5m
+	martial_arts_hitbox_mesh = MeshInstance3D.new()
+	martial_arts_hitbox_mesh.name = "MartialArtsHitbox"
+	var hb_sphere := SphereMesh.new()
+	hb_sphere.radius = 0.5
+	hb_sphere.height = 1.0
+	hb_sphere.radial_segments = 24
+	hb_sphere.rings = 14
+	martial_arts_hitbox_mesh.mesh = hb_sphere
+	martial_arts_hitbox_mesh.position = Vector3(0.0, 1.3, -0.5)
+	martial_arts_hitbox_mat = StandardMaterial3D.new()
+	martial_arts_hitbox_mat.albedo_color = Color(0.15, 0.50, 1.0, 0.10) # Blue, 90% transparent
+	martial_arts_hitbox_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	martial_arts_hitbox_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	martial_arts_hitbox_mat.cull_mode = BaseMaterial3D.CULL_BACK
+	martial_arts_hitbox_mat.render_priority = 1
+	martial_arts_hitbox_mesh.material_override = martial_arts_hitbox_mat
+	martial_arts_hitbox_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	martial_arts_hitbox_mesh.visible = false
+	add_child(martial_arts_hitbox_mesh)
 
 func _build_grapple_hook_mesh() -> Node3D:
 	var h := Node3D.new()
@@ -991,7 +1016,7 @@ func _setup_animation_tree(model: Node3D, ap: AnimationPlayer) -> void:
 
 	# Properly world-delta retargeted Quaternius UAL1/UAL2 clips (aligned to Character -90X & 180Y facing!)
 	var idle_clip: StringName = &"Idle" if ap.has_animation(&"Idle") else (&"schwarz/pistol_idle" if ap.has_animation(&"schwarz/pistol_idle") else &"schwarz/jog")
-	var walk_clip: StringName = &"Walk" if ap.has_animation(&"Walk") else idle_clip
+	var walk_clip: StringName = &"schwarz/jog" if ap.has_animation(&"schwarz/jog") else (&"schwarz/walk" if ap.has_animation(&"schwarz/walk") else (&"Walk" if ap.has_animation(&"Walk") else idle_clip))
 	var run_clip: StringName = &"schwarz/jog" if ap.has_animation(&"schwarz/jog") else (&"Run" if ap.has_animation(&"Run") else walk_clip)
 	var str_f: StringName = &"schwarz/jog" if ap.has_animation(&"schwarz/jog") else run_clip
 	var str_b: StringName = &"schwarz/strafe_back" if ap.has_animation(&"schwarz/strafe_back") else walk_clip
@@ -1446,10 +1471,11 @@ func select_weapon(w: String) -> void:
 		var wn: Node3D = fc_weapon_models[wid]
 		if is_instance_valid(wn):
 			wn.visible = (wid == w)
+	var w_is_no_pistol := (w in ["melee_fists", "riot_shield", "bow", "knife", "shuriken", "boomerang", "molotov", "force_push"])
 	if left_pistol_model != null:
-		left_pistol_model.visible = (not w_is_heavy and not w_is_swords and not w_is_sticky and not has_fc_model)
+		left_pistol_model.visible = (not w_is_heavy and not w_is_swords and not w_is_sticky and not w_is_no_pistol and not has_fc_model)
 	if right_pistol_model != null:
-		right_pistol_model.visible = (not w_is_heavy and not w_is_swords and not w_is_sticky and not has_fc_model)
+		right_pistol_model.visible = (not w_is_heavy and not w_is_swords and not w_is_sticky and not w_is_no_pistol and not has_fc_model)
 	if rocket_model != null:
 		rocket_model.visible = (w_is_heavy and not has_fc_model)
 	if left_sword_mesh != null:
@@ -1577,8 +1603,8 @@ const DEFAULT_KEY_BINDINGS := {
 	"shootdodge": KEY_G,
 	"reload": KEY_R,
 	"grenade": KEY_E,
-	"zipline": KEY_Z,
-	"gunfu": KEY_F,
+	"zipline": KEY_F,
+	"gunfu": KEY_Z,
 	"quick_melee": KEY_V,
 	"shoulder": KEY_Q,
 	"throw_weapon": KEY_T,
@@ -1739,8 +1765,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		cam_pitch = clampf(cam_pitch - event.relative.y * 0.0022 * sens, -1.05, 1.05)
 
 	if event is InputEventMouseButton and event.pressed:
-		if event.button_index == MOUSE_BUTTON_MIDDLE:
-			_toggle_zipline()
+		if event.button_index == MOUSE_BUTTON_RIGHT and weapon == "riot_shield":
+			_trigger_shield_boomerang()
+		elif event.button_index == MOUSE_BUTTON_MIDDLE:
+			_trigger_quick_melee()
 		elif event.button_index == MOUSE_BUTTON_WHEEL_UP:
 			_cycle_weapon(-1)
 		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
@@ -1767,9 +1795,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			toggle_infinite_bt()
 		elif kc == int(key_bindings.get("heal", KEY_H)):
 			_use_painkiller()
-		elif kc == int(key_bindings.get("zipline", KEY_Z)):
+		elif kc == int(key_bindings.get("zipline", KEY_F)):
 			_toggle_zipline()
-		elif kc == int(key_bindings.get("gunfu", KEY_F)):
+		elif kc == int(key_bindings.get("gunfu", KEY_Z)):
 			_trigger_gunfu()
 		elif kc == int(key_bindings.get("quick_melee", KEY_V)):
 			_trigger_quick_melee()
@@ -1803,6 +1831,10 @@ func _unhandled_input(event: InputEvent) -> void:
 					select_weapon("harpoon")
 				KEY_O:
 					toggle_infinite_fire()
+				KEY_F8:
+					debug_melee_hitbox = not debug_melee_hitbox
+					if main_ref != null and main_ref.has_method("show_banner"):
+						main_ref.show_banner("MELEE HITBOX: ON [F8]" if debug_melee_hitbox else "MELEE HITBOX: OFF [F8]", Color(0.28, 1.0, 0.72) if debug_melee_hitbox else Color(0.75, 0.85, 0.92))
 				KEY_F10:
 					autopilot_enabled = not autopilot_enabled
 					if not autopilot_enabled:
@@ -2012,6 +2044,37 @@ func _trigger_slide() -> void:
 	main_ref.show_banner("MARBLE SLIDE!", Color(0.42, 0.92, 0.72))
 	main_ref.spawn_smoke_puff(global_position + Vector3(0, 0.2, 0), 0.7, Color(0.85, 0.88, 0.86, 0.45))
 
+func _get_active_melee_limb_pos() -> Vector3:
+	var fwd := -global_transform.basis.z
+	fwd.y = 0.0
+	fwd = fwd.normalized() if fwd.length_squared() > 0.001 else Vector3(0.0, 0.0, -1.0)
+	if player_skel == null:
+		return global_position + Vector3(0.0, 1.3, 0.0) + fwd * 0.5
+	var candidates: Array[String] = []
+	if melee_active_clip == "punch_jab":
+		candidates = ["mixamorig_LeftHand", "mixamorig_LeftHandMiddle1", "mixamorig_RightHand"]
+	elif melee_active_clip == "punch_cross":
+		candidates = ["mixamorig_RightHand", "mixamorig_RightHandMiddle1", "mixamorig_LeftHand"]
+	elif melee_active_clip == "gunfu_kick":
+		candidates = ["mixamorig_RightFoot", "mixamorig_RightToeBase", "mixamorig_LeftFoot", "mixamorig_LeftToeBase"]
+	elif melee_active_clip.begins_with("sword_"):
+		candidates = ["mixamorig_RightHand", "mixamorig_LeftHand", "mixamorig_RightHandMiddle1", "mixamorig_LeftHandMiddle1"]
+	else:
+		candidates = ["mixamorig_LeftHand", "mixamorig_RightHand", "mixamorig_LeftFoot", "mixamorig_RightFoot", "mixamorig_LeftToeBase", "mixamorig_RightToeBase"]
+	var best_score := -999.0
+	var best_pos := global_position + Vector3(0.0, 1.3, 0.0) + fwd * 0.5
+	var prefer_highest: bool = (melee_active_clip == "gunfu_kick")
+	for bname in candidates:
+		var bi := player_skel.find_bone(bname)
+		if bi >= 0:
+			var bp := player_skel.global_transform * player_skel.get_bone_global_pose(bi).origin
+			# For gunfu_kick, pick the raised kicking foot (y) instead of the planted standing foot!
+			var score: float = (bp.y - global_position.y) if prefer_highest else (bp - global_position).dot(fwd)
+			if score > best_score:
+				best_score = score
+				best_pos = bp
+	return best_pos
+
 func _trigger_quick_melee() -> void:
 	if gunfu_cooldown > 0.0:
 		return
@@ -2023,13 +2086,18 @@ func _trigger_quick_melee() -> void:
 	if anim_player != null and anim_player.has_animation("schwarz/" + chosen):
 		clip_len = anim_player.get_animation("schwarz/" + chosen).length
 	gunfu_cooldown = clip_len # Lock next melee until current animation finishes!
+	melee_active_clip = chosen
+	melee_active_dmg = 65.0 if chosen == "gunfu_kick" else 42.0
+	melee_active_radius = 0.5
+	melee_windup_timer = 0.10 # Animation starts FIRST, then hitbox turns active (orange-red)!
+	melee_active_duration = clip_len * 0.55
+	melee_active_timer = 0.0
+	melee_hit_enemies.clear()
 	var fwd := -global_transform.basis.z
 	velocity += fwd * 4.5
-	recoil = 0.32
-	shake = maxf(shake, 0.10)
+	recoil = 0.28
+	shake = maxf(shake, 0.08)
 	main_ref.play_sfx("claw")
-	main_ref.spawn_shockwave(global_position + Vector3(0, 1.1, 0) + fwd * 1.4, Color(0.98, 0.78, 0.22), 2.2)
-	main_ref.melee_damage(global_position + fwd * 1.6, 3.4, 65.0 if chosen == "gunfu_kick" else 42.0)
 
 func _trigger_gunfu() -> void:
 	if gunfu_cooldown > 0.0:
@@ -2040,9 +2108,33 @@ func _trigger_gunfu() -> void:
 	var fwd := -global_transform.basis.z
 	velocity += fwd * 5.0
 	play_action_anim("gunfu_kick")
+	# Unified dynamic limb-tracked Gun-Fu kick: animation windup first, then active 0.5m foot hitbox!
+	melee_active_clip = "gunfu_kick"
+	melee_active_dmg = 65.0
+	melee_active_radius = 0.5
+	melee_windup_timer = 0.14
+	melee_active_duration = 0.52
+	melee_active_timer = 0.0
+	melee_hit_enemies.clear()
 	main_ref.play_sfx("claw")
-	main_ref.spawn_shockwave(global_position + Vector3(0, 1.1, 0) + fwd * 1.4, Color(0.98, 0.72, 0.18), 2.5)
-	main_ref.gunfu_strike(global_position, fwd)
+
+func _trigger_shield_boomerang() -> void:
+	if shield_throw_active or weapon != "riot_shield":
+		return
+	shield_throw_active = true
+	shield_throw_t = 0.0
+	shield_throw_spin = 0.0
+	shield_throw_start = global_position + Vector3(0.0, 1.22, 0.0)
+	var aim_fwd := -global_transform.basis.z
+	aim_fwd.y = 0.0
+	shield_throw_dir = aim_fwd.normalized() if aim_fwd.length_squared() > 0.001 else Vector3(0.0, 0.0, -1.0)
+	shield_throw_right = shield_throw_dir.cross(Vector3.UP).normalized()
+	shield_throw_hit_out.clear()
+	shield_throw_hit_back.clear()
+	play_action_anim("throw")
+	if main_ref != null:
+		main_ref.play_sfx("claw")
+		main_ref.show_banner("SHIELD BOOMERANG!", Color(0.28, 0.82, 1.0))
 
 func _throw_weapon() -> void:
 	if throw_cooldown > 0.0:
@@ -2273,7 +2365,7 @@ func _handle_attack() -> void:
 		if not infinite_fire and ammo == 0:
 			_start_reload()
 	elif weapon == "knife":
-		fire_cooldown = 2.0 # Max 1 throwing knife every 2 seconds!
+		fire_cooldown = 0.8 # Max 1 throwing knife every 0.8 seconds (instant reset on headshot!)
 		recoil = 0.38
 		shake = maxf(shake, 0.06)
 		main_ref.play_sfx("claw")
@@ -2612,17 +2704,23 @@ func _physics_process(delta: float) -> void:
 		shake = maxf(shake, 0.12)
 		var combo_clips := ["sword_slash_l", "sword_slash_r", "sword_slash_c", "sword_combo"]
 		var chosen_sw: String = combo_clips[sword_combo_idx % combo_clips.size()]
+		# Step 1: Play sword animation FIRST; attack hitbox activates after windup!
 		play_action_anim(chosen_sw)
 		sword_combo_idx += 1
-		var sw_len := 3.000
+		var sw_len := 1.05
 		if anim_player != null and anim_player.has_animation("schwarz/" + chosen_sw):
-			sw_len = anim_player.get_animation("schwarz/" + chosen_sw).length
-		fire_cooldown = sw_len # Lock next swing until current sword animation finishes!
+			sw_len = minf(anim_player.get_animation("schwarz/" + chosen_sw).length, 1.05)
+		fire_cooldown = maxf(0.55, sw_len * 0.78)
+		melee_active_clip = chosen_sw
+		melee_active_dmg = 95.0
+		melee_active_radius = 0.75
+		melee_windup_timer = 0.18 # Animation plays FIRST before blade hitbox activates
+		melee_active_duration = 0.42
+		melee_active_timer = 0.0
+		melee_hit_enemies.clear()
 		var fwd := -global_transform.basis.z
 		velocity += fwd * 7.5
 		main_ref.play_sfx("claw")
-		main_ref.spawn_shockwave(origin + fwd * 1.9, Color(0.22, 1.0, 0.72), 3.6)
-		main_ref.melee_damage(global_position, 4.6, 95.0)
 	elif weapon == "melee_fists":
 		_trigger_quick_melee()
 	elif weapon == "riot_shield":
@@ -2633,12 +2731,12 @@ func _physics_process(delta: float) -> void:
 		fwd_s.y = 0.0
 		fwd_s = fwd_s.normalized() if fwd_s.length_squared() > 0.01 else Vector3(0, 0, -1)
 		shield_dash_dir = fwd_s
-		shield_dash_timer = 0.18 # Moves player cleanly ~3.0 meters forward! (16.7 m/s * 0.18s ≈ 3.0m)
+		shield_dash_timer = 0.22 # Live charge forward; dismembers enemies on impact!
+		shield_hit_enemies.clear()
 		play_action_anim("shield_dash")
 		main_ref.play_sfx("wall_kick")
-		main_ref.spawn_shockwave(origin + fwd_s * 1.8, Color(0.18, 0.58, 1.0), 3.6)
-		main_ref.melee_damage(global_position + fwd_s * 2.2, 4.0, 85.0)
-		main_ref.show_banner("SHIELD DASH 3m!", Color(0.28, 0.68, 0.98))
+		main_ref.spawn_shockwave(origin + fwd_s * 1.4, Color(0.18, 0.58, 1.0), 2.8)
+		main_ref.show_banner("SHIELD DASH!", Color(0.28, 0.68, 0.98))
 	elif weapon == "force_push":
 		fire_cooldown = 0.48
 		recoil = 0.35
@@ -2812,6 +2910,42 @@ func _physics_process(delta: float) -> void:
 	shake = maxf(0.0, shake - raw_dt * 1.8)
 	wall_kick_lock = maxf(0.0, wall_kick_lock - raw_dt)
 	gunfu_cooldown = maxf(0.0, gunfu_cooldown - raw_dt)
+	# Dynamic windup -> active window for Martial Arts, Dual Swords & Gun-Fu!
+	if melee_windup_timer > 0.0:
+		melee_windup_timer = maxf(0.0, melee_windup_timer - raw_dt)
+		if melee_windup_timer <= 0.0:
+			melee_active_timer = melee_active_duration
+	var strike_pos: Vector3 = _get_active_melee_limb_pos()
+	if melee_active_timer > 0.0:
+		melee_active_timer = maxf(0.0, melee_active_timer - raw_dt)
+		var m_fwd := -global_transform.basis.z
+		m_fwd.y = 0.0
+		m_fwd = m_fwd.normalized() if m_fwd.length_squared() > 0.001 else Vector3(0.0, 0.0, -1.0)
+		main_ref.melee_damage_dynamic(strike_pos, melee_active_radius, melee_active_dmg, m_fwd, melee_hit_enemies)
+		if melee_active_timer <= 0.0:
+			melee_active_clip = ""
+	# Live Riot Shield dash impact -> direct limb dismemberment!
+	if shield_dash_timer > 0.0:
+		var sh_fwd := shield_dash_dir.normalized() if shield_dash_dir.length_squared() > 0.001 else (-global_transform.basis.z)
+		main_ref.shield_dash_hit(global_position + sh_fwd * 0.85 + Vector3(0.0, 1.15, 0.0), 0.95, 95.0, sh_fwd, shield_hit_enemies)
+	if martial_arts_hitbox_mesh != null:
+		var is_swinging: bool = (melee_windup_timer > 0.0 or melee_active_timer > 0.0)
+		var show_ma_hb: bool = debug_melee_hitbox and (weapon in ["melee_fists", "dualswords"] or is_swinging)
+		martial_arts_hitbox_mesh.visible = show_ma_hb
+		if show_ma_hb:
+			martial_arts_hitbox_mesh.global_position = strike_pos
+			var target_r: float = melee_active_radius if is_swinging else 0.5
+			martial_arts_hitbox_mesh.scale = Vector3.ONE * (target_r / 0.5)
+			if martial_arts_hitbox_mat != null:
+				if melee_active_timer > 0.0:
+					# ACTIVE HIT FRAME: bright glowing orange-red!
+					martial_arts_hitbox_mat.albedo_color = Color(1.0, 0.22, 0.12, 0.42)
+				elif melee_windup_timer > 0.0:
+					# WINDUP: yellow warning before hit activates!
+					martial_arts_hitbox_mat.albedo_color = Color(1.0, 0.85, 0.15, 0.26)
+				else:
+					# INACTIVE / IDLE: dim cool blue!
+					martial_arts_hitbox_mat.albedo_color = Color(0.15, 0.45, 0.90, 0.08)
 	throw_cooldown = maxf(0.0, throw_cooldown - raw_dt)
 	if throw_anim_boost_timer > 0.0:
 		throw_anim_boost_timer = maxf(0.0, throw_anim_boost_timer - raw_dt)
@@ -3121,7 +3255,8 @@ func _physics_process(delta: float) -> void:
 		footstep_timer -= player_dt
 		if footstep_timer <= 0.0:
 			footstep_timer = 0.34 if move_spd > 7.5 else 0.46
-			main_ref.play_sfx("footstep")
+			var step_sfx := "footstep_grass" if (main_ref != null and "current_level" in main_ref and main_ref.current_level == "alpine") else "footstep"
+			main_ref.play_sfx(step_sfx)
 	else:
 		cam_pivot.position.y = lerpf(cam_pivot.position.y, 1.65 + target_cam_y_boost, minf(1.0, raw_dt * 12.0))
 
@@ -3244,15 +3379,26 @@ func _physics_process(delta: float) -> void:
 	else:
 		# Momentum-driven lean/tilt into turns & strafes (uses quaternion so scale stays intact!)
 		var lvel := global_transform.basis.inverse() * Vector3(velocity.x, 0.0, velocity.z)
-		var lean_z := clampf(-lvel.x * 0.02, -0.18, 0.18)
-		var lean_x := clampf(lvel.z * 0.015, -0.16, 0.16)
+		var lean_z := clampf(-lvel.x * 0.015, -0.14, 0.14)
+		var lean_x := 0.0 # Keep head level during upright fwd/bwd locomotion
 		var base_rx := deg_to_rad(-52.0) if shootdodge_timer > 0.0 else (deg_to_rad(-36.0) if slide_timer > 0.0 else (deg_to_rad(-12.0) if wall_running else lean_x))
 		var target_q := Quaternion.from_euler(Vector3(base_rx, 0.0, lean_z))
 		rig_root.quaternion = rig_root.quaternion.slerp(target_q, minf(1.0, raw_dt * 11.0))
 		var rest_y: float = -0.68 if current_anim_state == "slide" else (-0.28 if current_anim_state == "crouch" else 0.0)
 		rig_root.position.y = lerpf(rig_root.position.y, rest_y, minf(1.0, raw_dt * 14.0))
-	# Smooth blue 5-sided Riot Shield raise (RMB) & 3m dash (LMB)
-	shield_raised = (weapon == "riot_shield" and _is_alt_held())
+		# Runtime anti-clip floor clamp during standing BlendSpace2D transitions
+		if is_on_floor() and player_skel != null and current_anim_state not in ["crouch", "slide", "roll"] and shootdodge_timer <= 0.0:
+			var min_fy: float = 999.0
+			for fbn in ["mixamorig_LeftFoot", "mixamorig_RightFoot", "mixamorig_LeftToeBase", "mixamorig_RightToeBase", "mixamorig_LeftToe_End", "mixamorig_RightToe_End"]:
+				var fbi: int = player_skel.find_bone(fbn)
+				if fbi >= 0:
+					var fwy: float = (player_skel.global_transform * player_skel.get_bone_global_pose(fbi).origin).y
+					if fwy < min_fy:
+						min_fy = fwy
+			if min_fy < global_position.y:
+				rig_root.position.y += (global_position.y - min_fy)
+	# Riot Shield is always raised/blocking by default whenever equipped (unless currently thrown!)
+	shield_raised = (weapon == "riot_shield" and not shield_throw_active)
 	# Snap active world-scale weapons directly into the animated hand bones (position + full hand rotation, true 1.0m scale!)
 	if right_hand_attach != null and is_instance_valid(right_hand_attach):
 		var rh_pos := right_hand_attach.global_position
@@ -3288,10 +3434,60 @@ func _physics_process(delta: float) -> void:
 				bow_mesh.global_transform = Transform3D(bw_basis, left_hand_attach.global_position - global_transform.basis.z * 0.14)
 
 	if riot_shield_mesh != null:
-		riot_shield_mesh.visible = (weapon == "riot_shield")
-		if riot_shield_mesh.visible:
-			var target_sh_pos := Vector3(0.0, 1.22, -0.92) if shield_raised else Vector3(-0.42, 1.12, -0.74)
-			riot_shield_mesh.position = riot_shield_mesh.position.lerp(target_sh_pos, minf(1.0, raw_dt * 16.0))
+		riot_shield_mesh.visible = (weapon == "riot_shield" or shield_throw_active)
+		if shield_throw_active:
+			shield_throw_t += raw_dt / maxf(0.1, shield_throw_duration)
+			var u := clampf(shield_throw_t, 0.0, 1.0)
+			# Smooth boomerang ellipse: reaches 4.5m straight out at u=0.5, curves right back to player hand at u=1.0!
+			var forward_dist: float = sin(u * PI) * 4.5
+			var curve_side: float = sin(u * TAU) * 0.75
+			var home := global_position + Vector3(0.0, 1.22, 0.0)
+			var base_p := shield_throw_start.lerp(home, u)
+			var fly_pos := base_p + shield_throw_dir * forward_dist + shield_throw_right * curve_side
+			riot_shield_mesh.global_position = fly_pos
+			shield_throw_spin += raw_dt * 26.0
+			# Flat spinning discus pose like Captain America's shield!
+			riot_shield_mesh.global_basis = Basis(Vector3.UP, shield_throw_spin) * Basis(Vector3.RIGHT, deg_to_rad(90.0))
+			# Live hit detection: once outbound (u <= 0.5), once returning (u > 0.5)
+			if main_ref != null and "enemies" in main_ref:
+				var hit_list: Array = shield_throw_hit_out if u <= 0.5 else shield_throw_hit_back
+				for e in main_ref.enemies:
+					if not is_instance_valid(e) or e.dying or (e in hit_list):
+						continue
+					var ep: Vector3 = e.global_position
+					var closest := Vector3(ep.x, clampf(fly_pos.y, ep.y + 0.15, ep.y + 1.75), ep.z)
+					if fly_pos.distance_to(closest) <= 1.05:
+						hit_list.append(e)
+						e.stun_timer = maxf(e.stun_timer, 0.7)
+						var push_d := shield_throw_dir if u <= 0.5 else -shield_throw_dir
+						e.velocity += push_d * 7.5 + Vector3(0.0, 1.2, 0.0)
+						if "stumble_timer" in e:
+							e.stumble_timer = maxf(e.stumble_timer, 0.5)
+						main_ref.spawn_shockwave(fly_pos, Color(0.28, 0.82, 1.0), 1.8)
+						main_ref.play_sfx("claw")
+						shake = maxf(shake, 0.14)
+						e.take_damage(75.0, false, Vector3(fly_pos.x, ep.y + 1.25, fly_pos.z), push_d)
+			if u >= 0.92:
+				shield_throw_active = false
+				shield_throw_t = 0.0
+				shield_raised = (weapon == "riot_shield")
+				var snap_basis := global_transform.basis.orthonormalized()
+				riot_shield_mesh.global_position = global_position + snap_basis * Vector3(0.0, 1.18, -0.72)
+				riot_shield_mesh.global_basis = snap_basis
+		elif riot_shield_mesh.visible:
+			var sh_basis := global_transform.basis.orthonormalized()
+			if shield_raised:
+				var raised_pos := global_position + sh_basis * Vector3(0.0, 1.18, -0.72)
+				riot_shield_mesh.global_position = riot_shield_mesh.global_position.lerp(raised_pos, minf(1.0, raw_dt * 16.0))
+				riot_shield_mesh.global_basis = sh_basis
+			elif left_hand_attach != null and is_instance_valid(left_hand_attach):
+				# Grip the rear handle cleanly with the player's animated left hand!
+				var grip_pos := left_hand_attach.global_position + sh_basis * Vector3(-0.08, -0.02, -0.20)
+				riot_shield_mesh.global_position = grip_pos
+				riot_shield_mesh.global_basis = sh_basis
+			else:
+				riot_shield_mesh.position = riot_shield_mesh.position.lerp(Vector3(-0.34, 1.10, -0.48), minf(1.0, raw_dt * 16.0))
+				riot_shield_mesh.basis = Basis.IDENTITY
 	if shield_dash_timer > 0.0:
 		var hit_enemy_dash := false
 		if main_ref != null and "enemies" in main_ref:

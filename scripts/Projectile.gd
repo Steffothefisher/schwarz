@@ -71,7 +71,7 @@ func setup(p_kind: String, p_origin: Vector3, p_vel: Vector3, p_from_player: boo
 		life = 2.6
 		_build_knife_visual()
 	elif kind == "boomerang":
-		life = 2.8
+		life = 1.96 # -30% flight duration (was 2.8)
 		_build_boomerang_visual()
 	elif kind == "molotov":
 		life = 4.0
@@ -736,7 +736,7 @@ func _physics_process(delta: float) -> void:
 			visual_mesh.rotation = Vector3(-(PI + (knife_dist_traveled / 10.0) * TAU), 0.0, PI * 0.5)
 	elif kind == "boomerang":
 		rotate_y(24.0 * delta)
-		if not returning and life < 2.15:
+		if not returning and life < 1.505: # -30% outbound time: 0.455s (was 0.65s)
 			returning = true
 			hit_ids.clear()
 		if returning and main_ref.player != null:

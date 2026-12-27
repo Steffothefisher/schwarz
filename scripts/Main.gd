@@ -3020,9 +3020,67 @@ func spawn_fire_pool(pos: Vector3) -> void:
 
 func melee_damage(pos: Vector3, radius: float, dmg: float) -> void:
 	for e in enemies:
-		if is_instance_valid(e) and not e.dying and e.global_position.distance_to(pos) < radius:
-			e.stun_timer = 1.2
-			e.take_damage(dmg, false, e.global_position + Vector3(0, 1.2, 0))
+		if is_instance_valid(e) and not e.dying:
+			var e_pos := e.global_position
+			var e_chest := e_pos + Vector3(0.0, 1.3, 0.0)
+			if e_pos.distance_to(pos) < radius or e_chest.distance_to(pos) < radius:
+				e.stun_timer = 1.2
+				e.take_damage(dmg, false, e.global_position + Vector3(0, 1.2, 0))
+
+func melee_damage_dynamic(limb_pos: Vector3, radius: float, dmg: float, fwd: Vector3, already_hit: Array) -> void:
+	for e in enemies:
+		if not is_instance_valid(e) or e.dying or (e in already_hit):
+			continue
+		# Closest point on enemy vertical torso capsule [feet..head]
+		var e_pos := e.global_position
+		var clamped_y: float = clampf(limb_pos.y, e_pos.y + 0.15, e_pos.y + 1.75)
+		var closest := Vector3(e_pos.x, clamped_y, e_pos.z)
+		var hit_dist := limb_pos.distance_to(closest)
+		# Enemy capsule body radius ~0.35m + limb sphere radius (0.5m)
+		if hit_dist <= radius + 0.35:
+			already_hit.append(e)
+			e.stun_timer = maxf(e.stun_timer, 0.75)
+			var push_spd := 10.5 if dmg >= 60.0 else 5.8
+			e.velocity += fwd * push_spd + Vector3(0.0, 1.6 if dmg >= 60.0 else 0.4, 0.0)
+			if "stumble_timer" in e:
+				e.stumble_timer = maxf(e.stumble_timer, 0.55 if dmg >= 60.0 else 0.38)
+			if "stumble_side" in e:
+				e.stumble_side = -1.0 if randf() < 0.5 else 1.0
+			spawn_shockwave(limb_pos, Color(0.28, 0.78, 1.0), 1.4 if dmg >= 60.0 else 1.0)
+			if player != null:
+				player.shake = maxf(player.shake, 0.16 if dmg >= 60.0 else 0.10)
+			var dmg_pos := Vector3(limb_pos.x, maxf(limb_pos.y, e_pos.y + 1.05), limb_pos.z)
+			e.take_damage(dmg, false, dmg_pos, fwd)
+
+func shield_dash_hit(pos: Vector3, radius: float, dmg: float, fwd: Vector3, already_hit: Array) -> void:
+	for e in enemies:
+		if not is_instance_valid(e) or e.dying or (e in already_hit):
+			continue
+		var e_pos := e.global_position
+		var clamped_y: float = clampf(pos.y, e_pos.y + 0.15, e_pos.y + 1.75)
+		var closest := Vector3(e_pos.x, clamped_y, e_pos.z)
+		if pos.distance_to(closest) <= radius + 0.35:
+			already_hit.append(e)
+			e.stun_timer = maxf(e.stun_timer, 1.1)
+			e.velocity += fwd * 14.0 + Vector3(0.0, 2.8, 0.0)
+			if "stumble_timer" in e:
+				e.stumble_timer = maxf(e.stumble_timer, 0.75)
+			spawn_shockwave(pos, Color(0.22, 0.68, 1.0), 2.2)
+			play_sfx("claw")
+			if player != null:
+				player.shake = maxf(player.shake, 0.24)
+			# Direct limb dismemberment on shield dash impact!
+			if e.enemy_type != "drone" and e.has_method("_sever_limb"):
+				var choices := [
+					["left_arm", "mixamorig_LeftForeArm", Vector3(0.14, 0.24, 0.14), "SHIELD SEVER: ARM!"],
+					["right_arm", "mixamorig_RightForeArm", Vector3(0.14, 0.24, 0.14), "SHIELD SEVER: ARM!"],
+					["left_shoulder", "mixamorig_LeftShoulder", Vector3(0.18, 0.18, 0.18), "SHIELD SEVER: SHOULDER!"],
+					["head", "mixamorig_Head", Vector3(0.28, 0.28, 0.28), "SHIELD DECAP!"],
+				]
+				var pick: Array = choices[randi() % choices.size()]
+				e._sever_limb(str(pick[0]), str(pick[1]), pos, fwd, pick[2], str(pick[3]))
+				show_banner(str(pick[3]), Color(0.28, 0.82, 1.0))
+			e.take_damage(dmg, false, pos, fwd)
 
 func trigger_explosion(pos: Vector3, radius: float, max_dmg: float, label: String) -> void:
 	play_sfx("explosion")
