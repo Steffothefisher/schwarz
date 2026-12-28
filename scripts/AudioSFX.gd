@@ -19,26 +19,36 @@ var music_muted: bool = false
 var track_cache: Dictionary = {}
 
 const TRACKS := [
-	{"name": "Munich Midnight", "file": "res://assets/audio/music/01-munich-midnight.mp3"},
-	{"name": "Afterhours Drive", "file": "res://assets/audio/music/03-afterhours-drive.mp3"},
-	{"name": "Concrete Mist", "file": "res://assets/audio/music/05-concrete-mist.mp3"},
-	{"name": "Solar Dub", "file": "res://assets/audio/music/07-solar-dub.mp3"},
-	{"name": "Static Bloom", "file": "res://assets/audio/music/10-static-bloom.mp3"},
+	{"name": "Munich Midnight", "file": "res://assets/audio/music/01-munich-midnight.ogg"},
+	{"name": "Afterhours Drive", "file": "res://assets/audio/music/03-afterhours-drive.ogg"},
+	{"name": "Concrete Mist", "file": "res://assets/audio/music/05-concrete-mist.ogg"},
+	{"name": "Solar Dub", "file": "res://assets/audio/music/07-solar-dub.ogg"},
+	{"name": "Static Bloom", "file": "res://assets/audio/music/10-static-bloom.ogg"},
 ]
 const METAL_TRACKS := [
-	{"name": "Iron Liturgy", "file": "res://assets/audio/music/metal/36-iron-liturgy.mp3"},
-	{"name": "Forge Hammer Pulse", "file": "res://assets/audio/music/metal/37-forge-hammer-pulse.mp3"},
-	{"name": "Chrome Cathedral", "file": "res://assets/audio/music/metal/38-chrome-cathedral.mp3"},
-	{"name": "Neon Foundry", "file": "res://assets/audio/music/metal/39-neon-foundry.mp3"},
-	{"name": "Black Anvil Bass", "file": "res://assets/audio/music/metal/40-black-anvil-bass.mp3"},
+	{"name": "Iron Liturgy", "file": "res://assets/audio/music/metal/36-iron-liturgy.ogg"},
+	{"name": "Forge Hammer Pulse", "file": "res://assets/audio/music/metal/37-forge-hammer-pulse.ogg"},
+	{"name": "Chrome Cathedral", "file": "res://assets/audio/music/metal/38-chrome-cathedral.ogg"},
+	{"name": "Neon Foundry", "file": "res://assets/audio/music/metal/39-neon-foundry.ogg"},
+	{"name": "Black Anvil Bass", "file": "res://assets/audio/music/metal/40-black-anvil-bass.ogg"},
 ]
 
 const VIKING_TRACKS := [
-	{"name": "Frostfang Raid", "file": "res://assets/audio/music/viking/51-frostfang-raid.mp3"},
-	{"name": "Valhalla Drop", "file": "res://assets/audio/music/viking/52-valhalla-drop.mp3"},
-	{"name": "Longship Overdrive", "file": "res://assets/audio/music/viking/53-longship-overdrive.mp3"},
-	{"name": "Runehammer Rave", "file": "res://assets/audio/music/viking/54-runehammer-rave.mp3"},
-	{"name": "Thunder Oak Anthem", "file": "res://assets/audio/music/viking/55-thunder-oak-anthem.mp3"},
+	{"name": "Frostfang Raid", "file": "res://assets/audio/music/viking/51-frostfang-raid.ogg"},
+	{"name": "Valhalla Drop", "file": "res://assets/audio/music/viking/52-valhalla-drop.ogg"},
+	{"name": "Longship Overdrive", "file": "res://assets/audio/music/viking/53-longship-overdrive.ogg"},
+	{"name": "Runehammer Rave", "file": "res://assets/audio/music/viking/54-runehammer-rave.ogg"},
+	{"name": "Thunder Oak Anthem", "file": "res://assets/audio/music/viking/55-thunder-oak-anthem.ogg"},
+	{"name": "Valkyrie Foundry", "file": "res://assets/audio/music/viking/56-valkyrie-foundry.ogg"},
+	{"name": "Highland Crucible", "file": "res://assets/audio/music/viking/57-highland-crucible.ogg"},
+	{"name": "Wolf Siren Break", "file": "res://assets/audio/music/viking/58-wolf-siren-break.ogg"},
+	{"name": "Bagpipe Armada", "file": "res://assets/audio/music/viking/59-bagpipe-armada.ogg"},
+	{"name": "Forge of the Mothers", "file": "res://assets/audio/music/viking/60-forge-of-the-mothers.ogg"},
+	{"name": "Thistle in the Ash", "file": "res://assets/audio/music/viking/61-thistle-in-the-ash.ogg"},
+	{"name": "Throat of the Jarl", "file": "res://assets/audio/music/viking/62-throat-of-the-jarl.ogg"},
+	{"name": "Pipe and Piston", "file": "res://assets/audio/music/viking/63-pipe-and-piston.ogg"},
+	{"name": "Winter Siege Lament", "file": "res://assets/audio/music/viking/64-winter-siege-lament.ogg"},
+	{"name": "Ragnarok Overdrive", "file": "res://assets/audio/music/viking/65-ragnarok-overdrive.ogg"},
 ]
 var music_genre: String = "metal"
 
@@ -185,6 +195,19 @@ func _load_mp3_stream(res_path: String) -> AudioStream:
 			if wf != null:
 				wf.loop_mode = AudioStreamWAV.LOOP_DISABLED
 				return wf
+		return null
+	if res_path.to_lower().ends_with(".ogg"):
+		if ResourceLoader.exists(res_path):
+			var lo = load(res_path)
+			if lo is AudioStreamOggVorbis:
+				(lo as AudioStreamOggVorbis).loop = false
+				return lo as AudioStreamOggVorbis
+		var abs_o := ProjectSettings.globalize_path(res_path)
+		if FileAccess.file_exists(abs_o):
+			var ogg := AudioStreamOggVorbis.load_from_file(abs_o)
+			if ogg != null:
+				ogg.loop = false
+				return ogg
 		return null
 	if ResourceLoader.exists(res_path):
 		var loaded = load(res_path)
