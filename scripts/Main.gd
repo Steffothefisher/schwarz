@@ -680,6 +680,8 @@ func _get_player_spawn_pos(lvl: String) -> Vector3:
 		return Vector3(15.5, 0.9, -2.2)
 	if lvl == "disco":
 		return Vector3(-10.5, 0.2, 21.0)
+	if lvl == "warehouse_rave":
+		return Vector3(0.0, 0.2, 24.0)
 	if lvl == "dust2":
 		return Vector3(-18.0, 0.2, 34.0)
 	if lvl == "ai_arena":
@@ -708,7 +710,7 @@ func _load_level_geometry(lvl: String) -> void:
 	disco_ball = null
 	flicker_light = null
 	if level_root != null:
-		level_root.scale = Vector3.ONE if lvl in ["spiral", "disco", "dust2", "ai_arena", "monster_test", "melee_test", "alpine"] else Vector3(MAP_SCALE_X, 1.0, MAP_SCALE_Z)
+		level_root.scale = Vector3.ONE if lvl in ["spiral", "disco", "warehouse_rave", "dust2", "ai_arena", "monster_test", "melee_test", "alpine"] else Vector3(MAP_SCALE_X, 1.0, MAP_SCALE_Z)
 	if sfx != null and sfx.has_method("set_map_reverb"):
 		sfx.set_map_reverb(lvl)
 	if lvl == "warehouse":
@@ -719,16 +721,16 @@ func _load_level_geometry(lvl: String) -> void:
 		_build_melee_test_level()
 	elif lvl == "castle":
 		_build_castle_level()
-	elif lvl in ["cave", "forest", "alpine", "city", "cellar", "subway", "spiral", "disco", "dust2", "ai_arena"]:
+	elif lvl in ["cave", "forest", "alpine", "city", "cellar", "subway", "spiral", "disco", "warehouse_rave", "dust2", "ai_arena"]:
 		var lb_script: GDScript = load("res://scripts/LevelBuilder.gd")
 		lb_script.call("build_map", self, lvl)
 	else:
 		_build_schwarz_lobby()
 	var lb_det: GDScript = load("res://scripts/LevelBuilder.gd")
 	lb_det.call("add_map_details", self, lvl)
-	if not (lvl in ["spiral", "disco", "dust2", "ai_arena", "monster_test", "melee_test", "alpine"]):
+	if not (lvl in ["spiral", "disco", "warehouse_rave", "dust2", "ai_arena", "monster_test", "melee_test", "alpine"]):
 		_scale_hook_anchors()
-	if lvl != "spiral" and lvl != "ai_arena" and lvl != "monster_test" and lvl != "melee_test" and lvl != "alpine":
+	if lvl != "spiral" and lvl != "ai_arena" and lvl != "monster_test" and lvl != "melee_test" and lvl != "alpine" and lvl != "warehouse_rave":
 		_add_north_enemy_balcony(lvl)
 	if lvl != "ai_arena" and lvl != "alpine" and lvl != "melee_test":
 		_add_corner_spiral_ramps(lvl)

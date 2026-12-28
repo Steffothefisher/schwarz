@@ -31,6 +31,9 @@ static func build_map(main: Node, lvl: String) -> bool:
 		"disco":
 			_build_disco(main)
 			return true
+		"warehouse_rave":
+			_build_warehouse_rave(main)
+			return true
 		"dust2":
 			_build_dust2(main)
 			return true
@@ -1258,6 +1261,268 @@ static func _add_solid(main: Node, sz: Vector3, pos: Vector3, mat: Material) -> 
 	cs.shape = bs
 	sb.add_child(cs)
 	main.level_root.add_child(sb)
+
+# ─────────────────────────────────────────────────────────────────────────────
+# WAREHOUSE RAVE ("warehouse_rave") — Industrial Hall, Animated LED Ceiling
+# Screen, DJ Booth + Animated 3D Hologram Sculpture, 14 Sweeping Color Lasers!
+# ─────────────────────────────────────────────────────────────────────────────
+static func _build_warehouse_rave(main: Node) -> void:
+	_set_env(main, Color(0.015, 0.015, 0.028), Color(0.14, 0.12, 0.24), 0.34, Color(0.5, 0.6, 1.0), 0.0, 1.15)
+	var concrete_m := _make_mat(Color(0.14, 0.15, 0.18), 0.42, 0.18, main.concrete_mat_pbr, 0.24)
+	var wall_m := _make_mat(Color(0.11, 0.12, 0.15), 0.80, 0.12, main.concrete_mat_pbr, 0.20)
+	var steel_m := _make_mat(Color(0.20, 0.22, 0.26), 0.34, 0.82)
+	var booth_m := _make_mat(Color(0.09, 0.10, 0.13), 0.28, 0.72)
+
+	var w := 64.0; var l := 84.0; var h := 19.0
+	# Industrial floor, walls & high roof
+	main._add_static_box(Vector3(0, -1, 0), Vector3(w, 2, l), concrete_m)
+	main._add_static_box(Vector3(0, h + 0.5, 0), Vector3(w, 1.5, l), wall_m)
+	main._add_static_box(Vector3(-w * 0.5, h * 0.5, 0), Vector3(2.0, h, l), wall_m)
+	main._add_static_box(Vector3(w * 0.5, h * 0.5, 0), Vector3(2.0, h, l), wall_m)
+	main._add_static_box(Vector3(0, h * 0.5, -l * 0.5), Vector3(w, h, 2.0), wall_m)
+	main._add_static_box(Vector3(0, h * 0.5, l * 0.5), Vector3(w, h, 2.0), wall_m)
+
+	# Side concrete industrial columns & 2nd-floor steel galleries (matches reference warehouse!)
+	for side in [-1.0, 1.0]:
+		main._add_destructible_box(Vector3(side * 25.0, 5.8, -2.0), Vector3(9.0, 0.75, 68.0), steel_m, 180.0)
+		for cz in [-28.0, -14.0, 0.0, 14.0, 28.0]:
+			main._add_destructible_box(Vector3(side * 20.5, 9.0, cz), Vector3(1.4, 18.0, 1.4), wall_m, 220.0)
+		for az in [-26.0, -4.0, 18.0]:
+			_add_hook_anchor(main, Vector3(side * 21.5, 7.6, az), Color(0.18, 0.78, 1.0) if side < 0 else Color(0.62, 0.24, 1.0))
+
+	# Overhead steel truss beams
+	for tz in [-30.0, -14.0, 2.0, 18.0, 32.0]:
+		main._add_static_box(Vector3(0.0, h - 1.2, tz), Vector3(w - 2.0, 0.7, 0.9), steel_m, false)
+
+	# Destructible dancefloor cover crates & speaker stacks
+	for cp in [
+		[Vector3(-9.5, 1.1, 14.0), Vector3(3.4, 2.2, 2.2)],
+		[Vector3(9.5, 1.1, 14.0), Vector3(3.4, 2.2, 2.2)],
+		[Vector3(-12.0, 1.2, -4.0), Vector3(3.8, 2.4, 2.6)],
+		[Vector3(12.0, 1.2, -4.0), Vector3(3.8, 2.4, 2.6)],
+		[Vector3(0.0, 0.95, 2.0), Vector3(5.2, 1.9, 1.8)],
+	]:
+		main._add_destructible_box(cp[0], cp[1], booth_m, 120.0)
+
+	# Elevated DJ Stage & Booth at -Z end
+	main._add_static_box(Vector3(0.0, 0.75, -31.5), Vector3(24.0, 1.5, 9.5), steel_m)
+	main._add_destructible_box(Vector3(0.0, 2.35, -28.4), Vector3(7.6, 1.7, 1.6), booth_m, 140.0)
+	# Glowing neon front strip on DJ desk
+	var dj_neon := StandardMaterial3D.new()
+	dj_neon.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	dj_neon.albedo_color = Color(0.18, 0.94, 1.0)
+	dj_neon.emission_enabled = true
+	dj_neon.emission = Color(0.18, 0.94, 1.0)
+	dj_neon.emission_energy_multiplier = 3.0
+	_add_mesh(main, BoxMesh.new(), Vector3(0.0, 2.4, -27.55), Vector3.ZERO, dj_neon).scale = Vector3(7.2, 0.22, 0.08)
+	# Giant speaker stacks flanking the DJ booth
+	for sx in [-10.0, 10.0]:
+		main._add_destructible_box(Vector3(sx, 4.2, -31.0), Vector3(3.2, 5.4, 2.8), booth_m, 150.0)
+		for wy in [2.7, 4.2, 5.7]:
+			_add_mesh(main, CylinderMesh.new(), Vector3(sx, wy, -29.55), Vector3(90, 0, 0), steel_m).scale = Vector3(1.15, 0.08, 1.15)
+
+	# HUGE Animated LED Ceiling Screen ("Deckenleinwand")
+	var ceil_screen := MeshInstance3D.new()
+	ceil_screen.name = "RaveCeilingScreen"
+	var c_plane := PlaneMesh.new()
+	c_plane.size = Vector2(36.0, 56.0)
+	ceil_screen.mesh = c_plane
+	ceil_screen.position = Vector3(0.0, h - 1.75, -2.0)
+	ceil_screen.rotation_degrees = Vector3(180.0, 0.0, 0.0) # Face straight down onto the dance floor!
+	var c_smat := ShaderMaterial.new()
+	c_smat.shader = load("res://assets/shaders/rave_ceiling.gdshader")
+	var vortex_tex := _load_rave_tex("res://assets/textures/rave/rave_ceiling_vortex.png")
+	if vortex_tex != null:
+		c_smat.set_shader_parameter("vortex_tex", vortex_tex)
+	ceil_screen.material_override = c_smat
+	ceil_screen.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	main.level_root.add_child(ceil_screen)
+
+	# Longitudinal steel truss girder cutting cleanly down the center of the ceiling vortex screen!
+	main._add_static_box(Vector3(0.0, h - 1.55, -2.0), Vector3(1.1, 0.55, 58.0), steel_m, false)
+	main._add_static_box(Vector3(-18.2, h - 1.55, -2.0), Vector3(0.95, 0.65, 58.0), steel_m, false)
+	main._add_static_box(Vector3(18.2, h - 1.55, -2.0), Vector3(0.95, 0.65, 58.0), steel_m, false)
+
+	# Self-contained animator node (sweeping lasers + DJ Titan stage screen + 3D hologram + beat lights)
+	var ctrl_script: GDScript = load("res://scripts/WarehouseRaveController.gd") as GDScript
+	var ctrl := ctrl_script.new() as Node3D
+	ctrl.name = "WarehouseRaveController"
+	main.level_root.add_child(ctrl)
+
+	# GIANT Backlit LED Stage Wall behind the DJ showing the chrome Titan from the reference video!
+	var tex_calm := _load_rave_tex("res://assets/textures/rave/rave_stage_titan_calm.png")
+	var tex_spark := _load_rave_tex("res://assets/textures/rave/rave_stage_titan.png")
+	if tex_calm != null or tex_spark != null:
+		var use_tex: Texture2D = tex_calm if tex_calm != null else tex_spark
+		var stage_wall := MeshInstance3D.new()
+		stage_wall.name = "RaveStageTitanScreen"
+		var sw_m := QuadMesh.new()
+		sw_m.size = Vector2(28.0, 14.5)
+		stage_wall.mesh = sw_m
+		stage_wall.position = Vector3(0.0, 8.2, -37.2)
+		var sw_mat := StandardMaterial3D.new()
+		sw_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		sw_mat.albedo_texture = use_tex
+		sw_mat.emission_enabled = true
+		sw_mat.emission = Color.WHITE
+		sw_mat.emission_texture = use_tex
+		sw_mat.emission_energy_multiplier = 1.65
+		stage_wall.material_override = sw_mat
+		stage_wall.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		main.level_root.add_child(stage_wall)
+		ctrl.set("stage_screen_mat", sw_mat)
+		ctrl.set("stage_tex_calm", tex_calm)
+		ctrl.set("stage_tex_spark", tex_spark)
+		# Also give the DJ booth front panel the matching vortex glow!
+		var dj_front := MeshInstance3D.new()
+		var dj_qm := QuadMesh.new()
+		dj_qm.size = Vector2(7.3, 1.45)
+		dj_front.mesh = dj_qm
+		dj_front.position = Vector3(0.0, 2.35, -27.52)
+		var dj_fm := StandardMaterial3D.new()
+		dj_fm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		dj_fm.albedo_texture = vortex_tex if vortex_tex != null else use_tex
+		dj_fm.emission_enabled = true
+		dj_fm.emission_texture = vortex_tex if vortex_tex != null else use_tex
+		dj_fm.emission_energy_multiplier = 2.0
+		dj_front.material_override = dj_fm
+		main.level_root.add_child(dj_front)
+
+	# Put the glowing 3D gyroscope sculpture cleanly OFF to the flanks / removed from the Titan's face!
+	var holo_root := Node3D.new()
+	holo_root.position = Vector3(0.0, 7.4, -36.0)
+	holo_root.visible = (tex_calm == null and tex_spark == null) # Only shown as fallback if Titan screen texture is missing!
+	main.level_root.add_child(holo_root)
+	ctrl.set("holo_root", holo_root)
+
+	var ring_cols := [
+		Color(0.10, 0.94, 1.0),
+		Color(1.0, 0.16, 0.72),
+		Color(0.26, 1.0, 0.56),
+	]
+	var ring_radii := [4.8, 3.6, 2.5]
+	var rings_arr: Array[Node3D] = []
+	for ri in range(3):
+		var rm := StandardMaterial3D.new()
+		rm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		rm.albedo_color = ring_cols[ri]
+		rm.emission_enabled = true
+		rm.emission = ring_cols[ri]
+		rm.emission_energy_multiplier = 3.2
+		var torus := TorusMesh.new()
+		torus.inner_radius = ring_radii[ri] - 0.16
+		torus.outer_radius = ring_radii[ri]
+		torus.rings = 40
+		torus.ring_segments = 12
+		var rmi := MeshInstance3D.new()
+		rmi.mesh = torus
+		rmi.material_override = rm
+		rmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		holo_root.add_child(rmi)
+		rings_arr.append(rmi)
+	ctrl.set("holo_rings", rings_arr)
+
+	# Pulsing central crystal core inside the gyroscope rings
+	var core_mi := MeshInstance3D.new()
+	var core_sph := SphereMesh.new()
+	core_sph.radius = 1.45
+	core_sph.height = 2.9
+	core_sph.radial_segments = 8
+	core_sph.rings = 4 # Crisp faceted geometric crystal look!
+	core_mi.mesh = core_sph
+	var core_mat := StandardMaterial3D.new()
+	core_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	core_mat.albedo_color = Color(1.0, 0.78, 0.18)
+	core_mat.emission_enabled = true
+	core_mat.emission = Color(1.0, 0.52, 0.14)
+	core_mat.emission_energy_multiplier = 3.4
+	core_mi.material_override = core_mat
+	core_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	holo_root.add_child(core_mi)
+	ctrl.set("holo_core", core_mi)
+
+	# 14 Sweeping Laser Fans (Ice-Blue, Electric Violet & Red matching reference video!)
+	var laser_palette := [
+		Color(0.18, 0.78, 1.0, 0.68),  # Ice Blue
+		Color(0.54, 0.24, 1.0, 0.68),  # Electric Violet
+		Color(0.14, 0.92, 1.0, 0.68),  # Cyan
+		Color(1.0, 0.16, 0.26, 0.62),  # Stage Red
+		Color(0.42, 0.56, 1.0, 0.68),  # Cobalt Blue
+		Color(0.76, 0.22, 1.0, 0.68),  # Ultraviolet
+	]
+	var lasers_arr: Array[Dictionary] = []
+	for li in range(14):
+		var col: Color = laser_palette[li % laser_palette.size()]
+		var lmat := StandardMaterial3D.new()
+		lmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		lmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		lmat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		lmat.albedo_color = col
+		lmat.emission_enabled = true
+		lmat.emission = Color(col.r, col.g, col.b)
+		lmat.emission_energy_multiplier = 2.8
+
+		var piv := Node3D.new()
+		var from_stage: bool = (li < 6)
+		var lx: float = lerpf(-16.0, 16.0, float(li) / 5.0) if from_stage else ((-26.0 if li % 2 == 0 else 26.0))
+		var ly: float = 11.5 if from_stage else (h - 1.6)
+		var lz: float = -34.0 if from_stage else (-22.0 + float((li - 6) / 2) * 18.0)
+		piv.position = Vector3(lx, ly, lz)
+		main.level_root.add_child(piv)
+
+		var beam := MeshInstance3D.new()
+		var bm := CylinderMesh.new()
+		bm.top_radius = 0.055
+		bm.bottom_radius = 0.085
+		bm.height = 68.0
+		bm.radial_segments = 6
+		beam.mesh = bm
+		beam.material_override = lmat
+		beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		beam.rotation_degrees = Vector3(90.0, 0.0, 0.0)
+		beam.position = Vector3(0.0, 0.0, 34.0) # Projects outward from pivot along +Z!
+		piv.add_child(beam)
+
+		lasers_arr.append({
+			"pivot": piv,
+			"phase": float(li) * 0.92,
+			"spd": 0.95 + float(li % 4) * 0.32,
+			"base_x": 14.0 if from_stage else 32.0,
+			"base_y": 0.0 if from_stage else (38.0 if lx < 0.0 else -38.0),
+			"amp_x": 16.0,
+			"amp_y": 32.0 if from_stage else 26.0,
+		})
+	ctrl.set("lasers", lasers_arr)
+
+	# Beat-reactive colored OmniLights washing the concrete floor & enemies!
+	var rlights: Array[OmniLight3D] = []
+	for spec in [
+		[Vector3(-12.0, 10.5, -22.0), Color(0.10, 0.92, 1.0)],
+		[Vector3(12.0, 10.5, -22.0),  Color(1.0, 0.16, 0.72)],
+		[Vector3(-12.0, 10.5, 6.0),   Color(0.24, 1.0, 0.50)],
+		[Vector3(12.0, 10.5, 6.0),    Color(1.0, 0.62, 0.14)],
+		[Vector3(0.0, 9.0, 22.0),     Color(0.65, 0.32, 1.0)],
+	]:
+		var ol := OmniLight3D.new()
+		ol.position = spec[0]
+		ol.light_color = spec[1]
+		ol.light_energy = 7.0
+		ol.omni_range = 42.0
+		main.level_root.add_child(ol)
+		rlights.append(ol)
+	ctrl.set("rave_lights", rlights)
+
+static func _load_rave_tex(res_path: String) -> Texture2D:
+	if ResourceLoader.exists(res_path):
+		var lt = load(res_path)
+		if lt is Texture2D:
+			return lt as Texture2D
+	var abs_p := ProjectSettings.globalize_path(res_path)
+	if FileAccess.file_exists(abs_p):
+		var img := Image.load_from_file(abs_p)
+		if img != null and not img.is_empty():
+			return ImageTexture.create_from_image(img)
+	return null
 
 static func _build_disco(main: Node) -> void:
 	# Neon Club / Disco Arena: glowing beat-reactive LED dance floor, wide side stairs up to VIP balconies,
