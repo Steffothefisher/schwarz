@@ -3027,6 +3027,37 @@ func fire_paintball(origin: Vector3, dir: Vector3) -> void:
 	add_child(ball)
 	ball.set_physics_process(true)
 
+func spawn_golden_turret(origin: Vector3, forward: Vector3) -> void:
+	var f := Vector3(forward.x, 0.0, forward.z).normalized()
+	if f.length_squared() < 0.01:
+		f = Vector3.FORWARD
+	var drop_p := origin + f * 2.2
+	var sp := get_world_3d().direct_space_state
+	if sp != null:
+		var q := PhysicsRayQueryParameters3D.create(drop_p + Vector3(0.0, 2.0, 0.0), drop_p - Vector3(0.0, 6.0, 0.0))
+		q.collision_mask = 1
+		var hit := sp.intersect_ray(q)
+		if not hit.is_empty():
+			drop_p = hit["position"] as Vector3
+	var turret := Node3D.new()
+	turret.name = "GoldenTurret"
+	turret.set_script(load("res://scripts/GoldenTurret.gd"))
+	turret.set("main_ref", self)
+	turret.position = drop_p
+	turret.rotation.y = atan2(-f.x, -f.z)
+	add_child(turret)
+	turret.set_physics_process(true)
+	play_sfx("wall_kick")
+	active_turrets.append(turret)
+	while active_turrets.size() > 3:
+		var old_t: Node3D = active_turrets.pop_front()
+		if is_instance_valid(old_t):
+			old_t.queue_free()
+	# Open WeaponWheel automatically so player picks which weapon to mount onto the Golden Turret!
+	if hud != null and "weapon_wheel" in hud and hud.weapon_wheel != null:
+		hud.weapon_wheel.pending_turret = turret
+		hud.weapon_wheel.open_wheel()
+
 func spawn_sentry_turret(origin: Vector3, forward: Vector3) -> void:
 	var f := Vector3(forward.x, 0.0, forward.z).normalized()
 	if f.length_squared() < 0.01:

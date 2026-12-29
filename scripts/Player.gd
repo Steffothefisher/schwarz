@@ -33,7 +33,7 @@ const WEAPON_ORDER := [
 	# Sorted by projectile speed (melee/special -> thrown/arc -> bows -> pistols/SMG -> rifles -> sniper/beam)
 	"melee_fists", "dualswords", "riot_shield", "mjolnir",
 	"dog", "cat", "landshark", "landshark_sticky",
-	"molotov", "sticky", "proximity_mine", "sentry_turret", "paintball", "flamethrower", "saw", "boomerang", "knife", "glass_bottle", "shuriken", "rocket",
+	"molotov", "sticky", "proximity_mine", "sentry_turret", "golden_turret", "paintball", "flamethrower", "saw", "boomerang", "knife", "glass_bottle", "shuriken", "rocket",
 	"balloon_crossbow", "firecrossbow", "crossbow", "bow",
 	"silenced_pistol", "shotgun", "uzi", "pistols", "nailgun", "revolver",
 	"mg", "heavy_mg", "sniper", "emp", "railgun", "telekinesis"
@@ -57,6 +57,7 @@ const WEAPON_LABELS := {
 	"sticky": "STICKY GRENADES",
 	"proximity_mine": "PROXIMITY MINE",
 	"sentry_turret": "SENTRY TURRET",
+	"golden_turret": "GOLDEN TURRET",
 	"paintball": "PAINTBALL GUN",
 	"railgun": "RAILGUN",
 	"telekinesis": "TELEKINESIS GUN",
@@ -117,6 +118,7 @@ const WEAPON_DESC_EN := {
 	"sticky": "Adhesive grenades that cling to walls and enemies.",
 	"proximity_mine": "Sticks to floors or walls. Detonates when enemies step near.",
 	"sentry_turret": "Deploys a rotating twin-barrel turret that tracks and shoots foes.",
+	"golden_turret": "Deploy a golden turret and pick ANY weapon from the wheel to mount!",
 	"paintball": "Splatters vibrant neon paint across walls, floors, and foes.",
 	"heavy_mg": "200-round beast that suppresses entire squads.",
 	"crossbow": "Explosive-tipped bolts for heavy armored targets.",
@@ -160,7 +162,7 @@ var exp_pistol_reserve_mags: int = 0
 var zip_charges_left: int = 999
 
 func is_weapon_unlocked(w: String) -> bool:
-	if w == "telekinesis" or w == "proximity_mine" or w == "paintball" or w == "cat" or w == "glass_bottle" or w == "sentry_turret":
+	if w == "telekinesis" or w == "proximity_mine" or w == "paintball" or w == "cat" or w == "glass_bottle" or w == "sentry_turret" or w == "golden_turret":
 		return main_ref != null and "game_mode" in main_ref and main_ref.game_mode == "all_guns"
 	if main_ref == null:
 		return true
@@ -309,6 +311,7 @@ const WEAPON_MAG_SIZES := {
 	"sticky": 4,
 	"proximity_mine": 5,
 	"sentry_turret": 3,
+	"golden_turret": 2,
 	"paintball": 60,
 	"shuriken": 6,
 	"saw": 4,
@@ -3139,6 +3142,10 @@ func _physics_process(delta: float) -> void:
 		fire_cooldown = 0.85
 		if main_ref != null and main_ref.has_method("spawn_sentry_turret"):
 			main_ref.spawn_sentry_turret(global_position, -global_transform.basis.z)
+	elif weapon == "golden_turret":
+		fire_cooldown = 0.85
+		if main_ref != null and main_ref.has_method("spawn_golden_turret"):
+			main_ref.spawn_golden_turret(global_position, -global_transform.basis.z)
 	elif weapon == "paintball":
 		fire_cooldown = 0.08 if infinite_fire else 0.11
 		recoil = 0.10

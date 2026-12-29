@@ -41,7 +41,7 @@ const CATEGORIES := [
 		"id": "explosives",
 		"label": "EXPLOSIVE\n& SPECIAL",
 		"short": "EXPLOSIVE & SPECIAL",
-		"weapons": ["molotov", "sticky", "proximity_mine", "sentry_turret", "paintball", "rocket", "flamethrower", "dog", "cat", "landshark", "landshark_sticky"]
+		"weapons": ["molotov", "sticky", "proximity_mine", "sentry_turret", "golden_turret", "paintball", "rocket", "flamethrower", "dog", "cat", "landshark", "landshark_sticky"]
 	},
 ]
 
@@ -74,6 +74,7 @@ const SHORT_LABELS := {
 	"molotov": "MOLOTOV",
 	"proximity_mine": "PROXIMITY\nMINE",
 	"sentry_turret": "SENTRY\nTURRET",
+	"golden_turret": "GOLDEN\nTURRET",
 	"paintball": "PAINTBALL\nGUN",
 	"sticky": "STICKY\nGRENADE",
 	"rocket": "ROCKET\nLAUNCH.",
@@ -95,6 +96,7 @@ var main_ref = null
 var active_cat_idx: int = 0
 var hovered_weapon_idx: int = -1
 var hovered_ring: int = 0 # 0=none, 1=inner, 2=outer
+var pending_turret: Node3D = null
 var is_open: bool = false
 var _prev_time_scale: float = 1.0
 var _font: Font = null
@@ -141,10 +143,17 @@ func close_wheel(confirm: bool) -> void:
 		var wl: Array = CATEGORIES[active_cat_idx]["weapons"]
 		if hovered_weapon_idx >= 0 and hovered_weapon_idx < wl.size():
 			var wid: String = str(wl[hovered_weapon_idx])
-			if main_ref.player.is_weapon_unlocked(wid):
+			if pending_turret != null and is_instance_valid(pending_turret) and pending_turret.has_method("set_weapon_id"):
+				if wid == "golden_turret" or wid == "sentry_turret":
+					wid = "mg"
+				pending_turret.call("set_weapon_id", wid)
+				if main_ref.has_method("show_banner"):
+					main_ref.show_banner("GOLDEN TURRET: %s" % wid.replace("_", " ").to_upper(), Color(1.0, 0.84, 0.22))
+			elif main_ref.player.is_weapon_unlocked(wid):
 				main_ref.player.select_weapon(wid)
 			else:
 				main_ref.show_banner("WEAPON LOCKED", Color(0.95, 0.42, 0.32))
+	pending_turret = null
 	if main_ref != null and main_ref.player != null:
 		main_ref.player.require_fire_release = true # Prevent the menu-confirm click from firing a shot!
 	if main_ref != null:
