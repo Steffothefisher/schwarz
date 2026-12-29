@@ -809,21 +809,21 @@ func _make_overlay(title: String, desc: String, btn_text: String, cb: Callable, 
 
 		var mode_row := HBoxContainer.new()
 		mode_row.alignment = BoxContainer.ALIGNMENT_CENTER
-		mode_row.add_theme_constant_override("separation", 12)
+		mode_row.add_theme_constant_override("separation", 8)
 		vb.add_child(mode_row)
 
 		for mpair in [
-			["schwarz_experience", "1. SCHWARZ EXPERIENCE", "Melee start · 10s BT · 1 Grn · 5 Zip/W · Tier ammo"],
-			["schwarz_progress", "2. SCHWARZ PROGRESS", "Saves unlocks · Starts w/ best gun + 2 mags below"],
-			["thor_experience", "3. THOR EXPERIENCE", "Only Mjölnir · Infinite Zipline"],
-			["all_guns", "4. ALL GUNS", "All weapons unlocked · classic maps"],
-			["spiral_levels", "5. LEVEL SPIRAL", "10-floor spiral · Unlock 1 gun per phase"]
+			["schwarz_experience", "1. SCHWARZ EXP", "Melee · 10s BT · 5 Zip/W"],
+			["schwarz_progress", "2. PROGRESS", "Saves unlocks · +2 mags"],
+			["thor_experience", "3. THOR", "Only Mjölnir · ∞ Zip"],
+			["all_guns", "4. ALL GUNS", "All weapons unlocked"],
+			["spiral_levels", "5. LEVEL SPIRAL", "10 floors · +1 gun/phase"]
 		]:
 			var m_id: String = mpair[0]
 			var m_btn := Button.new()
 			m_btn.text = "%s\n%s" % [mpair[1], mpair[2]]
-			m_btn.custom_minimum_size = Vector2(212, 52)
-			m_btn.add_theme_font_size_override("font_size", 11)
+			m_btn.custom_minimum_size = Vector2(158, 50)
+			m_btn.add_theme_font_size_override("font_size", 10)
 			m_btn.pressed.connect(func():
 				set_game_mode(m_id)
 			)
