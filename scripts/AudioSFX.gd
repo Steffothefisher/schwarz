@@ -111,7 +111,8 @@ func _ready() -> void:
 	clips["footstep"] = _make_boot_footstep(false)
 	clips["footstep_grass"] = _make_boot_footstep(true)
 	clips["ricochet"] = _make_metallic_ricochet()
-	clips["glass_break"] = _make_synth(0.22, 880.0, 240.0, 0.16, "noise_mix")
+	clips["glass_break"] = _make_glass_break()
+	clips["glass_step"] = _make_glass_step()
 	clips["molotov_hit"] = _make_molotov_hit()
 	var fd_w := _load_mp3_stream("res://assets/audio/fire_damage.wav")
 	clips["fire_sizzle"] = fd_w if fd_w != null else _make_fire_sizzle()
@@ -743,6 +744,67 @@ func _make_dog_whistle() -> AudioStreamWAV:
 		var env: float = sin(clampf(t / 0.18, 0.0, 1.0) * PI * 0.5) * pow(1.0 - maxf(0.0, (t - 0.55) / 0.45), 1.6)
 		var tone: float = sin(phase) * 0.88 + randf_range(-1.0, 1.0) * 0.12
 		var sample: float = clampf(tone * env * 0.13, -1.0, 1.0)
+		data.encode_s16(i * 2, int(sample * 32767.0))
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = SAMPLE_RATE
+	wav.stereo = false
+	wav.data = data
+	return wav
+
+func _make_glass_break() -> AudioStreamWAV:
+	# Crisp realistic glass bottle shatter: sharp brittle crack + 9 cascading high-freq shard tinkles
+	var dur: float = 0.52
+	var count := int(dur * float(SAMPLE_RATE))
+	var data := PackedByteArray()
+	data.resize(count * 2)
+	var hp_prev := 0.0
+	var shard_freqs := [2680.0, 3490.0, 4120.0, 4870.0, 5630.0, 6280.0, 7140.0, 3910.0, 5210.0]
+	var shard_starts := [0.00, 0.012, 0.025, 0.041, 0.068, 0.095, 0.135, 0.195, 0.270]
+	var shard_decays := [28.0, 24.0, 32.0, 26.0, 30.0, 35.0, 38.0, 22.0, 26.0]
+	var shard_amps := [0.22, 0.19, 0.17, 0.15, 0.13, 0.11, 0.09, 0.08, 0.06]
+	var shard_phases := [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+	for i in count:
+		var t_sec: float = float(i) / float(SAMPLE_RATE)
+		var noise := randf_range(-1.0, 1.0)
+		var hp_n := noise - hp_prev
+		hp_prev = noise * 0.72
+		var crack := hp_n * exp(-t_sec * 52.0) * 0.62
+		var burst2 := hp_n * exp(-maxf(0.0, t_sec - 0.022) * 34.0) * (0.28 if t_sec >= 0.022 else 0.0)
+		var tink := 0.0
+		for s in range(shard_freqs.size()):
+			var st: float = t_sec - shard_starts[s]
+			if st >= 0.0:
+				shard_phases[s] += (TAU * shard_freqs[s]) / float(SAMPLE_RATE)
+				tink += sin(shard_phases[s]) * exp(-st * shard_decays[s]) * shard_amps[s]
+		var sample := clampf((crack + burst2 + tink) * 0.85, -1.0, 1.0)
+		data.encode_s16(i * 2, int(sample * 32767.0))
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = SAMPLE_RATE
+	wav.stereo = false
+	wav.data = data
+	return wav
+
+func _make_glass_step() -> AudioStreamWAV:
+	# Subtle crisp crunch when stepping on broken glass shards (quiet, brittle, not repetitive)
+	var dur: float = 0.14
+	var count := int(dur * float(SAMPLE_RATE))
+	var data := PackedByteArray()
+	data.resize(count * 2)
+	var hp_prev := 0.0
+	var p1 := 0.0
+	var p2 := 0.0
+	for i in count:
+		var t_sec: float = float(i) / float(SAMPLE_RATE)
+		var noise := randf_range(-1.0, 1.0)
+		var hp_n := noise - hp_prev
+		hp_prev = noise * 0.78
+		var env := exp(-t_sec * 38.0) * (0.35 + 0.65 * absf(sin(t_sec * 165.0)))
+		p1 += (TAU * 4680.0) / float(SAMPLE_RATE)
+		p2 += (TAU * 6150.0) / float(SAMPLE_RATE)
+		var tinkle := (sin(p1) * 0.08 + sin(p2) * 0.05) * exp(-t_sec * 48.0)
+		var sample := clampf((hp_n * env * 0.24 + tinkle), -1.0, 1.0)
 		data.encode_s16(i * 2, int(sample * 32767.0))
 	var wav := AudioStreamWAV.new()
 	wav.format = AudioStreamWAV.FORMAT_16_BITS

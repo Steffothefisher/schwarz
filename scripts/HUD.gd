@@ -1495,6 +1495,17 @@ func _draw_crosshair() -> void:
 	var c := Vector2(22.0, 22.0)
 	var col := crosshair_color_now
 	var dcol := crosshair_dot_color_now
+	# Telekinesis Gun: ONLY the sniper dot + crisp 1.0s circular cooldown arc while recharging
+	if main_ref != null and main_ref.player != null and main_ref.player.weapon == "telekinesis":
+		var tk_cd: float = clampf(main_ref.player.fire_cooldown, 0.0, 1.0)
+		var dot_col := Color(1.0, 0.16, 0.16, 0.98) if tk_cd <= 0.0 else Color(0.55, 0.58, 0.65, 0.72)
+		crosshair_canvas.draw_circle(c, 3.8, Color(0.0, 0.0, 0.0, 0.78))
+		crosshair_canvas.draw_circle(c, 2.5, dot_col)
+		if tk_cd > 0.0:
+			var prog := 1.0 - tk_cd
+			crosshair_canvas.draw_arc(c, 9.5, 0.0, TAU, 28, Color(0.0, 0.0, 0.0, 0.45), 2.4, true)
+			crosshair_canvas.draw_arc(c, 9.5, -PI * 0.5, -PI * 0.5 + TAU * prog, 28, Color(0.28, 0.92, 1.0, 0.95), 2.0, true)
+		return
 	match crosshair_style:
 		0: # Klassisch (Plus + Punkt)
 			crosshair_canvas.draw_rect(Rect2(c.x - 1.0, c.y - 11.0, 2.0, 6.0), col)
@@ -1697,7 +1708,8 @@ func _process(delta: float) -> void:
 	var p: Player = main_ref.player
 	if sniper_scope_ctrl != null:
 		var hide_aim: bool = main_ref.bullet_cam_active or (("flow_phase" in main_ref) and int(main_ref.flow_phase) == 1)
-		var show_scope: bool = p.sniper_scoped and not hide_aim
+		var is_tk_zoom: bool = (p.weapon == "telekinesis" and p.sniper_scoped)
+		var show_scope: bool = (p.sniper_scoped and not is_tk_zoom) and not hide_aim
 		sniper_scope_ctrl.visible = show_scope
 		if show_scope:
 			sniper_scope_ctrl.queue_redraw()

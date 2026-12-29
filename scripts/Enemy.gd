@@ -107,6 +107,9 @@ var muzzle_tell: OmniLight3D = null
 var ai_state: String = "seek_cover" # Half-Life Schedules: "SCHED_TAKE_COVER", "SCHED_RANGE_ATTACK", "SCHED_FLANK", "SCHED_RELOAD", "SCHED_EVADE_DANGER"
 var schedule: String = "SCHED_TAKE_COVER"
 var cond_see_enemy: bool = false
+var memory_timer: float = 0.0
+var last_known_player_pos: Vector3 = Vector3.ZERO
+var retreat_cd: float = 0.0
 var cond_hear_danger: bool = false
 var cond_heavy_damage: bool = false
 var mag_ammo: int = 6
@@ -837,12 +840,12 @@ func _make_box(sz: Vector3, pos: Vector3, mat: Material, parent: Node) -> MeshIn
 func is_headshot_pos(hit_pos: Vector3) -> bool:
 	if enemy_type == "drone" or enemy_type == "support_drone" or head_node == null:
 		return false
-	var head_rad: float = 0.24 if enemy_type == "assault_giant" else (0.22 if enemy_type == "super_heavy" else (0.19 if enemy_type == "heavy" else 0.16))
+	var head_rad: float = 0.21 if enemy_type == "assault_giant" else (0.19 if enemy_type == "super_heavy" else (0.17 if enemy_type == "heavy" else 0.14))
 	var head_center: Vector3 = head_node.global_position + Vector3(0.0, 0.08, 0.0)
-	# Transform into enemy local space so capsule front-surface Z offset (0.26 m) & forward-leaning Monsters never reject dead-center forehead shots!
+	# Tight realistic skull box so near-misses fly cleanly past instead of falsely registering!
 	var l_hit: Vector3 = global_transform.basis.inverse() * (hit_pos - head_center)
 	var xy_dist: float = Vector2(l_hit.x, l_hit.y).length()
-	return xy_dist < head_rad and absf(l_hit.z) < 0.62
+	return xy_dist < head_rad and absf(l_hit.z) < 0.28
 
 func promote_to_level2() -> void:
 	# Veteran +1 level (replaces overflow beyond MAX_ENEMIES = 40 without inflating size!)
@@ -1040,6 +1043,7 @@ func _build_archetype_gear() -> void:
 func take_damage(amount: float, is_headshot: bool = false, hit_pos: Vector3 = Vector3.ZERO, hit_dir: Vector3 = Vector3.ZERO) -> void:
 	if dying:
 		return
+	memory_timer = 5.0 # Immediately turns awareness onto player when hit!
 	# 1. Riot-Shield Breacher blocks frontal hits that actually land on the visible shield plate!
 	if enemy_type == "shield_breacher" and enemy_shield_mesh != null and is_instance_valid(enemy_shield_mesh) and not is_headshot:
 		var fwd := -global_transform.basis.z
@@ -2358,18 +2362,35 @@ func _physics_process(delta: float) -> void:
 		var sq: Node = main_ref.squad if main_ref != null else null
 		var my_id := get_instance_id()
 
-		# 1. Evaluate Half-Life / Source Engine CONDITIONS (throttled LOS raycast every 0.14s per enemy!)
+		# 1. Evaluate Half-Life / Source Engine CONDITIONS (throttled LOS + 110° FOV cone every 0.14s!)
+		memory_timer = maxf(0.0, memory_timer - delta)
+		retreat_cd = maxf(0.0, retreat_cd - delta)
 		_los_check_cd -= delta
 		if _los_check_cd <= 0.0:
 			_los_check_cd = 0.14 + randf_range(0.0, 0.04)
 			var gun_o := global_position + Vector3(0, 1.45, 0)
 			var p_eye := player_ref.global_position + Vector3(0, 1.25, 0)
-			var los_sp := get_world_3d().direct_space_state
-			var los_q := PhysicsRayQueryParameters3D.create(gun_o, p_eye)
-			los_q.collision_mask = 1
-			cond_see_enemy = los_sp.intersect_ray(los_q).is_empty()
-		if cond_see_enemy and sq != null:
-			sq.report_player_seen(player_ref.global_position)
+			var to_p := p_eye - gun_o
+			var p_dist := to_p.length()
+			var fwd_e := -global_transform.basis.z
+			fwd_e.y = 0.0
+			var to_p_flat := Vector3(to_p.x, 0.0, to_p.z)
+			var in_cone := (p_dist < 3.5) or (memory_timer > 0.0)
+			if not in_cone and fwd_e.length_squared() > 0.001 and to_p_flat.length_squared() > 0.001:
+				# ~110° horizontal field of view (cos 55° ≈ 0.57)
+				in_cone = fwd_e.normalized().dot(to_p_flat.normalized()) >= 0.57
+			if in_cone:
+				var los_sp := get_world_3d().direct_space_state
+				var los_q := PhysicsRayQueryParameters3D.create(gun_o, p_eye)
+				los_q.collision_mask = 1
+				cond_see_enemy = los_sp.intersect_ray(los_q).is_empty()
+			else:
+				cond_see_enemy = false
+		if cond_see_enemy:
+			memory_timer = 4.0
+			last_known_player_pos = player_ref.global_position
+			if sq != null:
+				sq.report_player_seen(player_ref.global_position)
 
 		cond_hear_danger = false
 		if sq != null:
@@ -2409,15 +2430,18 @@ func _physics_process(delta: float) -> void:
 				if radio_cooldown <= 0.0 and player_ref != null and global_position.distance_to(player_ref.global_position) < 24.0:
 					radio_cooldown = 3.8
 					_say_callout("RELOADING!", Color(0.85, 0.90, 0.96), "reload")
-		elif cond_heavy_damage:
+		elif cond_heavy_damage or (ai_role != "rusher" and enemy_type != "monster_rusher" and cond_see_enemy and max_hp > 0.0 and (hp / max_hp) < 0.35 and retreat_cd <= 0.0):
+			var is_low_hp := (not cond_heavy_damage) and ((hp / max_hp) < 0.35)
 			cond_heavy_damage = false
+			if is_low_hp:
+				retreat_cd = 3.5
 			cover_pillar = _pick_cover_pillar()
 			schedule = "SCHED_TAKE_COVER"
 			ai_state = "seek_cover"
-			state_timer = randf_range(1.1, 1.8)
+			state_timer = randf_range(1.6, 2.5) if is_low_hp else randf_range(1.1, 1.8)
 			if radio_cooldown <= 0.0:
 				radio_cooldown = 3.8
-				_say_callout("TAKING COVER!", Color(1.0, 0.65, 0.25), "radio")
+				_say_callout("FALLING BACK!" if is_low_hp else "TAKING COVER!", Color(1.0, 0.48, 0.22) if is_low_hp else Color(1.0, 0.65, 0.25), "radio")
 		else:
 			state_timer -= delta
 			if state_timer <= 0.0:
@@ -2444,7 +2468,7 @@ func _physics_process(delta: float) -> void:
 			cover_pillar = _pick_cover_pillar()
 
 		# 3. Execute current SCHEDULE target position
-		var target_pt: Vector3 = sq.last_known_pos if (sq != null and not cond_see_enemy) else player_ref.global_position
+		var target_pt: Vector3 = (sq.last_known_pos if sq != null else last_known_player_pos) if not cond_see_enemy else player_ref.global_position
 		# Sync explicit deterministic FSM state (CHASE / FLANK / COVER / TELEGRAPH / FIRE / STAGGER / DEAD)
 		if stun_timer > 0.0:
 			ai_fsm_state = "STAGGER"

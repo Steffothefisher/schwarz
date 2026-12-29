@@ -29,19 +29,19 @@ const CATEGORIES := [
 		"id": "precision",
 		"label": "PRECISION\n& TECH",
 		"short": "PRECISION & TECH",
-		"weapons": ["sniper", "emp", "railgun"]
+		"weapons": ["sniper", "emp", "railgun", "telekinesis"]
 	},
 	{
 		"id": "bows_thrown",
 		"label": "BOWS &\nTHROWN",
 		"short": "BOWS & THROWN",
-		"weapons": ["bow", "crossbow", "firecrossbow", "balloon_crossbow", "knife", "shuriken", "boomerang", "saw"]
+		"weapons": ["bow", "crossbow", "firecrossbow", "balloon_crossbow", "knife", "glass_bottle", "shuriken", "boomerang", "saw"]
 	},
 	{
 		"id": "explosives",
 		"label": "EXPLOSIVE\n& SPECIAL",
 		"short": "EXPLOSIVE & SPECIAL",
-		"weapons": ["molotov", "sticky", "rocket", "flamethrower", "dog", "landshark", "landshark_sticky"]
+		"weapons": ["molotov", "sticky", "proximity_mine", "sentry_turret", "paintball", "rocket", "flamethrower", "dog", "cat", "landshark", "landshark_sticky"]
 	},
 ]
 
@@ -61,19 +61,25 @@ const SHORT_LABELS := {
 	"sniper": "SNIPER",
 	"emp": "EMP\nCANNON",
 	"railgun": "RAILGUN",
+	"telekinesis": "TELEKINESIS\nGUN",
 	"bow": "BOW &\nARROW",
 	"crossbow": "EXPL.\nXBOW",
 	"firecrossbow": "FIRE\nXBOW",
 	"balloon_crossbow": "BALLOON\nXBOW",
 	"knife": "THROW.\nKNIFE",
+	"glass_bottle": "GLASS\nBOTTLE",
 	"shuriken": "SHURIKEN",
 	"boomerang": "BOOMERANG",
 	"saw": "SAW\nBLADE",
 	"molotov": "MOLOTOV",
+	"proximity_mine": "PROXIMITY\nMINE",
+	"sentry_turret": "SENTRY\nTURRET",
+	"paintball": "PAINTBALL\nGUN",
 	"sticky": "STICKY\nGRENADE",
 	"rocket": "ROCKET\nLAUNCH.",
 	"flamethrower": "FLAME-\nTHROWER",
 	"dog": "LABRADOR\nDOG",
+	"cat": "LASER\nCAT",
 	"landshark": "LAND\nSHARK",
 	"landshark_sticky": "SHARK\nSTICKY",
 }

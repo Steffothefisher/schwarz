@@ -32,17 +32,18 @@ static func get_model_path_for_mode(mode: String) -> String:
 const WEAPON_ORDER := [
 	# Sorted by projectile speed (melee/special -> thrown/arc -> bows -> pistols/SMG -> rifles -> sniper/beam)
 	"melee_fists", "dualswords", "riot_shield", "mjolnir",
-	"dog", "landshark", "landshark_sticky",
-	"molotov", "sticky", "flamethrower", "saw", "boomerang", "knife", "shuriken", "rocket",
+	"dog", "cat", "landshark", "landshark_sticky",
+	"molotov", "sticky", "proximity_mine", "sentry_turret", "paintball", "flamethrower", "saw", "boomerang", "knife", "glass_bottle", "shuriken", "rocket",
 	"balloon_crossbow", "firecrossbow", "crossbow", "bow",
 	"silenced_pistol", "shotgun", "uzi", "pistols", "nailgun", "revolver",
-	"mg", "heavy_mg", "sniper", "emp", "railgun"
+	"mg", "heavy_mg", "sniper", "emp", "railgun", "telekinesis"
 ]
 const WEAPON_LABELS := {
 	"pistols": "DUAL PISTOLS",
 	"mg": "ASSAULT RIFLE",
 	"heavy_mg": "HEAVY MG (200 ROUNDS)",
 	"knife": "THROWING KNIFE",
+	"glass_bottle": "GLASS BOTTLE",
 	"boomerang": "BOOMERANG",
 	"molotov": "MOLOTOV",
 	"rocket": "ROCKET LAUNCHER",
@@ -54,7 +55,11 @@ const WEAPON_LABELS := {
 	"uzi": "DUAL UZI",
 	"emp": "EMP CANNON",
 	"sticky": "STICKY GRENADES",
+	"proximity_mine": "PROXIMITY MINE",
+	"sentry_turret": "SENTRY TURRET",
+	"paintball": "PAINTBALL GUN",
 	"railgun": "RAILGUN",
+	"telekinesis": "TELEKINESIS GUN",
 	"shuriken": "SHURIKEN BURST",
 	"flamethrower": "FLAMETHROWER",
 	"bow": "BOW & ARROW",
@@ -66,6 +71,7 @@ const WEAPON_LABELS := {
 	"landshark": "LAND SHARK GUN",
 	"landshark_sticky": "LANDSHARK STICKY",
 	"dog": "DOG ATTACK (LABRADOR)",
+	"cat": "CAT (LASER POINTER)",
 	"dualswords": "DUAL SWORDS (AUTO-DEFLECT)",
 	"melee_fists": "MARTIAL ARTS (COMBO)",
 	"riot_shield": "RIOT SHIELD (BLOCK & DASH)",
@@ -93,6 +99,7 @@ const WEAPON_DESC_EN := {
 	"silenced_pistol": "Suppressed 12-round sidearm. Quiet precision shots.",
 	"revolver": "Heavy .44 Magnum with massive single-shot punch.",
 	"knife": "Silent throwing blade. Pins enemies cleanly.",
+	"glass_bottle": "Green glass bottle that shatters into glittering shards and stuns foes.",
 	"uzi": "Twin rapid-fire SMGs built to shred close rooms.",
 	"mg": "Full-auto rifle for sustained suppression fire.",
 	"shotgun": "Brutal close-quarters scattergun for tight corners.",
@@ -108,13 +115,18 @@ const WEAPON_DESC_EN := {
 	"harpoon": "Heavy iron bolt that reels in or impales targets.",
 	"balloon_crossbow": "Inflates a balloon to lift enemies 3m before falling.",
 	"sticky": "Adhesive grenades that cling to walls and enemies.",
+	"proximity_mine": "Sticks to floors or walls. Detonates when enemies step near.",
+	"sentry_turret": "Deploys a rotating twin-barrel turret that tracks and shoots foes.",
+	"paintball": "Splatters vibrant neon paint across walls, floors, and foes.",
 	"heavy_mg": "200-round beast that suppresses entire squads.",
 	"crossbow": "Explosive-tipped bolts for heavy armored targets.",
 	"rocket": "Shoulder-fired launcher with massive blast radius.",
 	"emp": "Disables shields, drones, and electronic hazards.",
 	"railgun": "Hyper-velocity beam piercing cover in a line.",
+	"telekinesis": "Pure precision. Headshots explode instantly. Misses do nothing.",
 	"landshark": "Summons a concrete-tunneling shark to devour foes.",
 	"dog": "Whistle for a loyal Labrador to tear off a target limb.",
+	"cat": "Right-click toggles a laser pointer. Your cat sprints and bites foes every 1s.",
 	"landshark_sticky": "Sticks to any foe or boss and triggers shark panic.",
 	"melee_fists": "Fast martial-arts combo strikes at close range.",
 	"dualswords": "Twin blades with auto-deflect against gunfire.",
@@ -143,11 +155,13 @@ func get_weapon_floor(w: String) -> int:
 		return 1
 	return idx - 2 # Phase when unlocked (approximate display)
 
-var exp_unlocked_weapons: Array[String] = ["melee_fists", "dualswords", "riot_shield", "mjolnir", "knife", "silenced_pistol"]
+var exp_unlocked_weapons: Array[String] = ["melee_fists", "dualswords", "riot_shield", "knife", "silenced_pistol"]
 var exp_pistol_reserve_mags: int = 0
 var zip_charges_left: int = 999
 
 func is_weapon_unlocked(w: String) -> bool:
+	if w == "telekinesis" or w == "proximity_mine" or w == "paintball" or w == "cat" or w == "glass_bottle" or w == "sentry_turret":
+		return main_ref != null and "game_mode" in main_ref and main_ref.game_mode == "all_guns"
 	if main_ref == null:
 		return true
 	if "game_mode" in main_ref and main_ref.game_mode == "thor_experience":
@@ -281,6 +295,7 @@ const WEAPON_MAG_SIZES := {
 	"nailgun": 30,
 	"emp": 6,
 	"railgun": 3,
+	"telekinesis": 6,
 	"flamethrower": 60,
 	"harpoon": 4,
 	"bow": 12,
@@ -288,9 +303,13 @@ const WEAPON_MAG_SIZES := {
 	"firecrossbow": 6,
 	"balloon_crossbow": 6,
 	"knife": 5,
+	"glass_bottle": 6,
 	"boomerang": 2,
 	"molotov": 3,
 	"sticky": 4,
+	"proximity_mine": 5,
+	"sentry_turret": 3,
+	"paintball": 60,
 	"shuriken": 6,
 	"saw": 4,
 }
@@ -1399,10 +1418,13 @@ func apply_mode_model(desired_path: String) -> void:
 		left_sword_mesh.reparent(rig_root, false)
 	if right_sword_mesh != null and is_instance_valid(right_sword_mesh):
 		right_sword_mesh.reparent(rig_root, false)
-	var old_m := rig_root.get_node_or_null("PlayerModelRoot")
-	if old_m != null:
-		old_m.queue_free()
+	for ch in rig_root.get_children():
+		if ch != null and str(ch.name).begins_with("PlayerModelRoot"):
+			rig_root.remove_child(ch)
+			ch.queue_free()
 	if anim_tree != null and is_instance_valid(anim_tree):
+		if anim_tree.get_parent() != null:
+			anim_tree.get_parent().remove_child(anim_tree)
 		anim_tree.queue_free()
 		anim_tree = null
 
@@ -1725,7 +1747,7 @@ func select_weapon(w: String) -> void:
 	accent_mat.emission = col
 	var w_is_swords := (w == "dualswords")
 	var w_is_sticky := (w == "sticky")
-	var w_is_heavy := (w in ["rocket", "mg", "heavy_mg", "sniper", "nailgun", "shotgun", "harpoon", "gravity", "saw", "emp", "railgun", "flamethrower", "crossbow", "firecrossbow", "balloon_crossbow", "landshark", "landshark_sticky"])
+	var w_is_heavy := (w in ["rocket", "mg", "heavy_mg", "sniper", "nailgun", "shotgun", "harpoon", "gravity", "saw", "emp", "railgun", "telekinesis", "flamethrower", "crossbow", "firecrossbow", "balloon_crossbow", "landshark", "landshark_sticky"])
 	var has_fc_model: bool = fc_weapon_models.has(w)
 	for wid in fc_weapon_models.keys():
 		var wn: Node3D = fc_weapon_models[wid]
@@ -2039,6 +2061,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			_trigger_shield_boomerang()
 		elif event.button_index == MOUSE_BUTTON_RIGHT and weapon == "mjolnir" and not require_fire_release:
 			_throw_left_mjolnir()
+		elif event.button_index == MOUSE_BUTTON_RIGHT and weapon == "paintball" and main_ref != null and main_ref.has_method("detonate_paint_blobs"):
+			main_ref.detonate_paint_blobs()
 		elif event.button_index == MOUSE_BUTTON_MIDDLE:
 			_trigger_quick_melee()
 		elif event.button_index == MOUSE_BUTTON_WHEEL_UP:
@@ -3098,11 +3122,48 @@ func _physics_process(delta: float) -> void:
 				var so := _get_throw_origin()
 				main_ref.spawn_sticky(so, (aim - so).normalized() * 34.0 + Vector3(0, 2.8, 0))
 		)
+	elif weapon == "proximity_mine":
+		fire_cooldown = 0.42 if infinite_fire else 0.68
+		recoil = 0.28
+		main_ref.play_sfx("jump")
+		_queue_throw(func():
+			if main_ref != null and is_instance_valid(main_ref):
+				var so := _get_throw_origin()
+				main_ref.spawn_proximity_mine(so, (aim - so).normalized() * 28.0 + Vector3(0, 2.6, 0))
+		)
+	elif weapon == "sentry_turret":
+		fire_cooldown = 0.85
+		if main_ref != null and main_ref.has_method("spawn_sentry_turret"):
+			main_ref.spawn_sentry_turret(global_position, -global_transform.basis.z)
+	elif weapon == "paintball":
+		fire_cooldown = 0.08 if infinite_fire else 0.11
+		recoil = 0.10
+		main_ref.fire_paintball(origin, dir)
+	elif weapon == "glass_bottle":
+		fire_cooldown = 0.36 if infinite_fire else 0.56
+		recoil = 0.24
+		main_ref.play_sfx("jump")
+		_queue_throw(func():
+			if main_ref != null and is_instance_valid(main_ref):
+				var bo := _get_throw_origin()
+				main_ref.spawn_glass_bottle(bo, (aim - bo).normalized() * 34.0 + Vector3(0.0, 3.2, 0.0))
+		)
+	elif weapon == "cat":
+		fire_cooldown = 0.28
+		if main_ref != null and main_ref.has_method("toggle_cat_pointer"):
+			main_ref.toggle_cat_pointer()
 	elif weapon == "railgun":
 		fire_cooldown = 0.65 if infinite_fire else 1.15
 		recoil = 0.85
 		shake = maxf(shake, 0.35)
 		main_ref.fire_railgun_beam(origin, dir)
+	elif weapon == "telekinesis":
+		fire_cooldown = 1.0
+		recoil = 0.08
+		var vp_tk := get_viewport().get_visible_rect().size * 0.5
+		var tk_from := camera.project_ray_origin(vp_tk) if camera != null else origin
+		var tk_dir := camera.project_ray_normal(vp_tk) if camera != null else dir
+		main_ref.fire_telekinesis(tk_from, tk_dir)
 	elif weapon == "shuriken":
 		fire_cooldown = 0.42 if infinite_fire else 0.56
 		recoil = 0.22
@@ -3778,8 +3839,25 @@ func _physics_process(delta: float) -> void:
 	rotation.y = cam_yaw
 	cam_pivot.rotation.x = cam_pitch + recoil * 0.032 # Roadmap 3.4: subtle muzzle-climb kick that springs back cleanly!
 
-	# Sniper Scope Zoom (Right Mouse Button while Sniper [7] is equipped!)
-	sniper_scoped = (weapon == "sniper" and _is_alt_held() and not main_ref.bullet_cam_active)
+	# Sniper Scope Zoom (Right Mouse Button while Sniper [7] or Telekinesis Gun is equipped!)
+	sniper_scoped = ((weapon == "sniper" or weapon == "telekinesis") and _is_alt_held() and not main_ref.bullet_cam_active)
+	if main_ref != null and main_ref.has_method("ensure_cat_for_weapon"):
+		main_ref.ensure_cat_for_weapon(weapon == "cat")
+		if weapon == "cat" and main_ref.cat_pointer_on:
+			var cat_from := _get_weapon_muzzle_origin(0.22)
+			var vp_cat := get_viewport().get_visible_rect().size * 0.5
+			var c_orig := camera.project_ray_origin(vp_cat) if camera != null else cat_from
+			var c_dir := camera.project_ray_normal(vp_cat) if camera != null else (-global_transform.basis.z)
+			var cat_aim := c_orig + c_dir * 65.0
+			var sp_cat := get_world_3d().direct_space_state
+			if sp_cat != null:
+				var qc := PhysicsRayQueryParameters3D.create(c_orig, c_orig + c_dir * 95.0)
+				qc.collision_mask = 1 | 4 | 8
+				qc.exclude = [get_rid()]
+				var hc := sp_cat.intersect_ray(qc)
+				if not hc.is_empty():
+					cat_aim = hc["position"] as Vector3
+			main_ref.update_cat_pointer(cat_from, cat_aim)
 
 	# Over-the-Shoulder Camera (+0.75 / -0.75 toggled with [Q], y=1.65, length=3.0 -> zooms to 0.95 / 2.2 in BT!)
 	var aim_up := maxf(0.0, cam_pitch)
@@ -4000,7 +4078,7 @@ func _physics_process(delta: float) -> void:
 				var aim_basis := (global_transform.basis.orthonormalized() * Basis(Vector3.UP, w_yaw) * Basis(Vector3.RIGHT, clampf(cam_pitch, -0.8, 0.8))).orthonormalized()
 				var fwd_off := Vector3(0.0, 0.0, -0.22) if weapon == "heavy_mg" else Vector3.ZERO
 				wnode.global_transform = Transform3D(aim_basis * Basis.from_scale(Vector3.ONE * w_sc), rh_pos + aim_basis * fwd_off)
-				if weapon == "sniper":
+				if weapon == "sniper" or weapon == "telekinesis":
 					wnode.visible = not sniper_scoped
 		if sticky_mesh != null:
 			sticky_mesh.visible = (weapon == "sticky")

@@ -504,27 +504,83 @@ func _build_shuriken_visual() -> void:
 	add_child(visual_mesh)
 
 func _build_flame_visual() -> void:
+	# Volumetric 3D fire puff (NO flat 2D QuadMesh!) + glowing hot core + live billowing trail
+	var root := Node3D.new()
 	visual_mesh = MeshInstance3D.new()
-	var quad := QuadMesh.new()
-	quad.size = Vector2(0.62, 0.82)
-	visual_mesh.mesh = quad
-	if main_ref != null and "flame_shader_mat" in main_ref and main_ref.flame_shader_mat != null:
-		var sm: ShaderMaterial = main_ref.flame_shader_mat.duplicate()
-		sm.set_shader_parameter("speed", 2.4)
-		sm.set_shader_parameter("intensity", 1.35)
-		sm.set_shader_parameter("alpha_mult", 0.85)
-		visual_mesh.material_override = sm
-	else:
-		var mat := StandardMaterial3D.new()
-		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-		mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-		mat.albedo_color = Color(1.0, 0.78, 0.25, 0.90)
-		if main_ref != null and "soft_puff_tex" in main_ref and main_ref.soft_puff_tex != null:
-			mat.albedo_texture = main_ref.soft_puff_tex
-		visual_mesh.material_override = mat
-	add_child(visual_mesh)
+	var sm := SphereMesh.new()
+	sm.radius = 0.16
+	sm.height = 0.32
+	sm.radial_segments = 10
+	sm.rings = 6
+	visual_mesh.mesh = sm
+	var cmat := StandardMaterial3D.new()
+	cmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	cmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	cmat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	cmat.albedo_color = Color(1.0, 0.72, 0.18, 0.62)
+	visual_mesh.material_override = cmat
+	root.add_child(visual_mesh)
+
+	# Outer soft orange-red volumetric shell
+	var outer := MeshInstance3D.new()
+	var os := SphereMesh.new()
+	os.radius = 0.28
+	os.height = 0.56
+	os.radial_segments = 10
+	os.rings = 6
+	outer.mesh = os
+	var omat := StandardMaterial3D.new()
+	omat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	omat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	omat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	omat.albedo_color = Color(1.0, 0.28, 0.04, 0.30)
+	outer.material_override = omat
+	root.add_child(outer)
+
+	# Billowing 3D particle trail (white-yellow -> orange -> red -> fade)
+	var gp := GPUParticles3D.new()
+	gp.amount = 14
+	gp.lifetime = 0.28
+	gp.local_coords = false
+	gp.preprocess = 0.05
+	var pm := ParticleProcessMaterial.new()
+	pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+	pm.emission_sphere_radius = 0.14
+	pm.direction = Vector3(0.0, 1.0, 0.0)
+	pm.spread = 45.0
+	pm.initial_velocity_min = 0.8
+	pm.initial_velocity_max = 2.4
+	pm.gravity = Vector3(0.0, 3.2, 0.0)
+	pm.scale_min = 0.55
+	pm.scale_max = 1.25
+	var grad := Gradient.new()
+	grad.offsets = PackedFloat32Array([0.0, 0.35, 0.75, 1.0])
+	grad.colors = PackedColorArray([
+		Color(1.0, 0.92, 0.55, 0.85),
+		Color(1.0, 0.52, 0.08, 0.72),
+		Color(0.85, 0.16, 0.03, 0.38),
+		Color(0.18, 0.12, 0.10, 0.0)
+	])
+	var gtex := GradientTexture1D.new()
+	gtex.gradient = grad
+	pm.color_ramp = gtex
+	gp.process_material = pm
+
+	var p_mesh := SphereMesh.new()
+	p_mesh.radius = 0.20
+	p_mesh.height = 0.40
+	p_mesh.radial_segments = 8
+	p_mesh.rings = 4
+	var pmat := StandardMaterial3D.new()
+	pmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	pmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	pmat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	pmat.vertex_color_use_as_albedo = true
+	p_mesh.material = pmat
+	gp.draw_pass_1 = p_mesh
+	root.add_child(gp)
+
+	add_child(root)
 
 func _build_arrow_visual() -> void:
 	visual_mesh = MeshInstance3D.new()

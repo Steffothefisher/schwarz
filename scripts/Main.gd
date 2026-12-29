@@ -1858,7 +1858,7 @@ func start_game() -> void:
 		player.rockets = 0
 		player.zip_charges_left = 5
 		player.exp_pistol_reserve_mags = 0
-		player.exp_unlocked_weapons = ["melee_fists", "dualswords", "riot_shield", "mjolnir", "knife", "silenced_pistol"]
+		player.exp_unlocked_weapons = ["melee_fists", "dualswords", "riot_shield", "knife", "silenced_pistol"]
 		player.weapon_ammo_cache.clear()
 		player.weapon_reserve_cache.clear()
 		player.max_ammo = 12
@@ -2675,10 +2675,455 @@ func spawn_saw(origin: Vector3, vel: Vector3) -> void:
 	add_child(p)
 	p.setup("saw", origin, vel, true, 76.0, self)
 
+var active_turrets: Array[Node3D] = []
+var active_cat: Node3D = null
+var cat_pointer_on: bool = false
+var cat_pointer_dot: MeshInstance3D = null
+var cat_pointer_beam: Node3D = null
+var paint_splats: Array[Node3D] = []
+var paint_stuck_blobs: Array[Dictionary] = []
+var _paint_palette := [
+	Color(1.0, 0.12, 0.62),  # Neon Magenta
+	Color(0.05, 0.88, 1.0),  # Electric Cyan
+	Color(0.32, 1.0, 0.18),  # Acid Lime
+	Color(1.0, 0.90, 0.08),  # Bright Yellow
+	Color(1.0, 0.42, 0.06),  # Vivid Orange
+	Color(0.68, 0.22, 1.0),  # Electric Violet
+]
+
+func _tint_node_meshes(node: Node, col: Color) -> void:
+	if node is MeshInstance3D:
+		var mi := node as MeshInstance3D
+		var mat := StandardMaterial3D.new()
+		mat.albedo_color = col
+		mat.roughness = 0.28
+		mat.emission_enabled = true
+		mat.emission = col
+		mat.emission_energy_multiplier = 0.35
+		mi.material_override = mat
+	for ch in node.get_children():
+		_tint_node_meshes(ch, col)
+
+func _spawn_paint_splat(pos: Vector3, normal: Vector3, col: Color) -> void:
+	var n := normal.normalized()
+	var splat := Node3D.new()
+	var up_b := n
+	var ref := Vector3.UP if absf(up_b.dot(Vector3.UP)) < 0.95 else Vector3.FORWARD
+	var right_b := ref.cross(up_b).normalized()
+	var fwd_b := up_b.cross(right_b).normalized()
+
+	var pmat := StandardMaterial3D.new()
+	pmat.albedo_color = col
+	pmat.roughness = 0.16
+	pmat.metallic = 0.04
+	pmat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	pmat.emission_enabled = true
+	pmat.emission = col
+	pmat.emission_energy_multiplier = 0.65
+
+	# Main glossy blob + 3 organic splatter droplets
+	var main_d := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	var rad := randf_range(0.36, 0.62)
+	cm.top_radius = rad
+	cm.bottom_radius = rad * 1.05
+	cm.height = 0.024
+	cm.radial_segments = 14
+	main_d.mesh = cm
+	main_d.material_override = pmat
+	splat.add_child(main_d)
+
+	for _i in range(3):
+		var drop := MeshInstance3D.new()
+		var dm := CylinderMesh.new()
+		var dr := randf_range(0.09, 0.20)
+		dm.top_radius = dr
+		dm.bottom_radius = dr
+		dm.height = 0.022
+		dm.radial_segments = 10
+		drop.mesh = dm
+		drop.material_override = pmat
+		var ang := randf() * TAU
+		var off := randf_range(rad * 0.85, rad * 1.55)
+		drop.position = Vector3(cos(ang) * off, 0.0, sin(ang) * off)
+		splat.add_child(drop)
+
+	# Add to scene tree FIRST so global_transform sticks in Godot 4!
+	add_child(splat)
+	splat.global_transform = Transform3D(Basis(right_b, up_b, fwd_b).orthonormalized(), pos + n * 0.038)
+	paint_splats.append(splat)
+	while paint_splats.size() > 220:
+		var old_s: Node3D = paint_splats.pop_front()
+		if is_instance_valid(old_s):
+			old_s.queue_free()
+
+func ensure_cat_for_weapon(active: bool) -> void:
+	if not active:
+		cat_pointer_on = false
+		if cat_pointer_dot != null and is_instance_valid(cat_pointer_dot):
+			cat_pointer_dot.visible = false
+		if cat_pointer_beam != null and is_instance_valid(cat_pointer_beam):
+			cat_pointer_beam.visible = false
+		if active_cat != null and is_instance_valid(active_cat):
+			active_cat.queue_free()
+		active_cat = null
+		return
+	if active_cat == null or not is_instance_valid(active_cat):
+		var cat := Node3D.new()
+		cat.name = "LaserCat"
+		cat.set_script(load("res://scripts/LaserCat.gd"))
+		cat.set("main_ref", self)
+		cat.set("player_ref", player)
+		var spawn_p := (player.global_position + player.global_transform.basis.x * 1.2) if is_instance_valid(player) else Vector3.ZERO
+		cat.position = spawn_p
+		add_child(cat)
+		active_cat = cat
+	if cat_pointer_dot == null or not is_instance_valid(cat_pointer_dot):
+		cat_pointer_dot = MeshInstance3D.new()
+		var sm := SphereMesh.new()
+		sm.radius = 0.09
+		sm.height = 0.18
+		cat_pointer_dot.mesh = sm
+		var lm := StandardMaterial3D.new()
+		lm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		lm.albedo_color = Color(1.0, 0.08, 0.12)
+		lm.emission_enabled = true
+		lm.emission = Color(1.0, 0.08, 0.12)
+		lm.emission_energy_multiplier = 4.0
+		cat_pointer_dot.material_override = lm
+		cat_pointer_dot.visible = false
+		add_child(cat_pointer_dot)
+	if cat_pointer_beam == null or not is_instance_valid(cat_pointer_beam):
+		# Wrap CylinderMesh rotated 90° around X so local -Z points along the laser beam!
+		var beam_root := Node3D.new()
+		beam_root.name = "CatPointerBeam"
+		var beam_mesh := MeshInstance3D.new()
+		beam_mesh.name = "Cyl"
+		var bm := CylinderMesh.new()
+		bm.top_radius = 0.012
+		bm.bottom_radius = 0.012
+		bm.height = 1.0
+		beam_mesh.mesh = bm
+		beam_mesh.rotation_degrees = Vector3(90.0, 0.0, 0.0)
+		var bmat := StandardMaterial3D.new()
+		bmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		bmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		bmat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		bmat.albedo_color = Color(1.0, 0.08, 0.12, 0.78)
+		beam_mesh.material_override = bmat
+		beam_root.add_child(beam_mesh)
+		beam_root.visible = false
+		add_child(beam_root)
+		cat_pointer_beam = beam_root
+
+func toggle_cat_pointer() -> void:
+	ensure_cat_for_weapon(true)
+	cat_pointer_on = not cat_pointer_on
+	if active_cat != null and is_instance_valid(active_cat):
+		active_cat.set("pointer_active", cat_pointer_on)
+	if not cat_pointer_on:
+		if cat_pointer_dot != null:
+			cat_pointer_dot.visible = false
+		if cat_pointer_beam != null:
+			cat_pointer_beam.visible = false
+
+func update_cat_pointer(from_p: Vector3, aim_p: Vector3) -> void:
+	if not cat_pointer_on or active_cat == null or not is_instance_valid(active_cat):
+		return
+	active_cat.set("pointer_active", true)
+	active_cat.set("pointer_target", aim_p)
+	if cat_pointer_dot != null and is_instance_valid(cat_pointer_dot):
+		cat_pointer_dot.visible = false
+	if cat_pointer_beam != null and is_instance_valid(cat_pointer_beam):
+		var d := maxf(0.1, from_p.distance_to(aim_p))
+		var cyl_n := cat_pointer_beam.get_node_or_null("Cyl") as MeshInstance3D
+		if cyl_n != null and cyl_n.mesh is CylinderMesh:
+			(cyl_n.mesh as CylinderMesh).height = d
+		cat_pointer_beam.visible = true
+		cat_pointer_beam.global_position = from_p.lerp(aim_p, 0.5)
+		_safe_look_at(cat_pointer_beam, aim_p)
+
+func _find_skeleton_any(node: Node) -> Skeleton3D:
+	if node is Skeleton3D:
+		return node as Skeleton3D
+	for ch in node.get_children():
+		var found := _find_skeleton_any(ch)
+		if found != null:
+			return found
+	return null
+
+func _splat_enemy_limb(e: Enemy, hit_pos: Vector3, normal: Vector3, col: Color) -> void:
+	# Attach a glossy paint splat ONLY to the hit limb/bone (never recolors the whole enemy!)
+	var pmat := StandardMaterial3D.new()
+	pmat.albedo_color = col
+	pmat.roughness = 0.16
+	pmat.emission_enabled = true
+	pmat.emission = col
+	pmat.emission_energy_multiplier = 0.55
+
+	var blob := MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	var rad := randf_range(0.11, 0.17)
+	sm.radius = rad
+	sm.height = rad * 1.15
+	sm.radial_segments = 10
+	sm.rings = 6
+	blob.mesh = sm
+	blob.material_override = pmat
+	blob.scale = Vector3(1.15, 0.55, 1.15)
+
+	var skel := _find_skeleton_any(e)
+	if skel != null and skel.get_bone_count() > 0:
+		var best_bone := -1
+		var best_d := 999.0
+		for bi in range(skel.get_bone_count()):
+			var bpos: Vector3 = skel.global_transform * skel.get_bone_global_pose(bi).origin
+			var d := bpos.distance_to(hit_pos)
+			if d < best_d:
+				best_d = d
+				best_bone = bi
+		if best_bone >= 0:
+			var ba := BoneAttachment3D.new()
+			ba.bone_name = skel.get_bone_name(best_bone)
+			skel.add_child(ba)
+			ba.add_child(blob)
+			blob.global_position = hit_pos
+			paint_stuck_blobs.append({"enemy": e, "node": blob, "ba": ba, "col": col})
+			return
+	# Fallback if no skeleton found: attach directly to enemy at exact hit offset
+	e.add_child(blob)
+	blob.global_position = hit_pos + normal * 0.02
+	paint_stuck_blobs.append({"enemy": e, "node": blob, "ba": null, "col": col})
+
+func _spawn_paint_explosion_fx(pos: Vector3, col: Color) -> void:
+	var fl := OmniLight3D.new()
+	fl.light_color = col
+	fl.light_energy = 4.2
+	fl.omni_range = 6.5
+	fl.global_position = pos
+	add_child(fl)
+	var tw := create_tween()
+	tw.tween_property(fl, "light_energy", 0.0, 0.22)
+	tw.tween_callback(fl.queue_free)
+
+	# Blood-style environmental PAINT SPLATTER across nearby floor, walls & pillars!
+	var sp := get_world_3d().direct_space_state
+	if sp != null:
+		for _i in range(10):
+			var rdir := Vector3(randf_range(-1.0, 1.0), randf_range(-0.9, 0.35), randf_range(-1.0, 1.0)).normalized()
+			var q := PhysicsRayQueryParameters3D.create(pos, pos + rdir * 5.8)
+			q.collision_mask = 1
+			var hit := sp.intersect_ray(q)
+			if not hit.is_empty():
+				_spawn_paint_splat(hit["position"] as Vector3, hit["normal"] as Vector3, col)
+
+func detonate_paint_blobs() -> void:
+	if paint_stuck_blobs.is_empty():
+		return
+	var popped := 0
+	var remaining: Array[Dictionary] = []
+	for entry in paint_stuck_blobs:
+		var e = entry.get("enemy")
+		var blob: Node3D = entry.get("node")
+		var ba: Node = entry.get("ba")
+		var col: Color = entry.get("col", Color(1.0, 0.12, 0.62))
+		var pos: Vector3 = blob.global_position if is_instance_valid(blob) else (e.global_position + Vector3(0, 1.2, 0) if is_instance_valid(e) else Vector3.ZERO)
+		if is_instance_valid(blob):
+			blob.queue_free()
+		if is_instance_valid(ba):
+			ba.queue_free()
+		if is_instance_valid(e) and not e.dying:
+			spawn_shockwave(pos, col, 1.8)
+			_spawn_paint_explosion_fx(pos, col)
+			e.take_damage(30.0, false, pos, Vector3.UP)
+			popped += 1
+	paint_stuck_blobs = remaining
+	if popped > 0:
+		play_sfx("explosion")
+		if is_instance_valid(player):
+			player.shake = maxf(player.shake, 0.22)
+
+func fire_paintball(origin: Vector3, dir: Vector3) -> void:
+	var n_dir := dir.normalized()
+	var col: Color = _paint_palette[randi() % _paint_palette.size()]
+	play_sfx("claw")
+
+	var ball := Node3D.new()
+	ball.name = "Paintball"
+	var bmi := MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.radius = 0.075
+	sm.height = 0.15
+	sm.radial_segments = 10
+	sm.rings = 6
+	bmi.mesh = sm
+	var bmat := StandardMaterial3D.new()
+	bmat.albedo_color = col
+	bmat.roughness = 0.12
+	bmat.emission_enabled = true
+	bmat.emission = col
+	bmat.emission_energy_multiplier = 0.9
+	bmi.material_override = bmat
+	ball.add_child(bmi)
+
+	ball.set_script(load("res://scripts/Paintball.gd"))
+	ball.set("main_ref", self)
+	ball.set("vel", n_dir * 80.0)
+	ball.set("paint_color", col)
+	ball.position = origin + n_dir * 0.12
+	add_child(ball)
+	ball.set_physics_process(true)
+
+func spawn_sentry_turret(origin: Vector3, forward: Vector3) -> void:
+	var f := Vector3(forward.x, 0.0, forward.z).normalized()
+	if f.length_squared() < 0.01:
+		f = Vector3.FORWARD
+	var drop_p := origin + f * 2.2
+	var sp := get_world_3d().direct_space_state
+	if sp != null:
+		var q := PhysicsRayQueryParameters3D.create(drop_p + Vector3(0.0, 2.0, 0.0), drop_p - Vector3(0.0, 6.0, 0.0))
+		q.collision_mask = 1
+		var hit := sp.intersect_ray(q)
+		if not hit.is_empty():
+			drop_p = hit["position"] as Vector3
+	var turret := Node3D.new()
+	turret.name = "SentryTurret"
+	turret.set_script(load("res://scripts/SentryTurret.gd"))
+	turret.set("main_ref", self)
+	turret.position = drop_p
+	turret.rotation.y = atan2(-f.x, -f.z)
+	add_child(turret)
+	turret.set_physics_process(true)
+	play_sfx("wall_kick")
+	active_turrets.append(turret)
+	while active_turrets.size() > 3:
+		var old_t: Node3D = active_turrets.pop_front()
+		if is_instance_valid(old_t):
+			old_t.queue_free()
+
+func spawn_glass_shatter(pos: Vector3, normal: Vector3) -> void:
+	var n := normal.normalized()
+	var smat := StandardMaterial3D.new()
+	smat.albedo_color = Color(0.55, 0.92, 0.62, 0.78)
+	smat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	smat.roughness = 0.05
+	smat.metallic = 0.35
+	smat.emission_enabled = true
+	smat.emission = Color(0.35, 0.85, 0.45)
+	smat.emission_energy_multiplier = 0.35
+	smat.cull_mode = BaseMaterial3D.CULL_DISABLED
+
+	for _i in range(14):
+		var rb := RigidBody3D.new()
+		rb.collision_layer = 0
+		rb.collision_mask = 1
+		rb.mass = 0.08
+		var mi := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(randf_range(0.03, 0.11), randf_range(0.008, 0.02), randf_range(0.04, 0.13))
+		mi.mesh = bm
+		mi.material_override = smat
+		rb.add_child(mi)
+		var cs := CollisionShape3D.new()
+		var shp := BoxShape3D.new()
+		shp.size = bm.size
+		cs.shape = shp
+		rb.add_child(cs)
+		rb.position = pos + n * 0.06
+		add_child(rb)
+		var spread := (n + Vector3(randf_range(-0.85, 0.85), randf_range(0.15, 0.95), randf_range(-0.85, 0.85))).normalized()
+		rb.linear_velocity = spread * randf_range(3.5, 9.5)
+		rb.angular_velocity = Vector3(randf_range(-14.0, 14.0), randf_range(-14.0, 14.0), randf_range(-14.0, 14.0))
+		get_tree().create_timer(6.5).timeout.connect(func() -> void:
+			if is_instance_valid(rb):
+				rb.queue_free()
+		)
+
+	# Glass shard floor hazard: hurts enemies stepping over the broken glass!
+	var hz := Node3D.new()
+	hz.name = "GlassHazard"
+	hz.set_script(load("res://scripts/GlassHazard.gd"))
+	hz.set("main_ref", self)
+	hz.position = pos
+	add_child(hz)
+	hz.set_physics_process(true)
+
+func spawn_glass_bottle(origin: Vector3, vel: Vector3) -> void:
+	var b := Node3D.new()
+	b.name = "GlassBottle"
+	b.set_script(load("res://scripts/GlassBottle.gd"))
+	b.set("main_ref", self)
+	b.set("vel", vel)
+	b.position = origin
+	add_child(b)
+	b.set_physics_process(true)
+
 func spawn_sticky(origin: Vector3, vel: Vector3) -> void:
 	var p := Projectile.new()
 	add_child(p)
 	p.setup("sticky", origin, vel, true, 210.0, self)
+
+func spawn_proximity_mine(origin: Vector3, vel: Vector3) -> void:
+	var mine := Node3D.new()
+	mine.name = "ProximityMine"
+	mine.global_position = origin
+
+	# Dark flat tactical disc body
+	var body_mi := MeshInstance3D.new()
+	var disc := CylinderMesh.new()
+	disc.top_radius = 0.24
+	disc.bottom_radius = 0.28
+	disc.height = 0.08
+	disc.radial_segments = 16
+	body_mi.mesh = disc
+	var bmat := StandardMaterial3D.new()
+	bmat.albedo_color = Color(0.14, 0.16, 0.19)
+	bmat.metallic = 0.72
+	bmat.roughness = 0.34
+	body_mi.material_override = bmat
+	mine.add_child(body_mi)
+
+	# Blinking red sensor LED on top
+	var led_mi := MeshInstance3D.new()
+	var led_s := SphereMesh.new()
+	led_s.radius = 0.055
+	led_s.height = 0.11
+	led_mi.mesh = led_s
+	led_mi.position = Vector3(0.0, 0.055, 0.0)
+	var lmat := StandardMaterial3D.new()
+	lmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	lmat.albedo_color = Color(1.0, 0.12, 0.16)
+	lmat.emission_enabled = true
+	lmat.emission = Color(1.0, 0.12, 0.16)
+	lmat.emission_energy_multiplier = 2.4
+	led_mi.material_override = lmat
+	mine.add_child(led_mi)
+
+	# Subtle trigger ring shown once armed
+	var ring_mi := MeshInstance3D.new()
+	var ring := CylinderMesh.new()
+	ring.top_radius = 3.2
+	ring.bottom_radius = 3.2
+	ring.height = 0.02
+	ring.radial_segments = 28
+	ring_mi.mesh = ring
+	ring_mi.position = Vector3(0.0, 0.02, 0.0)
+	ring_mi.visible = false
+	var rmat := StandardMaterial3D.new()
+	rmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	rmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	rmat.albedo_color = Color(1.0, 0.15, 0.18, 0.10)
+	ring_mi.material_override = rmat
+	mine.add_child(ring_mi)
+
+	mine.set_script(load("res://scripts/ProximityMine.gd"))
+	mine.set("main_ref", self)
+	mine.set("vel", vel)
+	mine.set("led_mi", led_mi)
+	mine.set("ring_mi", ring_mi)
+	mine.position = origin
+	add_child(mine)
+	mine.set_physics_process(true)
 
 func spawn_shuriken(origin: Vector3, vel: Vector3) -> void:
 	var p := Projectile.new()
@@ -2892,22 +3337,141 @@ func fire_emp_arc(origin: Vector3, dir: Vector3) -> void:
 					prev_p = np
 		show_banner("EMP CHAIN ×%d!" % chain.size(), Color(0.32, 0.85, 1.0))
 
-func fire_harpoon(origin: Vector3, dir: Vector3) -> void:
-	var q := PhysicsRayQueryParameters3D.create(origin, origin + dir * 55.0)
+func fire_telekinesis(origin: Vector3, dir: Vector3) -> void:
+	# Telekinesis Gun: exact camera-dot headshot detonation.
+	# If you miss OR hit the body -> NOTHING happens at all (no beam, no sparks, no sound).
+	var n_dir := dir.normalized()
+	var best_e: Enemy = null
+	var best_pos := Vector3.ZERO
+	var best_dist := 120.0
+
+	# 1. Check direct ray hit against enemy layer first (respects wall occlusion below)
+	var wall_dist := 120.0
+	var qw := PhysicsRayQueryParameters3D.create(origin, origin + n_dir * 120.0)
+	qw.collision_mask = 1
+	var wh := get_world_3d().direct_space_state.intersect_ray(qw)
+	if not wh.is_empty():
+		wall_dist = origin.distance_to(wh["position"] as Vector3)
+
+	var q := PhysicsRayQueryParameters3D.create(origin, origin + n_dir * wall_dist)
 	q.collision_mask = 4
 	var hit := get_world_3d().direct_space_state.intersect_ray(q)
-	if hit.is_empty() or not (hit["collider"] is Enemy):
-		_spawn_beam(origin, origin + dir * 28.0, Color(0.95, 0.85, 0.35, 0.7), 0.03, 0.16)
+	if not hit.is_empty() and hit["collider"] is Enemy:
+		var ec: Enemy = hit["collider"] as Enemy
+		var hp: Vector3 = hit["position"]
+		if is_instance_valid(ec) and not ec.dying:
+			var h_c := ec.global_position + Vector3(0.0, 1.52, 0.0)
+			if ec.is_headshot_pos(hp) or hp.distance_to(h_c) <= 0.22:
+				best_e = ec
+				best_pos = hp
+				best_dist = origin.distance_to(hp)
+
+	# 2. Tight head-sphere fallback (catches visual head mesh even when capsule is slightly offset!)
+	if best_e == null:
+		for cand in enemies:
+			if not is_instance_valid(cand) or cand.dying:
+				continue
+			var h_pt: Vector3 = cand.global_position + Vector3(0.0, 1.55, 0.0)
+			var to_h := h_pt - origin
+			var along := to_h.dot(n_dir)
+			if along < 0.8 or along > wall_dist or along >= best_dist:
+				continue
+			var perp_d := (h_pt - (origin + n_dir * along)).length()
+			if perp_d <= 0.18:
+				best_e = cand
+				best_pos = h_pt
+				best_dist = along
+
+	if best_e == null or not is_instance_valid(best_e):
 		return
-	var e: Enemy = hit["collider"] as Enemy
-	var ep := e.global_position + Vector3(0, 1.2, 0)
-	_spawn_beam(origin, ep, Color(0.98, 0.82, 0.22, 0.95), 0.04, 0.28)
-	var pull_dir := (origin - ep).normalized()
-	e.velocity += pull_dir * 26.0 + Vector3(0, 5.5, 0)
-	e.stun_timer = 1.1
-	e.take_damage(38.0, false, ep, pull_dir)
+
+	# Instant head detonation!
+	best_e.take_damage(999.0, true, best_pos, n_dir)
+	if is_instance_valid(player):
+		player.shake = maxf(player.shake, 0.24)
+	play_sfx("explosion")
+
+func fire_harpoon(origin: Vector3, dir: Vector3) -> void:
+	var n_dir := dir.normalized()
+	var q := PhysicsRayQueryParameters3D.create(origin, origin + n_dir * 55.0)
+	q.collision_mask = 4
+	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	var e: Enemy = null
+	if not hit.is_empty() and hit["collider"] is Enemy:
+		e = hit["collider"] as Enemy
+	else:
+		# Generous close-cone aim assist so near-misses still hook reliably
+		var best_dot := 0.992
+		var best_dist := 55.0
+		for cand in enemies:
+			if not is_instance_valid(cand) or cand.dying:
+				continue
+			var cp: Vector3 = cand.global_position + Vector3(0, 1.15, 0)
+			var to_c: Vector3 = cp - origin
+			var dist := to_c.length()
+			if dist < 1.8 or dist > best_dist:
+				continue
+			var d := n_dir.dot(to_c / dist)
+			if d > best_dot:
+				best_dot = d
+				e = cand
+				best_dist = dist
+	if e == null or not is_instance_valid(e):
+		_spawn_beam(origin, origin + n_dir * 28.0, Color(0.95, 0.85, 0.35, 0.7), 0.03, 0.16)
+		return
+
+	var start_pos := e.global_position
+	var pull_dir := (origin - (start_pos + Vector3(0, 1.15, 0))).normalized()
+	# Light hook damage so the enemy arrives alive for kick/finisher/shotgun!
+	e.stun_timer = 1.4
+	e.velocity = Vector3.ZERO
+	e.take_damage(12.0, false, start_pos + Vector3(0, 1.15, 0), pull_dir)
 	play_sfx("wall_kick")
-	show_banner("HARPOON — REELED IN!", Color(0.98, 0.82, 0.22))
+
+	# Live taut harpoon rope mesh updated throughout the reel-in
+	var rope := MeshInstance3D.new()
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = 0.025
+	cyl.bottom_radius = 0.025
+	cyl.height = 1.0
+	rope.mesh = cyl
+	var rmat := StandardMaterial3D.new()
+	rmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	rmat.albedo_color = Color(0.98, 0.82, 0.22, 1.0)
+	rope.material_override = rmat
+	add_child(rope)
+
+	var dist_total := start_pos.distance_to(player.global_position if is_instance_valid(player) else origin)
+	var dur := clampf(dist_total / 48.0, 0.18, 0.42)
+	var tw := create_tween()
+	tw.tween_method(func(t: float) -> void:
+		if not is_instance_valid(rope):
+			return
+		var p_origin := (player.global_position + Vector3(0, 1.35, 0)) if is_instance_valid(player) else origin
+		var fwd := -player.global_transform.basis.z if is_instance_valid(player) else n_dir
+		fwd.y = 0.0
+		if fwd.length() > 0.01:
+			fwd = fwd.normalized()
+		var target_pos := (player.global_position + fwd * 2.2) if is_instance_valid(player) else (origin + n_dir * 2.2)
+		if is_instance_valid(e) and not e.dying:
+			var eased := 1.0 - pow(1.0 - t, 2.0)
+			var next_pos := start_pos.lerp(target_pos, eased)
+			next_pos.y = lerpf(start_pos.y, target_pos.y, eased) + sin(t * PI) * 0.65
+			e.global_position = next_pos
+			e.velocity = Vector3.ZERO
+			e.stun_timer = maxf(e.stun_timer, 0.8)
+			var ep := e.global_position + Vector3(0, 1.15, 0)
+			var rlen := maxf(0.1, p_origin.distance_to(ep))
+			cyl.height = rlen
+			rope.global_position = p_origin.lerp(ep, 0.5)
+			_safe_look_at(rope, ep)
+		else:
+			rope.visible = false
+	, 0.0, 1.0, dur)
+	tw.tween_callback(func() -> void:
+		if is_instance_valid(rope):
+			rope.queue_free()
+	)
 
 func fire_gravity_gun(origin: Vector3, dir: Vector3) -> void:
 	var launched := 0
@@ -3289,11 +3853,34 @@ func shield_dash_hit(pos: Vector3, radius: float, dmg: float, fwd: Vector3, alre
 					show_banner("SHIELD SHRAPNEL x%d!" % shrapnel_hits, Color(1.0, 0.58, 0.22))
 			break # Stop processing after the first enemy hit!
 
+var _binbun_ground_fx: PackedScene = null
+var _binbun_air_fx: PackedScene = null
+
 func trigger_explosion(pos: Vector3, radius: float, max_dmg: float, label: String) -> void:
 	play_sfx("explosion")
 	if player != null:
 		player.shake = maxf(player.shake, 0.62)
 	show_banner(label, Color(0.98, 0.55, 0.14))
+
+	# 0. BinbunVFX_Vol2 (CC0) stylized explosion VFX!
+	if _binbun_ground_fx == null and ResourceLoader.exists("res://assets/BinbunVFX_Vol2/ExplosionFX/effects/ground/vfx_ground_explosion_01.tscn"):
+		_binbun_ground_fx = load("res://assets/BinbunVFX_Vol2/ExplosionFX/effects/ground/vfx_ground_explosion_01.tscn")
+	if _binbun_air_fx == null and ResourceLoader.exists("res://assets/BinbunVFX_Vol2/ExplosionFX/effects/air/vfx_air_explosion_01.tscn"):
+		_binbun_air_fx = load("res://assets/BinbunVFX_Vol2/ExplosionFX/effects/air/vfx_air_explosion_01.tscn")
+	var chosen_fx: PackedScene = _binbun_ground_fx if (pos.y < 1.8 and _binbun_ground_fx != null) else (_binbun_air_fx if _binbun_air_fx != null else _binbun_ground_fx)
+	if chosen_fx != null:
+		var vfx := chosen_fx.instantiate() as Node3D
+		if vfx != null:
+			vfx.position = pos
+			var sc := clampf(radius / 5.5, 0.55, 2.2)
+			vfx.scale = Vector3.ONE * sc
+			add_child(vfx)
+			if vfx.has_method("play"):
+				vfx.call("play")
+			get_tree().create_timer(3.6).timeout.connect(func() -> void:
+				if is_instance_valid(vfx):
+					vfx.queue_free()
+			)
 
 	# 1. Ground pressure shockwave rings
 	spawn_shockwave(pos, Color(1.0, 0.55, 0.12), radius * 1.15)

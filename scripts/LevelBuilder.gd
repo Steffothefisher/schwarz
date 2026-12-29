@@ -190,21 +190,41 @@ static func _set_env(main: Node, bg: Color, amb_col: Color, amb_e: float, sun_co
 # ─────────────────────────────────────────────────────────────────────────────
 # 1. HÖHLE ("cave") — 3 Ebenen: Höhlenboden (0m), Felsbrücken (7.5m), Galerie (15m)
 # ─────────────────────────────────────────────────────────────────────────────
+static func _add_scene_collision(node: Node, layer: int = 1) -> void:
+	if node is MeshInstance3D:
+		var mi := node as MeshInstance3D
+		if mi.mesh != null:
+			var has_body := false
+			for c in mi.get_children():
+				if c is StaticBody3D:
+					has_body = true
+					break
+			if not has_body:
+				var sb := StaticBody3D.new()
+				sb.collision_layer = layer
+				sb.collision_mask = 0
+				var cs := CollisionShape3D.new()
+				cs.shape = mi.mesh.create_trimesh_shape()
+				sb.add_child(cs)
+				mi.add_child(sb)
+	for ch in node.get_children():
+		_add_scene_collision(ch, layer)
+
 static func _build_cave(main: Node) -> void:
-	_set_env(main, Color(0.03, 0.04, 0.06), Color(0.24, 0.34, 0.42), 0.38, Color(0.6, 0.8, 1.0), 0.0, 1.1)
+	_set_env(main, Color(0.02, 0.03, 0.05), Color(0.18, 0.26, 0.34), 0.16, Color(0.6, 0.8, 1.0), 0.0, 0.92)
 	var rock_mat := _make_mat(Color(0.32, 0.30, 0.28), 0.9, 0.04, main.concrete_mat_pbr, 0.22)
 	var floor_mat := _make_mat(Color(0.26, 0.24, 0.22), 0.86, 0.02, main.concrete_mat_pbr, 0.26)
 	var crystal_mat := StandardMaterial3D.new()
 	crystal_mat.albedo_color = Color(0.24, 0.92, 0.96)
 	crystal_mat.emission_enabled = true
 	crystal_mat.emission = Color(0.18, 0.82, 0.95)
-	crystal_mat.emission_energy_multiplier = 2.6
+	crystal_mat.emission_energy_multiplier = 1.1
 	crystal_mat.roughness = 0.14
 	var torch_mat := StandardMaterial3D.new()
 	torch_mat.albedo_color = Color(1.0, 0.58, 0.18)
 	torch_mat.emission_enabled = true
 	torch_mat.emission = Color(1.0, 0.46, 0.1)
-	torch_mat.emission_energy_multiplier = 3.2
+	torch_mat.emission_energy_multiplier = 1.35
 
 	var w := 92.0; var l := 124.0; var h := 28.0
 	# Cavern floor, vaulted walls & high ceiling
@@ -245,8 +265,8 @@ static func _build_cave(main: Node) -> void:
 		for side in [-1.0, 1.0]:
 			var x: float = float(side) * 22.0
 			main._add_destructible_box(Vector3(x, 2.0, cz), Vector3(2.4, 4.0, 2.4), crystal_mat, 60.0)
-			_add_light(main, Vector3(x, 3.4, cz), Color(0.28, 0.92, 1.0), 4.6, 28.0)
-			_add_light(main, Vector3(side * 30.0, 17.5, cz - 8.0), Color(1.0, 0.62, 0.24), 4.0, 26.0)
+			_add_light(main, Vector3(x, 3.4, cz), Color(0.28, 0.92, 1.0), 1.35, 17.0)
+			_add_light(main, Vector3(side * 30.0, 17.5, cz - 8.0), Color(1.0, 0.62, 0.24), 1.25, 16.0)
 			_add_mesh(main, SphereMesh.new(), Vector3(side * 30.0, 16.0, cz - 8.0), Vector3.ZERO, torch_mat).scale = Vector3.ONE * 0.5
 
 	# Hook Anchors connecting Floor 1 -> 2 -> 3 quickly!
@@ -377,15 +397,18 @@ static func _build_city(main: Node) -> void:
 		for cx in [-13.5, 13.5]:
 			_add_pillar(main, Vector3(cx, 4.0, cz), Vector3(2.4, 8.0, 2.4), tower_mat)
 
-	# Street cover cars & jersey barricades
+	# Street cover cars (destructible!) & jersey barricade
 	for cp in [
-		[Vector3(-6.5, 0.9, 26), Vector3(2.4, 1.8, 4.8), car_mat],
-		[Vector3(7.0, 0.9, 6), Vector3(2.4, 1.8, 4.8), car2_mat],
-		[Vector3(-5.0, 0.9, -24), Vector3(4.8, 1.8, 2.4), car_mat],
-		[Vector3(8.5, 0.9, -32), Vector3(2.4, 1.8, 4.8), car2_mat],
-		[Vector3(0.0, 0.75, 14), Vector3(6.0, 1.5, 1.2), tower_mat],
+		[Vector3(-6.5, 0.9, 26), Vector3(2.4, 1.8, 4.8), car_mat, true],
+		[Vector3(7.0, 0.9, 6), Vector3(2.4, 1.8, 4.8), car2_mat, true],
+		[Vector3(-5.0, 0.9, -24), Vector3(4.8, 1.8, 2.4), car_mat, true],
+		[Vector3(8.5, 0.9, -32), Vector3(2.4, 1.8, 4.8), car2_mat, true],
+		[Vector3(0.0, 0.75, 14), Vector3(6.0, 1.5, 1.2), tower_mat, false],
 	]:
-		_add_cover(main, cp[0], cp[1], cp[2], glass_mat)
+		if cp[3]:
+			main._add_destructible_box(cp[0], cp[1], cp[2], 140.0)
+		else:
+			_add_cover(main, cp[0], cp[1], cp[2], glass_mat)
 
 	# Hook Anchors on Tier 2 & Tier 3 rooftops
 	for az in [-38.0, -18.0, 8.0, 34.0]:
@@ -1064,6 +1087,7 @@ static func add_map_details(main: Node, lvl: String) -> void:
 					bi.position = pl[1]
 					bi.rotation_degrees = Vector3(0.0, float(pl[2]), 0.0)
 					main.level_root.add_child(bi)
+					_add_scene_collision(bi, 1)
 			# Sidewalk planters, bollards & AC units for grounded street realism
 			for pz in [-28.0, -14.0, 4.0, 20.0]:
 				for sx in [-22.0, 22.0]:
@@ -1071,15 +1095,18 @@ static func add_map_details(main: Node, lvl: String) -> void:
 						var pi := b_pl.instantiate() as Node3D
 						pi.position = Vector3(sx, 0.0, pz)
 						main.level_root.add_child(pi)
+						_add_scene_collision(pi, 1)
 					if b_bo != null:
 						var boi := b_bo.instantiate() as Node3D
 						boi.position = Vector3(sx * 0.86, 0.0, pz + 3.2)
 						main.level_root.add_child(boi)
+						_add_scene_collision(boi, 1)
 					if b_ac != null and pz in [-14.0, 4.0]:
 						var aci := b_ac.instantiate() as Node3D
 						aci.position = Vector3(sx * 1.18, 0.0, pz - 2.0)
 						aci.rotation_degrees = Vector3(0.0, 90.0 if sx < 0.0 else -90.0, 0.0)
 						main.level_root.add_child(aci)
+						_add_scene_collision(aci, 1)
 
 		"cave":
 			# Glowing crystal clusters & hanging ceiling stalactites

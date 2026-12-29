@@ -9,7 +9,7 @@
 
 ## Start (für Entwickler mit Godot 4.8+)
 - **Option 1:** Einfach `project.godot` in **Godot 4.8+** öffnen und `F5` drücken.
-- **Option 2 (Windows):** `start_godot.cmd` starten (sucht Godot automatisch im `PATH`, neben dem Projektordner oder über `%GODOT_BIN%`).
+- **Option 2 (Windows):** `start_schwarz.cmd` starten (sucht Godot automatisch im `PATH`, neben dem Projektordner oder über `%GODOT_BIN%`).
 
 ## Steuerung
 - **WASD** — Bewegen
