@@ -48,7 +48,17 @@ func _physics_process(delta: float) -> void:
 		if arm_timer <= 0.0:
 			armed = true
 			if ring_mi != null:
+				# Always project the trigger ring flat onto the floor below (even when mine is mounted vertically on a wall!)
+				var ring_pos := global_position
+				var sp_r := get_world_3d().direct_space_state
+				if sp_r != null:
+					var qr := PhysicsRayQueryParameters3D.create(global_position + Vector3(0.0, 0.2, 0.0), global_position - Vector3(0.0, 6.0, 0.0))
+					qr.collision_mask = 1
+					var hr := sp_r.intersect_ray(qr)
+					if not hr.is_empty():
+						ring_pos = hr["position"] as Vector3
 				ring_mi.visible = true
+				ring_mi.global_transform = Transform3D(Basis.IDENTITY, ring_pos + Vector3(0.0, 0.03, 0.0))
 		return
 
 	blink_t += delta

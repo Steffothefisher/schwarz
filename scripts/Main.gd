@@ -264,6 +264,23 @@ func _build_background_cache() -> void:
 		if dog_warm != null:
 			dog_warm.scale = Vector3.ONE * 0.01
 			cache.add_child(dog_warm)
+	# Preload & warm up BinbunVFX_Vol2 explosion shaders so the first rocket/grenade has ZERO lag!
+	if _binbun_ground_fx == null and ResourceLoader.exists("res://assets/BinbunVFX_Vol2/ExplosionFX/effects/ground/vfx_ground_explosion_01.tscn"):
+		_binbun_ground_fx = load("res://assets/BinbunVFX_Vol2/ExplosionFX/effects/ground/vfx_ground_explosion_01.tscn")
+	if _binbun_air_fx == null and ResourceLoader.exists("res://assets/BinbunVFX_Vol2/ExplosionFX/effects/air/vfx_air_explosion_01.tscn"):
+		_binbun_air_fx = load("res://assets/BinbunVFX_Vol2/ExplosionFX/effects/air/vfx_air_explosion_01.tscn")
+	for warm_scn in [_binbun_ground_fx, _binbun_air_fx]:
+		if warm_scn != null:
+			var wf := (warm_scn as PackedScene).instantiate() as Node3D
+			if wf != null:
+				wf.scale = Vector3.ONE * 0.001
+				cache.add_child(wf)
+				if wf.has_method("play"):
+					wf.call("play")
+				get_tree().create_timer(0.8).timeout.connect(func() -> void:
+					if is_instance_valid(wf):
+						wf.queue_free()
+				)
 	# Preload & warm up Blahaj shark mesh & texture!
 	if blahaj_mesh == null:
 		blahaj_mesh = load("res://assets/models/blahaj/blahaj.res") as Mesh
@@ -2757,54 +2774,67 @@ func _tint_node_meshes(node: Node, col: Color) -> void:
 	for ch in node.get_children():
 		_tint_node_meshes(ch, col)
 
+var _paint_splat_tex: ImageTexture = null
+
+func _get_paint_splat_tex() -> ImageTexture:
+	if _paint_splat_tex != null:
+		return _paint_splat_tex
+	var sz := 128
+	var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0, 0, 0, 0))
+	var center := Vector2(sz * 0.5, sz * 0.5)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4242
+	# Organic central blob + 10 radial splatter droplets
+	var blobs: Array = [[center, 28.0]]
+	for _i in range(10):
+		var ang := rng.randf() * TAU
+		var dist := rng.randf_range(22.0, 46.0)
+		var r := rng.randf_range(4.5, 13.5)
+		blobs.append([center + Vector2(cos(ang), sin(ang)) * dist, r])
+	for y in range(sz):
+		for x in range(sz):
+			var p := Vector2(x, y)
+			var max_a := 0.0
+			for b in blobs:
+				var d := p.distance_to(b[0])
+				var r: float = b[1]
+				if d < r:
+					var a := clampf((r - d) / 2.2, 0.0, 1.0)
+					if a > max_a:
+						max_a = a
+			if max_a > 0.0:
+				img.set_pixel(x, y, Color(1.0, 1.0, 1.0, max_a))
+	_paint_splat_tex = ImageTexture.create_from_image(img)
+	return _paint_splat_tex
+
 func _spawn_paint_splat(pos: Vector3, normal: Vector3, col: Color) -> void:
+	# Native Godot Decal wraps cleanly onto real 3D geometry (walls, floors, pillars, corners) — NEVER clips or floats!
 	var n := normal.normalized()
-	var splat := Node3D.new()
 	var up_b := n
 	var ref := Vector3.UP if absf(up_b.dot(Vector3.UP)) < 0.95 else Vector3.FORWARD
 	var right_b := ref.cross(up_b).normalized()
 	var fwd_b := up_b.cross(right_b).normalized()
 
-	var pmat := StandardMaterial3D.new()
-	pmat.albedo_color = col
-	pmat.roughness = 0.16
-	pmat.metallic = 0.04
-	pmat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	pmat.emission_enabled = true
-	pmat.emission = col
-	pmat.emission_energy_multiplier = 0.65
+	var tex := _get_paint_splat_tex()
+	var decal := Decal.new()
+	decal.texture_albedo = tex
+	decal.texture_emission = tex
+	decal.emission_energy = 0.85
+	decal.modulate = Color(col.r, col.g, col.b, 0.96)
+	var diam := randf_range(0.75, 1.25)
+	decal.size = Vector3(diam, 0.42, diam)
+	decal.normal_fade = 0.35
+	decal.upper_fade = 0.20
+	decal.lower_fade = 0.20
 
-	# Main glossy blob + 3 organic splatter droplets
-	var main_d := MeshInstance3D.new()
-	var cm := CylinderMesh.new()
-	var rad := randf_range(0.36, 0.62)
-	cm.top_radius = rad
-	cm.bottom_radius = rad * 1.05
-	cm.height = 0.024
-	cm.radial_segments = 14
-	main_d.mesh = cm
-	main_d.material_override = pmat
-	splat.add_child(main_d)
+	# Add to scene tree FIRST so global_transform sticks, then spin randomly around surface normal!
+	add_child(decal)
+	var basis := Basis(right_b, up_b, fwd_b).orthonormalized()
+	basis = basis.rotated(up_b, randf() * TAU)
+	decal.global_transform = Transform3D(basis, pos)
 
-	for _i in range(3):
-		var drop := MeshInstance3D.new()
-		var dm := CylinderMesh.new()
-		var dr := randf_range(0.09, 0.20)
-		dm.top_radius = dr
-		dm.bottom_radius = dr
-		dm.height = 0.022
-		dm.radial_segments = 10
-		drop.mesh = dm
-		drop.material_override = pmat
-		var ang := randf() * TAU
-		var off := randf_range(rad * 0.85, rad * 1.55)
-		drop.position = Vector3(cos(ang) * off, 0.0, sin(ang) * off)
-		splat.add_child(drop)
-
-	# Add to scene tree FIRST so global_transform sticks in Godot 4!
-	add_child(splat)
-	splat.global_transform = Transform3D(Basis(right_b, up_b, fwd_b).orthonormalized(), pos + n * 0.038)
-	paint_splats.append(splat)
+	paint_splats.append(decal)
 	while paint_splats.size() > 220:
 		var old_s: Node3D = paint_splats.pop_front()
 		if is_instance_valid(old_s):
