@@ -166,7 +166,7 @@ func is_weapon_unlocked(w: String) -> bool:
 		return true
 	if "game_mode" in main_ref and main_ref.game_mode == "thor_experience":
 		return (w == "mjolnir")
-	if "game_mode" in main_ref and main_ref.game_mode == "schwarz_experience":
+	if "game_mode" in main_ref and main_ref.game_mode in ["schwarz_experience", "schwarz_progress"]:
 		if w == "dualswords" and "wave" in main_ref and int(main_ref.wave) >= 2:
 			return false
 		if w == "knife":
@@ -1169,16 +1169,20 @@ class SwordPitchModifier extends SkeletonModifier3D:
 		var sk := get_skeleton()
 		if sk == null:
 			return
-		var pitch_rad: float = clampf(float(player_ref.cam_pitch), -0.85, 0.85) * 0.65
-		if absf(pitch_rad) < 0.01:
-			return
-		# Local X pitch distributed across Spine1 + Spine2 so arms, hands, swords & hitboxes aim vertically!
-		var q_tilt := Quaternion(Vector3.RIGHT, -pitch_rad)
-		for bn in ["mixamorig_Spine1", "mixamorig_Spine2"]:
-			var bi := sk.find_bone(bn)
-			if bi >= 0:
-				var cur_q := sk.get_bone_pose_rotation(bi)
-				sk.set_bone_pose_rotation(bi, cur_q * q_tilt)
+		# Keep the spine upright & natural! Raise ONLY the arms to slash at chest/neck/head height.
+		var cam_tilt: float = clampf(float(player_ref.cam_pitch), -0.85, 0.85) * 0.35
+		if absf(cam_tilt) >= 0.01:
+			var q_sp := Quaternion(Vector3.RIGHT, -cam_tilt)
+			for bn in ["mixamorig_Spine1", "mixamorig_Spine2"]:
+				var bi := sk.find_bone(bn)
+				if bi >= 0:
+					sk.set_bone_pose_rotation(bi, sk.get_bone_pose_rotation(bi) * q_sp)
+		var arm_lift: float = clampf(float(player_ref.cam_pitch), -0.85, 0.85) * 0.45 + 0.52
+		var q_arm := Quaternion(Vector3.RIGHT, -arm_lift)
+		for abn in ["mixamorig_LeftArm", "mixamorig_RightArm"]:
+			var abi := sk.find_bone(abn)
+			if abi >= 0:
+				sk.set_bone_pose_rotation(abi, q_arm * sk.get_bone_pose_rotation(abi))
 
 func _setup_animation_tree(model: Node3D, ap: AnimationPlayer) -> void:
 	# Load retargeted Quaternius UAL1 & UAL2 AnimationLibrary (mapped to mixamorig_* bones!)
@@ -2246,7 +2250,7 @@ func trigger_sword_deflect() -> void:
 		muzzle_timer = 0.08
 
 func toggle_infinite_bt() -> void:
-	if main_ref != null and "game_mode" in main_ref and main_ref.game_mode == "schwarz_experience":
+	if main_ref != null and "game_mode" in main_ref and main_ref.game_mode in ["schwarz_experience", "schwarz_progress"]:
 		infinite_bt = false
 		main_ref.show_banner("SCHWARZ EXPERIENCE: 10s BT PER LEVEL ONLY", Color(0.95, 0.72, 0.25))
 		return
@@ -2277,7 +2281,7 @@ func _toggle_zipline() -> void:
 		if zip_hook_mesh != null:
 			zip_hook_mesh.visible = false
 		return
-	if main_ref != null and "game_mode" in main_ref and main_ref.game_mode == "schwarz_experience" and zip_charges_left <= 0:
+	if main_ref != null and "game_mode" in main_ref and main_ref.game_mode in ["schwarz_experience", "schwarz_progress"] and zip_charges_left <= 0:
 		main_ref.show_banner("NO ZIP CHARGES (0/5)!", Color(0.95, 0.42, 0.32))
 		return
 	var vp := get_viewport().get_visible_rect().size * 0.5
@@ -2297,7 +2301,7 @@ func _toggle_zipline() -> void:
 					best_dot = d
 					best_anchor = a_pos
 	if best_anchor.is_finite():
-		if main_ref != null and "game_mode" in main_ref and main_ref.game_mode == "schwarz_experience":
+		if main_ref != null and "game_mode" in main_ref and main_ref.game_mode in ["schwarz_experience", "schwarz_progress"]:
 			zip_charges_left = maxi(0, zip_charges_left - 1)
 		zip_target = best_anchor
 		zip_hook_pos = global_position + Vector3(0, 1.35, 0)
@@ -2307,7 +2311,7 @@ func _toggle_zipline() -> void:
 		wall_running = false
 		slide_timer = 0.0
 		main_ref.play_sfx("claw")
-		var z_msg := "HOOK ANCHOR (%d/5)" % zip_charges_left if (main_ref != null and main_ref.game_mode == "schwarz_experience") else "HOOK ANCHOR!"
+		var z_msg := "HOOK ANCHOR (%d/5)" % zip_charges_left if (main_ref != null and main_ref.game_mode in ["schwarz_experience", "schwarz_progress"]) else "HOOK ANCHOR!"
 		main_ref.show_banner(z_msg, Color(0.28, 0.96, 0.72))
 		return
 	var q := PhysicsRayQueryParameters3D.create(ray_from, ray_from + ray_dir * 95.0)
@@ -2316,7 +2320,7 @@ func _toggle_zipline() -> void:
 	if hit.is_empty():
 		main_ref.show_banner("NO ZIPLINE ANCHOR!", Color(0.75, 0.8, 0.88))
 		return
-	if main_ref != null and "game_mode" in main_ref and main_ref.game_mode == "schwarz_experience":
+	if main_ref != null and "game_mode" in main_ref and main_ref.game_mode in ["schwarz_experience", "schwarz_progress"]:
 		zip_charges_left = maxi(0, zip_charges_left - 1)
 	zip_target = hit["position"]
 	zip_hook_pos = global_position + Vector3(0, 1.35, 0)
@@ -2326,7 +2330,7 @@ func _toggle_zipline() -> void:
 	wall_running = false
 	slide_timer = 0.0
 	main_ref.play_sfx("claw")
-	var z_msg2 := "ZIPLINE (%d/5)" % zip_charges_left if (main_ref != null and main_ref.game_mode == "schwarz_experience") else "ZIPLINE!"
+	var z_msg2 := "ZIPLINE (%d/5)" % zip_charges_left if (main_ref != null and main_ref.game_mode in ["schwarz_experience", "schwarz_progress"]) else "ZIPLINE!"
 	main_ref.show_banner(z_msg2, Color(0.28, 0.96, 0.72))
 
 func _trigger_slide() -> void:
@@ -2712,7 +2716,7 @@ func _trigger_shootdodge() -> void:
 
 func auto_downgrade_weapon() -> String:
 	# Walk backwards down SCHWARZ_EXPERIENCE_LADDER (true strength order!) when in schwarz_experience
-	var ladder: Array = main_ref.SCHWARZ_EXPERIENCE_LADDER if (main_ref != null and "game_mode" in main_ref and main_ref.game_mode == "schwarz_experience" and "SCHWARZ_EXPERIENCE_LADDER" in main_ref) else WEAPON_ORDER
+	var ladder: Array = main_ref.SCHWARZ_EXPERIENCE_LADDER if (main_ref != null and "game_mode" in main_ref and main_ref.game_mode in ["schwarz_experience", "schwarz_progress"] and "SCHWARZ_EXPERIENCE_LADDER" in main_ref) else WEAPON_ORDER
 	var cur_idx: int = ladder.find(weapon)
 	if cur_idx < 0:
 		cur_idx = ladder.size()
@@ -2733,7 +2737,7 @@ func auto_downgrade_weapon() -> String:
 	return "knife"
 
 func _start_reload() -> void:
-	if main_ref != null and "game_mode" in main_ref and main_ref.game_mode == "schwarz_experience":
+	if main_ref != null and "game_mode" in main_ref and main_ref.game_mode in ["schwarz_experience", "schwarz_progress"]:
 		if weapon in ["melee_fists", "dualswords", "riot_shield", "mjolnir"]:
 			return
 		if weapon in ["knife", "bow"]:
@@ -2751,7 +2755,7 @@ func _start_reload() -> void:
 		# Has reserve ammo -> fall through to real 1.0x reload!
 	if reload_timer > 0.0 or ammo >= max_ammo:
 		return
-	var rmult: float = 1.0 if (main_ref != null and "game_mode" in main_ref and main_ref.game_mode == "schwarz_experience") else (maxf(0.5, float(main_ref.reload_speed_mult)) if (main_ref != null and "reload_speed_mult" in main_ref) else 2.0)
+	var rmult: float = 1.0 if (main_ref != null and "game_mode" in main_ref and main_ref.game_mode in ["schwarz_experience", "schwarz_progress"]) else (maxf(0.5, float(main_ref.reload_speed_mult)) if (main_ref != null and "reload_speed_mult" in main_ref) else 2.0)
 	reload_timer = 1.1 / rmult # 2.0x = 0.55s, 1.0x = 1.10s, 0.5x = 2.20s
 	play_action_anim("reload_pistol")
 	main_ref.play_sfx("reload")
@@ -3298,7 +3302,7 @@ func _physics_process(delta: float) -> void:
 		melee_active_dmg = 95.0
 		melee_active_radius = 0.42
 		# Synchronized with real clip progress (ticked in player_dt so Slow-Mo stays locked!)
-		melee_windup_timer = clip_len * 0.14
+		melee_windup_timer = clip_len * 0.25
 		melee_active_duration = clip_len * 0.78
 		melee_active_timer = 0.0
 		blade_tips_valid = false
@@ -3485,7 +3489,7 @@ func _physics_process(delta: float) -> void:
 	if reload_timer > 0.0:
 		reload_timer -= player_dt
 		if reload_timer <= 0.0:
-			if main_ref != null and "game_mode" in main_ref and main_ref.game_mode == "schwarz_experience" and not (weapon in ["knife", "bow"]):
+			if main_ref != null and "game_mode" in main_ref and main_ref.game_mode in ["schwarz_experience", "schwarz_progress"] and not (weapon in ["knife", "bow"]):
 				var res_now: int = int(weapon_reserve_cache.get(weapon, 0))
 				var need: int = mini(max_ammo - ammo, res_now)
 				ammo += need

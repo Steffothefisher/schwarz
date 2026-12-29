@@ -27,7 +27,30 @@ var arena_ui: CanvasLayer = null
 const OPEN_MAPS := ["castle", "forest", "alpine", "city", "dust2", "spiral"]
 const WEATHER_MODES := ["sun", "rain", "fog", "night", "sunrise"]
 var current_level: String = "lobby" # "lobby", "warehouse", "castle", "cave", "forest", "city", "cellar", "subway", "spiral"
-var game_mode: String = "schwarz_experience" # "schwarz_experience" (default), "all_guns", or "spiral_levels"
+var game_mode: String = "schwarz_experience" # "schwarz_experience" (default), "schwarz_progress", "all_guns", or "spiral_levels"
+const SCHWARZ_PROGRESS_SAVE := "user://schwarz_progress.cfg"
+
+func _load_schwarz_progress() -> Array[String]:
+	var default_u: Array[String] = ["melee_fists", "dualswords", "riot_shield", "knife", "silenced_pistol"]
+	var cfg := ConfigFile.new()
+	if cfg.load(SCHWARZ_PROGRESS_SAVE) != OK:
+		return default_u
+	var saved = cfg.get_value("progress", "unlocked", default_u)
+	var out: Array[String] = []
+	if saved is Array:
+		for item in saved:
+			var s := str(item).strip_edges()
+			if s != "" and not (s in out):
+				out.append(s)
+	for base_w in default_u:
+		if not (base_w in out):
+			out.append(base_w)
+	return out
+
+func _save_schwarz_progress(unlocked: Array[String]) -> void:
+	var cfg := ConfigFile.new()
+	cfg.set_value("progress", "unlocked", unlocked)
+	cfg.save(SCHWARZ_PROGRESS_SAVE)
 
 ## Ordered strength ladder for Schwarz Experience (emp, landsharks, dog, balloon_crossbow removed!)
 const SCHWARZ_EXPERIENCE_LADDER := [
@@ -1846,7 +1869,8 @@ func start_game() -> void:
 		Player.pending_player_model_path = ""
 		if player.has_method("apply_mode_model"):
 			player.apply_mode_model("")
-	if game_mode == "schwarz_experience":
+	if game_mode == "schwarz_experience" or game_mode == "schwarz_progress":
+		var is_prog := (game_mode == "schwarz_progress")
 		reload_speed_mult = 1.0
 		set_gravity_scale(1.0)
 		base_time_scale = 0.8
@@ -1858,18 +1882,45 @@ func start_game() -> void:
 		player.rockets = 0
 		player.zip_charges_left = 5
 		player.exp_pistol_reserve_mags = 0
-		player.exp_unlocked_weapons = ["melee_fists", "dualswords", "riot_shield", "knife", "silenced_pistol"]
 		player.weapon_ammo_cache.clear()
 		player.weapon_reserve_cache.clear()
-		player.max_ammo = 12
-		player.ammo = 12
 		player.reload_timer = 0.0
 		player.biomass = 0.0
 		player.painkillers = 2
-		player.select_weapon("silenced_pistol")
-		player.ammo = 12
-		player.weapon_ammo_cache["silenced_pistol"] = 12
-		show_banner("SCHWARZ EXPERIENCE — SILENCED (12) · KNIFE ∞ · 10s BT · 1 GRN · 5 ZIP/W", Color(0.28, 1.0, 0.72))
+		if is_prog:
+			var saved_u := _load_schwarz_progress()
+			player.exp_unlocked_weapons = saved_u
+			# Pick the highest / last-unlocked weapon from SCHWARZ_EXPERIENCE_LADDER
+			var start_w := "silenced_pistol"
+			var start_idx := 0
+			for li in range(SCHWARZ_EXPERIENCE_LADDER.size()):
+				var lw: String = str(SCHWARZ_EXPERIENCE_LADDER[li])
+				if lw in saved_u:
+					start_w = lw
+					start_idx = li
+			# Give 1 loaded mag + 2 reserve mags for all unlocked firearms below (and 1 mag loaded for start_w)
+			for li in range(start_idx + 1):
+				var lw: String = str(SCHWARZ_EXPERIENCE_LADDER[li])
+				if not (lw in saved_u) or lw in ["knife", "bow"]:
+					continue
+				var lmag: int = int(player.call("get_mag_size", lw))
+				if lmag > 0:
+					player.weapon_ammo_cache[lw] = lmag
+					player.weapon_reserve_cache[lw] = lmag * 2 if li < start_idx else lmag
+			player.select_weapon(start_w)
+			var smag: int = int(player.call("get_mag_size", start_w))
+			if smag > 0:
+				player.max_ammo = smag
+				player.ammo = smag
+			show_banner("SCHWARZ PROGRESS — START: %s · +2 MAGS BELOW" % start_w.to_upper(), Color(0.28, 1.0, 0.72))
+		else:
+			player.exp_unlocked_weapons = ["melee_fists", "dualswords", "riot_shield", "knife", "silenced_pistol"]
+			player.max_ammo = 12
+			player.ammo = 12
+			player.select_weapon("silenced_pistol")
+			player.ammo = 12
+			player.weapon_ammo_cache["silenced_pistol"] = 12
+			show_banner("SCHWARZ EXPERIENCE — SILENCED (12) · KNIFE ∞ · 10s BT · 1 GRN · 5 ZIP/W", Color(0.28, 1.0, 0.72))
 	elif game_mode == "thor_experience":
 		# Isolated Thor player model (uses thor_player.glb live; all other modes stay untouched!)
 		var desired_thor_model: String = Player.get_model_path_for_mode("thor_experience")
@@ -2369,7 +2420,7 @@ func spawn_wave(w: int) -> void:
 	wave_best_combo = 0
 	wave_start_ms = Time.get_ticks_msec()
 	# Schwarz Experience per-wave rules: full HP restore, 10s BT refill per wave, reset 5 zipline charges, remove Dual Swords from Wave 2+!
-	if game_mode == "schwarz_experience" and player != null and w >= 2:
+	if (game_mode == "schwarz_experience" or game_mode == "schwarz_progress") and player != null and w >= 2:
 		player.hp = player.max_hp
 		player.max_bullet_time = 10.0
 		player.bullet_time = 10.0
@@ -2578,7 +2629,7 @@ func spawn_wave(w: int) -> void:
 
 	# Schwarz Experience wave X rule (starts cleanly at Wave 2+ so Wave 1 ALWAYS spawns with exact 24 pistols!):
 	# Example: Wave 11 -> +2 magazines for #12 (sniper) down to #1 (silenced_pistol).
-	if game_mode == "schwarz_experience" and player != null and w >= 2:
+	if (game_mode == "schwarz_experience" or game_mode == "schwarz_progress") and player != null and w >= 2:
 		var max_idx: int = mini(w + 1, SCHWARZ_EXPERIENCE_LADDER.size()) # 1-indexed count -> 0..max_idx-1
 		for li in range(max_idx):
 			var lw: String = str(SCHWARZ_EXPERIENCE_LADDER[li])
@@ -2598,6 +2649,8 @@ func spawn_wave(w: int) -> void:
 				# Existing weapon: keep loaded mag clean (<= max_ammo) and add +2 full mags to RESERVE!
 				player.weapon_reserve_cache[lw] = int(player.weapon_reserve_cache.get(lw, 0)) + add_ammo
 		var unlocked_name: String = str(SCHWARZ_EXPERIENCE_LADDER[max_idx - 1]).to_upper()
+		if game_mode == "schwarz_progress":
+			_save_schwarz_progress(player.exp_unlocked_weapons)
 		show_banner("WAVE %d — FULL HP · ZIP 5/5 · +2 MAGS UP TO %s" % [w, unlocked_name], Color(0.98, 0.84, 0.25))
 
 	# Snap all Alpine Valley wave enemies onto solid dry terrain across the full valley (no boulder/river/overlap stacking!)
@@ -3715,7 +3768,8 @@ func melee_blade_sweep(hilt_pos: Vector3, tip_pos: Vector3, prev_tip_pos: Vector
 		if is_instance_valid(e) and not e.dying:
 			var e_pos := e.global_position
 			var mid_blade := hilt_pos.lerp(tip_pos, 0.5)
-			var sample_y := clampf(mid_blade.y, e_pos.y + 0.15, e_pos.y + 1.75)
+			# Sword hitbox strictly targets upper torso, neck & head (no more leg/shin swings!)
+			var sample_y := clampf(mid_blade.y, e_pos.y + 1.00, e_pos.y + 1.82)
 			var capsule_pt := Vector3(e_pos.x, sample_y, e_pos.z)
 			var tb := clampf((capsule_pt - hilt_pos).dot(seg_blade) / len_b_sq, 0.0, 1.0)
 			var closest_b := hilt_pos + seg_blade * tb
@@ -3723,7 +3777,7 @@ func melee_blade_sweep(hilt_pos: Vector3, tip_pos: Vector3, prev_tip_pos: Vector
 			var closest_s := prev_tip_pos + seg_sweep * ts
 			var best_pt := closest_b if closest_b.distance_squared_to(capsule_pt) <= closest_s.distance_squared_to(capsule_pt) else closest_s
 			var horiz_d := Vector2(best_pt.x - e_pos.x, best_pt.z - e_pos.z).length()
-			var dy_ok := (best_pt.y >= e_pos.y - 0.10 and best_pt.y <= e_pos.y + 1.95)
+			var dy_ok := (best_pt.y >= e_pos.y + 0.85 and best_pt.y <= e_pos.y + 2.00)
 			if dy_ok and horiz_d <= 0.42:
 				var head_pt: Vector3 = e.head_node.global_position if ("head_node" in e and e.head_node != null) else (e_pos + Vector3(0.0, 1.60, 0.0))
 				var thb := clampf((head_pt - hilt_pos).dot(seg_blade) / len_b_sq, 0.0, 1.0)
@@ -4720,7 +4774,7 @@ func on_enemy_killed(e: Enemy, is_headshot: bool) -> void:
 		show_banner("+5 GRENADES  +5 ROCKETS", Color(0.29, 0.87, 0.5))
 
 	# Auto-heal directly on kill ONLY outside Schwarz Experience (Schwarz Experience heals to full after each wave!)
-	if player != null and game_mode != "schwarz_experience":
+	if player != null and game_mode != "schwarz_experience" and game_mode != "schwarz_progress":
 		player.hp = minf(player.max_hp, player.hp + (20.0 if is_headshot else 12.0))
 		player.biomass = minf(100.0, player.biomass + 35.0)
 	elif player != null:

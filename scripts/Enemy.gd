@@ -248,7 +248,7 @@ func setup(p_type: String, p_wave: int, p_main: Node, p_player: CharacterBody3D)
 	else:
 		max_hp = 65.0 + p_wave * 4.0
 	hp = max_hp
-	if main_ref != null and "game_mode" in main_ref and main_ref.game_mode in ["all_guns", "schwarz_experience", "thor_experience"]:
+	if main_ref != null and "game_mode" in main_ref and main_ref.game_mode in ["all_guns", "schwarz_experience", "schwarz_progress", "thor_experience"]:
 		# Smooth damage curve: W1 = 0.45x, W10 = 0.81x, W20 = 1.20x, W30 = 1.60x, W40+ = 2.00x
 		dmg_mult = clampf(0.45 + (float(maxi(1, p_wave) - 1) / 29.0) * 1.15, 0.45, 2.0)
 

@@ -696,7 +696,7 @@ func _make_overlay(title: String, desc: String, btn_text: String, cb: Callable, 
 		g_sl.value = 1.0
 		g_sl.custom_minimum_size = Vector2(180, 16)
 		g_sl.value_changed.connect(func(v: float):
-			if main_ref != null and "game_mode" in main_ref and main_ref.game_mode == "schwarz_experience":
+			if main_ref != null and "game_mode" in main_ref and main_ref.game_mode in ["schwarz_experience", "schwarz_progress"]:
 				g_sl.set_value_no_signal(1.0)
 				if main_ref.has_method("set_gravity_scale"):
 					main_ref.set_gravity_scale(1.0)
@@ -723,7 +723,7 @@ func _make_overlay(title: String, desc: String, btn_text: String, cb: Callable, 
 		t_sl.value = 0.8
 		t_sl.custom_minimum_size = Vector2(180, 16)
 		t_sl.value_changed.connect(func(v: float):
-			if main_ref != null and "game_mode" in main_ref and main_ref.game_mode == "schwarz_experience":
+			if main_ref != null and "game_mode" in main_ref and main_ref.game_mode in ["schwarz_experience", "schwarz_progress"]:
 				t_sl.set_value_no_signal(0.8)
 				main_ref.base_time_scale = 0.8
 				t_lbl.text = "Base Speed: 0.8x (FIXED)"
@@ -747,7 +747,7 @@ func _make_overlay(title: String, desc: String, btn_text: String, cb: Callable, 
 		d_sl.value = 1.0
 		d_sl.custom_minimum_size = Vector2(180, 16)
 		d_sl.value_changed.connect(func(v: float):
-			if main_ref != null and "game_mode" in main_ref and main_ref.game_mode == "schwarz_experience":
+			if main_ref != null and "game_mode" in main_ref and main_ref.game_mode in ["schwarz_experience", "schwarz_progress"]:
 				d_sl.set_value_no_signal(1.0)
 				main_ref.destruction_mult = 1.0
 				d_lbl.text = "Destruction: 1.0x (FIXED)"
@@ -814,9 +814,10 @@ func _make_overlay(title: String, desc: String, btn_text: String, cb: Callable, 
 
 		for mpair in [
 			["schwarz_experience", "1. SCHWARZ EXPERIENCE", "Melee start · 10s BT · 1 Grn · 5 Zip/W · Tier ammo"],
-			["thor_experience", "2. THOR EXPERIENCE", "Only Mjölnir · Infinite Zipline"],
-			["all_guns", "3. ALL GUNS", "All weapons unlocked · classic maps"],
-			["spiral_levels", "4. LEVEL SPIRAL", "10-floor spiral · Unlock 1 gun per phase"]
+			["schwarz_progress", "2. SCHWARZ PROGRESS", "Saves unlocks · Starts w/ best gun + 2 mags below"],
+			["thor_experience", "3. THOR EXPERIENCE", "Only Mjölnir · Infinite Zipline"],
+			["all_guns", "4. ALL GUNS", "All weapons unlocked · classic maps"],
+			["spiral_levels", "5. LEVEL SPIRAL", "10-floor spiral · Unlock 1 gun per phase"]
 		]:
 			var m_id: String = mpair[0]
 			var m_btn := Button.new()
@@ -1746,7 +1747,7 @@ func _process(delta: float) -> void:
 	else:
 		if p.reload_timer > 0.0:
 			ammo_lbl.text = "RELOAD %.1fs" % p.reload_timer
-		elif main_ref != null and "game_mode" in main_ref and main_ref.game_mode == "schwarz_experience":
+		elif main_ref != null and "game_mode" in main_ref and main_ref.game_mode in ["schwarz_experience", "schwarz_progress"]:
 			if p.weapon in ["knife", "bow", "melee_fists", "dualswords", "riot_shield"]:
 				ammo_lbl.text = "AMMO ∞"
 			else:
