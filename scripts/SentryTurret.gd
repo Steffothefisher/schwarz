@@ -33,6 +33,33 @@ func _build_turret_mesh() -> void:
 	eye_mat.emission = Color(0.12, 0.88, 1.0)
 	eye_mat.emission_energy_multiplier = 2.6
 
+	# Use custom 3D sentry turret GLB when available (replaces primitive box/tripod mesh!)
+	var custom_scene: PackedScene = load("res://assets/models/custom/sentry_turret.glb") if ResourceLoader.exists("res://assets/models/custom/sentry_turret.glb") else null
+	if custom_scene != null:
+		head_node = Node3D.new()
+		head_node.position = Vector3(0.0, 0.0, 0.0)
+		add_child(head_node)
+		var tmodel := custom_scene.instantiate() as Node3D
+		if tmodel != null:
+			head_node.add_child(tmodel)
+		var ceye := MeshInstance3D.new()
+		var cem := SphereMesh.new()
+		cem.radius = 0.055
+		cem.height = 0.11
+		ceye.mesh = cem
+		ceye.position = Vector3(0.0, 0.92, -0.34)
+		ceye.material_override = eye_mat
+		head_node.add_child(ceye)
+		for side in [-1.0, 1.0]:
+			var cmz := Node3D.new()
+			cmz.position = Vector3(side * 0.14, 0.85, -0.66)
+			head_node.add_child(cmz)
+			if side < 0.0:
+				muzzle_left = cmz
+			else:
+				muzzle_right = cmz
+		return
+
 	# 3 angled tripod legs
 	for i in range(3):
 		var ang := (TAU / 3.0) * float(i)

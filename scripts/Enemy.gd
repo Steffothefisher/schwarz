@@ -27,38 +27,34 @@ static var _soldier_bone_dir_w: Dictionary = {} # World-space rest direction to 
 static var _soldier_hips_init: bool = false
 static var _remapped_lib_cache: Dictionary = {}
 const KILLER_MODELS := [
-	"res://assets/models/killers/Character_Killer.fbx",
-	"res://assets/models/killers/Character_Killer_01.fbx",
-	"res://assets/models/killers/Character_Killer_02.fbx",
-	"res://assets/models/killers/Character_Killer_03.fbx",
-	"res://assets/models/killers/Character_Killer_04.fbx",
-	"res://assets/models/killers/Character_Killer_05.fbx",
-	"res://assets/models/killers/Character_Killer_06.fbx",
-	"res://assets/models/killers/Character_Killer_07.fbx",
+	"res://assets/models/custom/blackops1.glb",
+	"res://assets/models/custom/blackops2.glb",
+	"res://assets/models/custom/blackops3.glb",
+	"res://assets/models/custom/tan1.glb",
+	"res://assets/models/custom/tan2.glb",
+	"res://assets/models/custom/tan3.glb",
 ]
 const MONSTER_MODELS := [
-	"res://assets/models/killers/Character_Monster.fbx",
-	"res://assets/models/killers/Character_Monster_01.fbx",
-	"res://assets/models/killers/Character_Monster_02.fbx",
-	"res://assets/models/killers/Character_Monster_03.fbx",
-	"res://assets/models/killers/Character_Monster_04.fbx",
-	"res://assets/models/killers/Character_Monster_05.fbx",
+	"res://assets/models/custom/skeleton1.glb",
+	"res://assets/models/custom/skeleton2.glb",
+	"res://assets/models/custom/skeleton3.glb",
+	"res://assets/models/custom/zombie1.glb",
+	"res://assets/models/custom/zombie2.glb",
+	"res://assets/models/custom/zombie3.glb",
 ]
 const CUSTOM_MODEL_SCALES := {
-	"Character_Killer.fbx": 0.420,
-	"Character_Killer_01.fbx": 0.432,
-	"Character_Killer_02.fbx": 0.423,
-	"Character_Killer_03.fbx": 0.414,
-	"Character_Killer_04.fbx": 0.427,
-	"Character_Killer_05.fbx": 0.430,
-	"Character_Killer_06.fbx": 0.432,
-	"Character_Killer_07.fbx": 0.425,
-	"Character_Monster.fbx": 0.379,
-	"Character_Monster_01.fbx": 0.394,
-	"Character_Monster_02.fbx": 0.475,
-	"Character_Monster_03.fbx": 0.401,
-	"Character_Monster_04.fbx": 0.380,
-	"Character_Monster_05.fbx": 0.375,
+	"blackops1.glb": 1.0,
+	"blackops2.glb": 1.0,
+	"blackops3.glb": 1.0,
+	"tan1.glb": 1.0,
+	"tan2.glb": 1.0,
+	"tan3.glb": 1.0,
+	"skeleton1.glb": 1.0,
+	"skeleton2.glb": 1.0,
+	"skeleton3.glb": 1.0,
+	"zombie1.glb": 1.0,
+	"zombie2.glb": 1.0,
+	"zombie3.glb": 1.0,
 }
 var floor_tier: int = 1 # 1..10 vertical scaling tier (Spiral Tower Onion-Layer spec)
 var dmg_mult: float = 1.0
@@ -372,6 +368,9 @@ func _build_humanoid_rig(s: float) -> void:
 				cskel.add_child(h_att_c)
 				head_node = h_att_c
 			anim_player = _find_anim_player(cmodel)
+			if anim_player == null and cskel != null:
+				anim_player = AnimationPlayer.new()
+				cmodel.add_child(anim_player)
 			if anim_player != null and cskel != null:
 				if shared_schwarz_lib == null:
 					shared_schwarz_lib = load("res://assets/animations/schwarz_anim_lib.tres") as AnimationLibrary
@@ -499,7 +498,7 @@ func _apply_monster_volume_scaling() -> void:
 		move_role = MoveRole.DIRECT # Heavy Brute marches straight at player!
 
 func is_monster_skin() -> bool:
-	return enemy_type == "monster_rusher" or custom_model_path.contains("Character_Monster")
+	return enemy_type == "monster_rusher" or custom_model_path.contains("Character_Monster") or custom_model_path.contains("skeleton") or custom_model_path.contains("zombie")
 
 func _get_remapped_lib(src_lib: AnimationLibrary, root_n: Node, skel_n: Skeleton3D, cache_key: String) -> AnimationLibrary:
 	if src_lib == null or skel_n == null:
@@ -2883,7 +2882,8 @@ func _physics_process(delta: float) -> void:
 			var b_target := burst_aim_target + b_lead + Vector3(0, 0.5 * b_drop * b_gscale * b_ft * b_ft, 0)
 			var b_dir := (b_target - gun_pos).normalized()
 			b_dir = (b_dir + Vector3(randf_range(-0.018, 0.018), randf_range(-0.010, 0.010), randf_range(-0.018, 0.018))).normalized()
-			main_ref.spawn_bullet(gun_pos, b_dir, false, 10.0 * dmg_mult, b_speed, b_drop)
+			if main_ref != null and (not main_ref.has_method("request_fire_token") or main_ref.request_fire_token(self)):
+				main_ref.spawn_bullet(gun_pos, b_dir, false, 10.0 * dmg_mult, b_speed, b_drop)
 			if main_ref != null:
 				main_ref.play_sfx_at("rifle", gun_pos)
 			if muzzle_tell != null:
@@ -2974,7 +2974,8 @@ func _physics_process(delta: float) -> void:
 				var eff_spread := e_spread * vet_spread_mult
 				if eff_spread > 0.0:
 					fire_dir = (fire_dir + Vector3(randf_range(-eff_spread, eff_spread), randf_range(-eff_spread * 0.5, eff_spread * 0.5), randf_range(-eff_spread, eff_spread))).normalized()
-				main_ref.spawn_bullet(gun_pos, fire_dir, false, dmg, e_speed, e_drop)
+				if main_ref != null and (not main_ref.has_method("request_fire_token") or main_ref.request_fire_token(self)):
+					main_ref.spawn_bullet(gun_pos, fire_dir, false, dmg, e_speed, e_drop)
 				if main_ref != null:
 					main_ref.play_sfx_at(e_sfx, gun_pos)
 			recoil_follow_timer = 0.28 # Smooth damped follow-through recoil settle!

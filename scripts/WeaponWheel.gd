@@ -41,7 +41,7 @@ const CATEGORIES := [
 		"id": "explosives",
 		"label": "EXPLOSIVE\n& SPECIAL",
 		"short": "EXPLOSIVE & SPECIAL",
-		"weapons": ["molotov", "sticky", "proximity_mine", "sentry_turret", "golden_turret", "paintball", "rocket", "flamethrower", "dog", "cat", "landshark", "landshark_sticky"]
+		"weapons": ["molotov", "sticky", "proximity_mine", "sentry_turret", "golden_turret", "domino", "paintball", "rocket", "flamethrower", "dog", "cat", "landshark", "landshark_sticky"]
 	},
 ]
 
@@ -75,6 +75,7 @@ const SHORT_LABELS := {
 	"proximity_mine": "PROXIMITY\nMINE",
 	"sentry_turret": "SENTRY\nTURRET",
 	"golden_turret": "GOLDEN\nTURRET",
+	"domino": "DOMINO\n5M",
 	"paintball": "PAINTBALL\nGUN",
 	"sticky": "STICKY\nGRENADE",
 	"rocket": "ROCKET\nLAUNCH.",

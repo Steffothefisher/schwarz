@@ -186,7 +186,7 @@ func _fire_mounted_weapon(from_p: Vector3, target: Node3D, tp: Vector3) -> void:
 			main_ref.spawn_fire_bolt(from_p, dir * 68.0)
 			main_ref.play_sfx("claw")
 		"nailgun":
-			fire_cd = 0.16
+			fire_cd = 0.24
 			main_ref.spawn_nail(from_p, dir * 86.0, true)
 			main_ref.play_sfx("rifle")
 		"flamethrower":

@@ -1094,6 +1094,10 @@ func _physics_process(delta: float) -> void:
 						is_headshot = collider.is_headshot_pos(hit_pos)
 					var final_dmg := damage * (2.5 if is_headshot else 1.0)
 					collider.take_damage(final_dmg, is_headshot, hit_pos, velocity.normalized())
+				# Always stop bullets (player & enemy!) on giant domino shields!
+				if collider.is_class("RigidBody3D") and collider.get_script() != null and str(collider.get_script().resource_path).ends_with("DominoBlock.gd"):
+					queue_free()
+					return
 				if _try_pierce_wall(hit_pos):
 					return
 			elif collider is RigidBody3D:

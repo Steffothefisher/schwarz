@@ -329,17 +329,24 @@ func _setup_environment() -> void:
 	env.ambient_light_color = Color(0.18, 0.25, 0.21)
 	env.ambient_light_energy = 0.32
 
-	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env.tonemap_exposure = 1.12
+	env.tonemap_mode = Environment.TONE_MAPPER_AGX
+	env.tonemap_exposure = 1.08
 	env.glow_enabled = true
-	env.glow_intensity = 0.62
-	env.glow_bloom = 0.16
-	env.glow_hdr_threshold = 0.92
+	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SCREEN
+	env.glow_intensity = 0.52
+	env.glow_bloom = 0.10
+	env.glow_hdr_threshold = 1.05
 	env.ssr_enabled = true
-	env.ssr_max_steps = 20
+	env.ssr_max_steps = 16
+	env.ssr_fade_in = 0.15
+	env.ssr_fade_out = 1.6
+	env.ssr_depth_tolerance = 0.35
 	env.ssao_enabled = true
-	env.ssao_radius = 1.4
+	env.ssao_radius = 1.2
 	env.ssao_intensity = 1.15
+	env.ssao_power = 1.2
+	env.ssao_detail = 0.25
+	env.ssao_horizon = 0.08
 	env.ssil_enabled = false # Disable noisy SSIL grain on floors & walls
 	env.sdfgi_enabled = false # Avoid speckled SDFGI noise; rely on crisp SpotLights + SSR
 	env.fog_enabled = false
@@ -347,9 +354,9 @@ func _setup_environment() -> void:
 	env.volumetric_fog_density = 0.0 # Subtle crisp noir haze (no milky washout!)
 	env.volumetric_fog_albedo = Color(0.72, 0.86, 0.94)
 	env.adjustment_enabled = true
-	env.adjustment_contrast = 1.08
-	env.adjustment_saturation = 1.12
-	env.adjustment_brightness = 1.02
+	env.adjustment_contrast = 1.05
+	env.adjustment_saturation = 1.08
+	env.adjustment_brightness = 1.03
 	we.environment = env
 	world_env = env
 	add_child(we)
@@ -1139,9 +1146,9 @@ func apply_weather(mode: String = "") -> void:
 			world_env.background_color = Color(0.22, 0.28, 0.34)
 			world_env.ambient_light_color = Color(0.56, 0.66, 0.76)
 			world_env.ambient_light_energy = 0.38
-			world_env.fog_enabled = false
+			world_env.fog_enabled = true
 			world_env.fog_light_color = Color(0.30, 0.36, 0.42)
-			world_env.fog_density = 0.011
+			world_env.fog_density = 0.006
 			world_env.fog_aerial_perspective = 0.35
 			if sun_light != null:
 				sun_light.light_color = Color(0.72, 0.82, 0.96)
@@ -1151,9 +1158,9 @@ func apply_weather(mode: String = "") -> void:
 			world_env.background_color = Color(0.62, 0.68, 0.72)
 			world_env.ambient_light_color = Color(0.78, 0.83, 0.86)
 			world_env.ambient_light_energy = 0.50
-			world_env.fog_enabled = false
+			world_env.fog_enabled = true
 			world_env.fog_light_color = Color(0.68, 0.74, 0.78)
-			world_env.fog_density = 0.018
+			world_env.fog_density = 0.012
 			world_env.fog_aerial_perspective = 0.45
 			if sun_light != null:
 				sun_light.light_color = Color(0.94, 0.96, 0.98)
@@ -2702,12 +2709,109 @@ func set_gravity_scale(v: float) -> void:
 	var space_rid := get_world_3d().space
 	PhysicsServer3D.area_set_param(space_rid, PhysicsServer3D.AREA_PARAM_GRAVITY, 9.8 * v)
 
+const MAX_ACTIVE_NAILS := 80
+const MAX_ACTIVE_BULLETS := 160
+const MAX_SIMULTANEOUS_SHOOTERS := 4
+const TRACER_POOL_SIZE := 32
+var _active_nails: Array[Node] = []
+var _active_bullets: Array[Node] = []
+var _fire_tokens: Dictionary = {} # enemy_instance_id -> expire_time_sec
+var _tracer_pool: Array[MeshInstance3D] = []
+var _tracer_cursor: int = 0
+
+func request_fire_token(shooter: Node) -> bool:
+	if shooter == null or not is_instance_valid(shooter):
+		return false
+	var now: float = Time.get_ticks_msec() * 0.001
+	var sid: int = shooter.get_instance_id()
+	# Clean expired tokens
+	var expired: Array[int] = []
+	for k in _fire_tokens.keys():
+		if float(_fire_tokens[k]) <= now:
+			expired.append(int(k))
+	for k in expired:
+		_fire_tokens.erase(k)
+	# Shooter already holds a token -> refresh
+	if _fire_tokens.has(sid):
+		_fire_tokens[sid] = now + 0.95
+		return true
+	if _fire_tokens.size() >= MAX_SIMULTANEOUS_SHOOTERS:
+		return false
+	_fire_tokens[sid] = now + 0.95
+	return true
+
+func _ensure_tracer_pool() -> void:
+	if not _tracer_pool.is_empty():
+		return
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_color = Color(1.0, 0.72, 0.25, 0.92)
+	mat.emission_enabled = true
+	mat.emission = Color(1.0, 0.65, 0.18)
+	mat.emission_energy_multiplier = 2.4
+	for i in range(TRACER_POOL_SIZE):
+		var mi := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(0.032, 0.032, 1.0)
+		mi.mesh = bm
+		mi.material_override = mat
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.visible = false
+		add_child(mi)
+		_tracer_pool.append(mi)
+
+func _spawn_pooled_tracer(from_p: Vector3, to_p: Vector3) -> void:
+	_ensure_tracer_pool()
+	var d := to_p - from_p
+	var length := d.length()
+	if length < 0.08:
+		return
+	var mi: MeshInstance3D = _tracer_pool[_tracer_cursor]
+	_tracer_cursor = (_tracer_cursor + 1) % _tracer_pool.size()
+	mi.global_position = from_p + d * 0.5
+	mi.look_at(to_p, Vector3.UP if absf(d.normalized().dot(Vector3.UP)) < 0.95 else Vector3.RIGHT)
+	mi.scale = Vector3(1.0, 1.0, length)
+	mi.visible = true
+	get_tree().create_timer(0.075).timeout.connect(func():
+		if is_instance_valid(mi):
+			mi.visible = false
+	)
+
+func _enemy_hitscan_shot(origin: Vector3, dir: Vector3, dmg: float) -> void:
+	var n_dir := dir.normalized()
+	var end_p := origin + n_dir * 72.0
+	var sp := get_world_3d().direct_space_state
+	if sp != null:
+		# Hits world/dominoes (1|8) and player (2) — enemy bullets NEVER pierce dominoes!
+		var q := PhysicsRayQueryParameters3D.create(origin, end_p)
+		q.collision_mask = 1 | 2 | 8
+		var hit := sp.intersect_ray(q)
+		if not hit.is_empty():
+			end_p = hit["position"] as Vector3
+			var col = hit["collider"]
+			if col != null and col.has_method("take_damage"):
+				col.take_damage(dmg, false, end_p, n_dir)
+			elif col != null and col.has_method("apply_damage"):
+				col.apply_damage(dmg)
+			else:
+				spawn_wall_impact(end_p, hit["normal"] as Vector3)
+	_spawn_pooled_tracer(origin, end_p)
+
 func spawn_bullet(origin: Vector3, dir: Vector3, from_player: bool, dmg: float, speed: float, drop: float = 9.8, pierce_walls: bool = false) -> void:
+	# Normal enemy shots use zero-alloc pooled hitscan tracers; player/headshot projectiles stay 100% real!
+	if not from_player and not pierce_walls:
+		_enemy_hitscan_shot(origin, dir, dmg)
+		return
+	while _active_bullets.size() >= MAX_ACTIVE_BULLETS:
+		var old_b = _active_bullets.pop_front()
+		if is_instance_valid(old_b):
+			old_b.queue_free()
 	var p := Projectile.new()
 	add_child(p)
 	p.gravity_drop = drop
 	p.pierce_walls = pierce_walls
 	p.setup("bullet", origin, dir * speed, from_player, dmg, self)
+	_active_bullets.append(p)
 
 func spawn_rocket(origin: Vector3, vel: Vector3) -> void:
 	var p := Projectile.new()
@@ -2735,10 +2839,15 @@ func spawn_molotov(origin: Vector3, vel: Vector3) -> void:
 	p.setup("molotov", origin, vel, true, 0.0, self)
 
 func spawn_nail(origin: Vector3, vel: Vector3, pierce_walls: bool = true) -> void:
+	while _active_nails.size() >= MAX_ACTIVE_NAILS:
+		var old_n = _active_nails.pop_front()
+		if is_instance_valid(old_n):
+			old_n.queue_free()
 	var p := Projectile.new()
 	p.pierce_walls = pierce_walls
 	add_child(p)
 	p.setup("nail", origin, vel, true, 68.0, self)
+	_active_nails.append(p)
 
 func spawn_saw(origin: Vector3, vel: Vector3) -> void:
 	var p := Projectile.new()
@@ -2746,6 +2855,7 @@ func spawn_saw(origin: Vector3, vel: Vector3) -> void:
 	p.setup("saw", origin, vel, true, 76.0, self)
 
 var active_turrets: Array[Node3D] = []
+var active_dominoes: Array[RigidBody3D] = []
 var active_cat: Node3D = null
 var cat_pointer_on: bool = false
 var cat_pointer_dot: MeshInstance3D = null
@@ -3056,6 +3166,63 @@ func fire_paintball(origin: Vector3, dir: Vector3) -> void:
 	ball.position = origin + n_dir * 0.12
 	add_child(ball)
 	ball.set_physics_process(true)
+
+func spawn_domino(cam_pos: Vector3, cam_fwd: Vector3, player_pos: Vector3, player_fwd: Vector3) -> void:
+	var f := Vector3(player_fwd.x, 0.0, player_fwd.z).normalized()
+	if f.length_squared() < 0.01:
+		f = Vector3.FORWARD
+	var target_p := player_pos + f * 4.4
+	var sp := get_world_3d().direct_space_state
+	if sp != null:
+		var rq := PhysicsRayQueryParameters3D.create(cam_pos, cam_pos + cam_fwd * 18.0)
+		rq.collision_mask = 1
+		var rhit := sp.intersect_ray(rq)
+		if not rhit.is_empty():
+			target_p = rhit["position"] as Vector3
+		# Snap cleanly down to floor
+		var fq := PhysicsRayQueryParameters3D.create(target_p + Vector3(0.0, 4.0, 0.0), target_p - Vector3(0.0, 8.0, 0.0))
+		fq.collision_mask = 1
+		var fhit := sp.intersect_ray(fq)
+		if not fhit.is_empty():
+			target_p = fhit["position"] as Vector3
+	var dom := RigidBody3D.new()
+	dom.name = "DominoBlock"
+	dom.set_script(load("res://scripts/DominoBlock.gd"))
+	dom.set("main_ref", self)
+	dom.position = target_p + Vector3(0.0, 2.52, 0.0)
+	dom.rotation.y = atan2(-f.x, -f.z)
+	add_child(dom)
+	dom.set_physics_process(true)
+	play_sfx("wall_kick")
+	active_dominoes.append(dom)
+	while active_dominoes.size() > 28:
+		var old_d: RigidBody3D = active_dominoes.pop_front()
+		if is_instance_valid(old_d):
+			old_d.queue_free()
+
+func domino_dash_hit(origin: Vector3, forward: Vector3) -> void:
+	var f := Vector3(forward.x, 0.0, forward.z).normalized()
+	if f.length_squared() < 0.01:
+		f = Vector3.FORWARD
+	# Topple any domino right in front of the player's dash!
+	for d in active_dominoes:
+		if not is_instance_valid(d):
+			continue
+		var diff := d.global_position - origin
+		var dist := Vector2(diff.x, diff.z).length()
+		if dist < 5.6 and Vector2(diff.x, diff.z).normalized().dot(Vector2(f.x, f.z)) > 0.15:
+			d.sleeping = false
+			d.apply_impulse(f * 1350.0, Vector3(0.0, 1.9, 0.0))
+			play_sfx("explosion")
+	# Also knock enemies in the dash path
+	for e in enemies:
+		if not is_instance_valid(e) or e.dying:
+			continue
+		var diff := e.global_position - origin
+		var dist := Vector2(diff.x, diff.z).length()
+		if dist < 4.5 and Vector2(diff.x, diff.z).normalized().dot(Vector2(f.x, f.z)) > 0.25:
+			if e.has_method("take_damage"):
+				e.take_damage(160.0, false, e.global_position, f)
 
 func spawn_golden_turret(origin: Vector3, forward: Vector3) -> void:
 	var f := Vector3(forward.x, 0.0, forward.z).normalized()
@@ -4395,7 +4562,7 @@ func spawn_blood_spray(pos: Vector3, is_headshot: bool = false, hit_dir: Vector3
 
 	# Layer 1: Organic splatter droplets (half size, max ~1.5x head; 60% dark red, 20% black-red, 20% red!)
 	var p_drops := GPUParticles3D.new()
-	p_drops.amount = 28 if is_headshot else 14
+	p_drops.amount = 8 if is_headshot else 4
 	p_drops.lifetime = 0.52 if is_headshot else 0.40
 	p_drops.one_shot = true
 	p_drops.explosiveness = 0.94
@@ -4438,7 +4605,7 @@ func spawn_blood_spray(pos: Vector3, is_headshot: bool = false, hit_dir: Vector3
 	if _decal_paint_tex != null:
 		var p_mist := GPUParticles3D.new()
 		p_mist.position = Vector3(0.0, 0.03, 0.0)
-		p_mist.amount = 10 if is_headshot else 5
+		p_mist.amount = 3 if is_headshot else 2
 		p_mist.lifetime = 0.38 if is_headshot else 0.30
 		p_mist.one_shot = true
 		p_mist.explosiveness = 0.95
@@ -4492,7 +4659,7 @@ func spawn_blood_spray(pos: Vector3, is_headshot: bool = false, hit_dir: Vector3
 	drops.position = pos
 	drops.one_shot = true
 	drops.explosiveness = 0.96
-	drops.amount = 20 if is_headshot else 11
+	drops.amount = 6 if is_headshot else 3
 	drops.lifetime = 0.68 if is_headshot else 0.56
 	drops.transform_align = GPUParticles3D.TRANSFORM_ALIGN_Z_BILLBOARD_Y_TO_VELOCITY
 	var dproc := ParticleProcessMaterial.new()
@@ -4538,7 +4705,7 @@ func spawn_blood_spray(pos: Vector3, is_headshot: bool = false, hit_dir: Vector3
 	scatter.position = pos
 	scatter.one_shot = true
 	scatter.explosiveness = 0.92
-	scatter.amount = 12 if is_headshot else 6
+	scatter.amount = 4 if is_headshot else 2
 	scatter.lifetime = 0.58
 	var sproc := ParticleProcessMaterial.new()
 	sproc.direction = spray_dir
@@ -4575,7 +4742,7 @@ func spawn_blood_spray(pos: Vector3, is_headshot: bool = false, hit_dir: Vector3
 	mist.position = pos
 	mist.one_shot = true
 	mist.explosiveness = 0.90
-	mist.amount = 6 if is_headshot else 3
+	mist.amount = 2 if is_headshot else 1
 	mist.lifetime = 0.36
 	var mproc := ParticleProcessMaterial.new()
 	mproc.direction = spray_dir
